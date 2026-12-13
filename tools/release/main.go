@@ -3,6 +3,7 @@
 //
 //	go run ./tools/release build -tag v1.2.3 -out dist
 //	go run ./tools/release meta -tag v1.2.3 -image ghcr.io/mortenskou/idpify -existing-tags tags.txt
+//	go run ./tools/release notes -tag v1.2.3 -out notes.md
 //
 // build validates the tag, cross-compiles static binaries for six platforms
 // with the version built in, packs them with LICENSE, README.md,
@@ -10,6 +11,10 @@
 // writes SHA256SUMS.
 // meta prints the version, the image tags and whether the release is a
 // pre-release and the latest one, as key=value lines for $GITHUB_OUTPUT.
+// notes writes the release notes: the hand-written text of
+// .github/release-notes/<tag>.md if there is one, then the install lines; it
+// prints generate=true when GitHub's generated list of pull requests should
+// follow, which is only without such a file.
 package main
 
 import (
@@ -37,7 +42,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: release build|meta [flags]")
+		fmt.Fprintln(stderr, "usage: release build|meta|notes [flags]")
 		return 2
 	}
 	fs := flag.NewFlagSet("release "+args[0], flag.ContinueOnError)
@@ -91,8 +96,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if err == nil {
 			fmt.Fprint(stdout, m.String())
 		}
+	case "notes":
+		image := fs.String("image", "ghcr.io/mortenskou/idpify", "image name")
+		repo := fs.String("repo", "mortenskou/idpify", "repository, owner/name")
+		dir := fs.String("dir", ".github/release-notes", "directory of hand-written notes, <tag>.md")
+		out := fs.String("out", "", "file to write the notes to")
+		if fs.Parse(args[1:]) != nil {
+			return 2
+		}
+		if *out == "" {
+			fmt.Fprintln(stderr, "notes: -out is required")
+			return 2
+		}
+		var text string
+		var generate bool
+		text, generate, err = notes(*tag, *image, *repo, *dir)
+		if err == nil {
+			err = os.WriteFile(*out, []byte(text), 0o644)
+		}
+		if err == nil {
+			fmt.Fprintf(stdout, "generate=%t\n", generate)
+		}
 	default:
-		fmt.Fprintf(stderr, "unknown command %q, want build or meta\n", args[0])
+		fmt.Fprintf(stderr, "unknown command %q, want build, meta or notes\n", args[0])
 		return 2
 	}
 	if err != nil {
@@ -101,6 +127,75 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	return 0
 }
+
+// ---- notes ----
+
+// notes returns the release notes for tag: the hand-written text of
+// <dir>/<tag>.md when that file exists, then the install instructions. generate
+// reports whether GitHub's generated list of pull requests should follow, which
+// is only when there is no hand-written text.
+func notes(tag, image, repo, dir string) (text string, generate bool, err error) {
+	if _, err := parseTag(tag); err != nil {
+		return "", false, err
+	}
+	version := strings.TrimPrefix(tag, "v")
+	install := "## Install\n\n```sh\n" +
+		"docker pull " + image + ":" + version + "\n" +
+		"go install github.com/" + repo + "@" + tag + "\n" +
+		"```\n\nOr download an archive below and check it with `sha256sum -c SHA256SUMS`.\n"
+	b, err := os.ReadFile(filepath.Join(dir, tag+".md"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return install, true, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return strings.TrimSpace(string(b)) + "\n\n" + install, false, nil
+}
+
+// checkNotesDir returns the problems of the hand-written notes in dir: a file
+// that is not named <tag>.md for a tag the release workflow publishes, an empty
+// one, and relative links, which the release page would resolve against the
+// release's own address. A missing directory has no problems.
+func checkNotesDir(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return []string{err.Error()}
+	}
+	var problems []string
+	for _, e := range entries {
+		name := e.Name()
+		tag, ok := strings.CutSuffix(name, ".md")
+		v, perr := parseTag(tag)
+		if !ok || e.IsDir() || perr != nil || publishable(tag, v) != nil {
+			problems = append(problems, fmt.Sprintf("%s: not named after a tag the release workflow publishes (v1.2.3.md or v1.2.3-rc.1.md)", name))
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", name, err))
+			continue
+		}
+		if strings.TrimSpace(string(b)) == "" {
+			problems = append(problems, name+": empty")
+			continue
+		}
+		for _, m := range markdownLinkRE.FindAllStringSubmatch(string(b), -1) {
+			if !schemeRE.MatchString(m[1]) {
+				problems = append(problems, fmt.Sprintf("%s: relative link %q does not resolve on the release page; use a full URL", name, m[1]))
+			}
+		}
+	}
+	return problems
+}
+
+var (
+	markdownLinkRE = regexp.MustCompile(`\]\(\s*<?([^)\s>]+)`)
+	schemeRE       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
+)
 
 // ---- tags ----
 

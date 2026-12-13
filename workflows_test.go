@@ -122,7 +122,14 @@ func TestWorkflowUnsupportedYAML(t *testing.T) {
 // ciStep returns the text of the step called name in ci.yml's job, or "".
 func ciStep(t *testing.T, job, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(".github/workflows/ci.yml")
+	return workflowStep(t, "ci.yml", job, name)
+}
+
+// workflowStep returns the text of the step called name in the job of a
+// workflow file under .github/workflows, or "".
+func workflowStep(t *testing.T, file, job, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(".github/workflows/" + file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +151,27 @@ func ciStep(t *testing.T, job, name string) string {
 		}
 	}
 	return ""
+}
+
+// The release step takes its notes from the release tool, which uses a
+// hand-written notes file when the tag has one, and asks GitHub for the
+// generated list of pull requests only when the tool says so.
+func TestReleaseNotesStep(t *testing.T) {
+	t.Parallel()
+	s := workflowStep(t, "release.yml", "release", "Create the GitHub release")
+	if s == "" {
+		t.Fatal("release.yml: no step \"Create the GitHub release\" in the release job")
+	}
+	for _, want := range []string{"go run ./tools/release notes", "-dir .github/release-notes", "generate=true", "--generate-notes", "--notes-file"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("step lacks %q:\n%s", want, s)
+		}
+	}
+	for _, l := range strings.Split(s, "\n") {
+		if strings.Contains(l, "gh release create") && strings.Contains(l, "--generate-notes") {
+			t.Errorf("gh release create always asks for the generated list: %s", strings.TrimSpace(l))
+		}
+	}
 }
 
 // The image is checked by running it in CI's package job, so these check

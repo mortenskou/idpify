@@ -46,7 +46,7 @@ Some repository rules are tests in the root package (`repo_test.go`): `go.mod` r
 
 ### Releasing
 
-1. `main` is green and the version follows [`docs/versioning.md`](docs/versioning.md) (major for a breaking change, minor for additions, patch for fixes). For a stable tag, the examples name the version being tagged (`1.0.0` → the new version in `examples/`, one search and replace; `TestExampleVersionPinned` keeps them consistent).
+1. `main` is green and the version follows [`docs/versioning.md`](docs/versioning.md) (major for a breaking change, minor for additions, patch for fixes). For a stable tag, the examples name the version being tagged (`1.0.0` → the new version in `examples/`, one search and replace; `TestExampleVersionPinned` keeps them consistent). A release that needs its own words (the first one, a new major version) gets hand-written notes in `.github/release-notes/vX.Y.Z.md`, merged before the tag: the release then shows that text and the install lines instead of GitHub's generated list of pull requests. Links in it are full URLs (`go test ./tools/release` checks the files).
 2. `git tag -a v1.2.3 -m v1.2.3` on a commit of `main`, then `git push origin v1.2.3`.
 3. Watch the "Release" run. Check the release page (six archives, `SHA256SUMS`, notes) and `docker run --rm ghcr.io/mortenskou/idpify:1.2.3 -version`.
 4. Never move or re-push a published tag: the Go module proxy keeps the first content forever. Fix a mistake with a new patch version. A run that failed before publishing anything may be retried by deleting and re-pushing the tag.
@@ -65,7 +65,7 @@ docs/                        user documentation, one page per topic, linked from
 tools/examples.sh            runs the examples one at a time (run, or syntax check for library examples); used by the examples CI job
 workflowcheck_test.go        checks .github/workflows: pinned GitHub-owned actions, permissions, publish after CI
 tools/release/               release build (archives with the binary, LICENSE, README.md, docs/ and the example config; SHA256SUMS) and image tags from a tag; used by the workflows
-.github/                     CI (ci.yml), releases on tags (release.yml), Dependabot
+.github/                     CI (ci.yml), releases on tags (release.yml), Dependabot, hand-written release notes (release-notes/<tag>.md)
 internal/config              JSON config, defaults, validation (DisallowUnknownFields); Load reads a file, Parse takes bytes and a source name
 internal/store               JSON-file store with atomic writes; PBKDF2-SHA256 passwords
 internal/jose                JWT sign/verify (RS256, PS256, ES256), per-algorithm KeySet, JWKS, at_hash, fault helpers (Tamper, SignNone, SignHMAC); DPoP proofs and RFC 7638 thumbprints (dpop.go)
