@@ -77,7 +77,7 @@ Copy-Item config.example.json config.json
 .\idpify.exe
 ```
 
-Run it from a terminal like this. Double-clicking `idpify.exe` opens a console window that closes when IdPify stops, so without a `config.json` it seems to disappear.
+Double-clicking `idpify.exe` works too: it opens a console window, and if IdPify stops with an error, such as a missing `config.json`, the window stays open with the message until you press Enter (from 1.0.1; 1.0.0 closes it at once).
 
 The binaries are not code-signed. Downloaded with a browser, Windows says "Windows protected your PC" (SmartScreen) and macOS says it cannot verify the app. After checking the checksum, allow it once: on Windows with `Unblock-File` as above, or **More info → Run anyway**; on macOS with `xattr -d com.apple.quarantine ./idpify`. The Docker image and `go install` don't get this warning.
 

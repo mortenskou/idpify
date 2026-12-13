@@ -11,9 +11,9 @@
 
 ## 3. Docs
 
-- [ ] 3.1 Update the README's sentence about double-clicking `idpify.exe` and the troubleshooting entry
+- [x] 3.1 Update the README's sentence about double-clicking `idpify.exe` and the troubleshooting entry
 
 ## 4. Verification
 
-- [ ] 4.1 Run `make check` and `sh tools/spectrace.sh`
+- [x] 4.1 Run `make check` and `sh tools/spectrace.sh`
 - [ ] 4.2 Build `idpify.exe` for Windows and have the owner double-click it, without and with `config.json`
