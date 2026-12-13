@@ -44,7 +44,11 @@ func resolveVersion(injected string, info *debug.BuildInfo, ok bool) string {
 	return "dev"
 }
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, nil)) }
+func main() {
+	code := run(os.Args[1:], os.Stdout, os.Stderr, nil)
+	exitPause(code, ownConsole(), os.Stdin, os.Stderr)
+	os.Exit(code)
+}
 
 // environment is what the program reads from its process besides the
 // arguments, so tests can give each run its own: environment variables and
