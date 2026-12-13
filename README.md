@@ -5,7 +5,7 @@
 
 IdPify is an identity provider for end-to-end tests of apps that use **OpenID Connect / OAuth 2.0** or **SAML 2.0**. Users sign in with a **password, TOTP or a passkey (WebAuthn)**, an **admin web UI** manages everything, and IdPify can break its own answers on purpose so you can check that your app refuses bad tokens.
 
-It is one Go binary with **zero third-party dependencies** (only the Go standard library, plus plain HTML, CSS and JS), set up by one JSON file, with its state in one JSON file or in memory.
+It is one Go binary with **zero third-party dependencies** (only the Go standard library, plus plain HTML, CSS and JS), set up by one JSON file, with its state in one JSON file or in memory. The packages GitHub's dependency graph lists belong to the [examples](examples/) and the cross-check tool, not to IdPify.
 
 - **OIDC and OAuth 2.0:** code flow with PKCE, refresh tokens, client credentials, device flow, CIBA, token exchange, PAR, signed request objects, `private_key_jwt`, DPoP, CORS for browser apps, back- and front-channel logout.
 - **SAML 2.0:** SP- and IdP-initiated SSO, signed and encrypted assertions, Single Logout over the Redirect, POST and SOAP bindings.
