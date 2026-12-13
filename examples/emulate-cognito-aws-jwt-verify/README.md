@@ -21,7 +21,7 @@ Tokens come from the test API, so no browser is needed. CI only checks that `ver
 sh run.sh
 ```
 
-It needs Docker with Compose and `openssl`. It makes the certificate in a temporary folder, starts IdPify (`IDPIFY_IMAGE`, default `ghcr.io/mortenskou/idpify:1.0.0`), waits for `/healthz`, runs `npm ci` and `node verify.mjs` in the `verify` container, and stops everything.
+It needs Docker with Compose and `openssl`. It makes the certificate in a temporary folder, starts IdPify (`IDPIFY_IMAGE`, default `ghcr.io/mortenskou/idpify:1.1.0`), waits for `/healthz`, runs `npm ci` and `node verify.mjs` in the `verify` container, and stops everything.
 
 ## What to expect
 

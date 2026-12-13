@@ -7,7 +7,7 @@
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-IDPIFY_VERSION=1.0.0
+IDPIFY_VERSION=1.1.0
 IDP_PORT=${IDP_PORT:-8080}
 IDP=http://localhost:$IDP_PORT
 export IDP_PORT

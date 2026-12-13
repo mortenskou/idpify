@@ -16,7 +16,7 @@ variables:
 resources:
   containers:
     - container: idp
-      image: ghcr.io/mortenskou/idpify:1.0.0
+      image: ghcr.io/mortenskou/idpify:1.1.0
       ports:
         - 8080:8080
       env:
@@ -58,6 +58,6 @@ steps:
     displayName: Tests
     env:
       IDP_CLIENT_SECRET: $(IDP_CLIENT_SECRET)
-  - script: docker logs "$(docker ps -q --filter ancestor=ghcr.io/mortenskou/idpify:1.0.0)"
+  - script: docker logs "$(docker ps -q --filter ancestor=ghcr.io/mortenskou/idpify:1.1.0)"
     displayName: IdPify log
     condition: failed()

@@ -104,6 +104,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		image := fs.String("image", "ghcr.io/mortenskou/idpify", "image name")
 		repo := fs.String("repo", "mortenskou/idpify", "repository, owner/name")
 		dir := fs.String("dir", ".github/release-notes", "directory of hand-written notes, <tag>.md")
+		changelog := fs.String("changelog", "CHANGELOG.md", "changelog whose section for the version is the notes when there is no notes file")
 		out := fs.String("out", "", "file to write the notes to")
 		if fs.Parse(args[1:]) != nil {
 			return 2
@@ -114,7 +115,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		var text string
 		var generate bool
-		text, generate, err = notes(*tag, *image, *repo, *dir)
+		text, generate, err = notes(*tag, *image, *repo, *dir, *changelog)
 		if err == nil {
 			err = os.WriteFile(*out, []byte(text), 0o644)
 		}
@@ -155,10 +156,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 // ---- notes ----
 
 // notes returns the release notes for tag: the hand-written text of
-// <dir>/<tag>.md when that file exists, then the install instructions. generate
-// reports whether GitHub's generated list of pull requests should follow, which
-// is only when there is no hand-written text.
-func notes(tag, image, repo, dir string) (text string, generate bool, err error) {
+// <dir>/<tag>.md when that file exists, else the changelog's section for the
+// version, then the install instructions. generate reports whether GitHub's
+// generated list of pull requests should follow, which is only when there is
+// neither.
+func notes(tag, image, repo, dir, changelog string) (text string, generate bool, err error) {
 	if _, err := parseTag(tag); err != nil {
 		return "", false, err
 	}
@@ -169,7 +171,14 @@ func notes(tag, image, repo, dir string) (text string, generate bool, err error)
 		"```\n\nOr download an archive below and check it with `sha256sum -c SHA256SUMS`.\n"
 	b, err := os.ReadFile(filepath.Join(dir, tag+".md"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return install, true, nil
+		section, err := changelogSection(changelog, version)
+		if err != nil {
+			return "", false, err
+		}
+		if section == "" {
+			return install, true, nil
+		}
+		return section + "\n\n" + install, false, nil
 	}
 	if err != nil {
 		return "", false, err
@@ -211,6 +220,101 @@ func checkNotesDir(dir string) []string {
 			if !schemeRE.MatchString(m[1]) {
 				problems = append(problems, fmt.Sprintf("%s: relative link %q does not resolve on the release page; use a full URL", name, m[1]))
 			}
+		}
+	}
+	return problems
+}
+
+// ---- changelog ----
+
+// changelogHeadingRE matches a version section's heading; changelogVersions
+// are the level-two headings of a changelog.
+var (
+	changelogHeadingRE = regexp.MustCompile(`^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$`)
+	changelogLevelTwo  = regexp.MustCompile(`(?m)^## .*$`)
+)
+
+// changelogSection returns the text of the changelog's section for version,
+// without its heading, or "" when the file or the section does not exist.
+func changelogSection(path, version string) (string, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	text := string(b)
+	heads := changelogLevelTwo.FindAllStringIndex(text, -1)
+	for i, h := range heads {
+		m := changelogHeadingRE.FindStringSubmatch(text[h[0]:h[1]])
+		if m == nil || m[1] != version {
+			continue
+		}
+		end := len(text)
+		if i+1 < len(heads) {
+			end = heads[i+1][0]
+		}
+		return strings.TrimSpace(text[h[1]:end]), nil
+	}
+	return "", nil
+}
+
+// checkChangelog returns the problems of the changelog at path: a missing
+// file, a level-two heading that is neither "## [X.Y.Z] - YYYY-MM-DD" nor a
+// first "## [Unreleased]", versions twice or not newest first, an impossible
+// date, relative links, and stable notes files in notesDir whose version has
+// no section.
+func checkChangelog(path, notesDir string) []string {
+	name := filepath.Base(path)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return []string{fmt.Sprintf("%s: %v", name, err)}
+	}
+	text := string(b)
+	var problems []string
+	have := map[string]bool{}
+	var prev *semver
+	for i, h := range changelogLevelTwo.FindAllString(text, -1) {
+		if h == "## [Unreleased]" && i == 0 {
+			continue
+		}
+		m := changelogHeadingRE.FindStringSubmatch(h)
+		if m == nil {
+			problems = append(problems, fmt.Sprintf("%s: heading %q is not \"## [X.Y.Z] - YYYY-MM-DD\" (or a first \"## [Unreleased]\")", name, h))
+			continue
+		}
+		v, err := parseTag("v" + m[1])
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %q: %v", name, h, err))
+			continue
+		}
+		if _, err := time.Parse(time.DateOnly, m[2]); err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %q: date %s is not a date", name, h, m[2]))
+		}
+		switch {
+		case have[m[1]]:
+			problems = append(problems, fmt.Sprintf("%s: version %s is listed twice", name, m[1]))
+		case prev != nil && compare(v, *prev) >= 0:
+			problems = append(problems, fmt.Sprintf("%s: version %s is below %s; list the newest first", name, m[1], prev.String()))
+		}
+		have[m[1]] = true
+		prev = &v
+	}
+	for _, m := range markdownLinkRE.FindAllStringSubmatch(text, -1) {
+		if !schemeRE.MatchString(m[1]) {
+			problems = append(problems, fmt.Sprintf("%s: relative link %q; use a full URL, as the release page and the website show this text", name, m[1]))
+		}
+	}
+	entries, _ := os.ReadDir(notesDir)
+	for _, e := range entries {
+		tag, ok := strings.CutSuffix(e.Name(), ".md")
+		v, err := parseTag(tag)
+		if !ok || err != nil || v.Pre != "" {
+			continue
+		}
+		if !have[strings.TrimPrefix(tag, "v")] {
+			problems = append(problems, fmt.Sprintf("%s: %s has no section for its version in %s", e.Name(), e.Name(), name))
 		}
 	}
 	return problems
@@ -334,6 +438,9 @@ func build(o buildOptions) error {
 	if len(docs) == 0 {
 		return fmt.Errorf("no documentation pages in %s", filepath.Join(o.Root, "docs"))
 	}
+	if _, err := os.Stat(filepath.Join(o.Root, "CHANGELOG.md")); err != nil {
+		return fmt.Errorf("CHANGELOG.md: %w", err)
+	}
 	sort.Strings(docs)
 	v, _ := parseTag(o.Tag)
 	targets := o.Targets
@@ -372,6 +479,7 @@ func build(o buildOptions) error {
 			{exe, bin, 0o755},
 			{"LICENSE", filepath.Join(o.Root, "LICENSE"), 0o644},
 			{"README.md", filepath.Join(o.Root, "README.md"), 0o644},
+			{"CHANGELOG.md", filepath.Join(o.Root, "CHANGELOG.md"), 0o644},
 			{"config.example.json", filepath.Join(o.Root, "config.example.json"), 0o644},
 		}
 		for _, d := range docs {
