@@ -739,15 +739,16 @@ func TestSCIMUserResource(t *testing.T) {
 	s.createUser("alice", func(v url.Values) {
 		v.Set("name", "Alice Smith")
 		v.Set("email", "alice@example.com")
-		v.Set("claims", `{"given_name": "Alice", "department": "R&D", "employeeNumber": "7"}`)
+		v.Set("claims", `{"given_name": "Alice", "job_title": "Engineer", "department": "R&D", "employeeNumber": "7"}`)
 	})
 	got := postBody(t, f)
 	want := map[string]any{
 		"schemas":  []any{scimUserSchema, scimEntSchema},
 		"userName": "alice", "active": true, "displayName": "Alice Smith",
 		"name":        map[string]any{"formatted": "Alice Smith", "givenName": "Alice"},
+		"title":       "Engineer",
 		"emails":      []any{map[string]any{"value": "alice@example.com", "type": "work", "primary": true}},
-		"externalId":  s.user("alice").ID,
+		"externalId":  "alice",
 		scimEntSchema: map[string]any{"department": "R&D", "employeeNumber": "7"},
 	}
 	if !reflectDeepEqualJSON(got, want) {
@@ -766,7 +767,7 @@ func reflectDeepEqualJSON(a, b any) bool {
 func TestSCIMEntraExternalID(t *testing.T) {
 	t.Parallel()
 	f := newFakeSCIM(t)
-	s := newSCIMEnv(t, f, nil, withTenant)
+	s := newSCIMEnv(t, f, func(p *config.ProvisioningSeed) { p.ExternalID = config.ExternalIDObjectID }, withTenant)
 	s.createUser("alice", nil)
 	oid := s.apiTestTokenOID("alice")
 	if got := postBody(t, f)["externalId"]; got != oid || oid == "" || oid == s.user("alice").ID {
@@ -790,7 +791,7 @@ func TestSCIMClaimsNotStrings(t *testing.T) {
 	f := newFakeSCIM(t)
 	s := newSCIMEnv(t, f, nil)
 	s.createUser("alice", func(v url.Values) {
-		v.Set("claims", `{"department": 5, "division": "North", "family_name": ["x"], "costCenter": true}`)
+		v.Set("claims", `{"department": 5, "division": "North", "family_name": ["x"], "costCenter": true, "job_title": true}`)
 	})
 	got := postBody(t, f)
 	if ent, _ := got[scimEntSchema].(map[string]any); len(ent) != 1 || ent["division"] != "North" {
@@ -798,6 +799,9 @@ func TestSCIMClaimsNotStrings(t *testing.T) {
 	}
 	if _, ok := got["name"]; ok {
 		t.Fatalf("name %v", got["name"])
+	}
+	if _, ok := got["title"]; ok {
+		t.Fatalf("title %v", got["title"])
 	}
 	if id, _ := f.user("alice"); id == "" {
 		t.Fatal("alice was not created")
@@ -810,17 +814,17 @@ func TestSCIMMappingGolden(t *testing.T) {
 	e := newEnv(t)
 	u := &store.User{ID: "u-1", Username: "alice", Name: "Alice Smith", Email: "alice@example.com", Disabled: true,
 		Claims: map[string]any{"given_name": "Alice", "family_name": "Smith", "employeeNumber": "7", "department": "R&D",
-			"costCenter": "CC1", "organization": "Org", "division": "Div", "manager": "bob", "other": "x"}}
-	got, _ := json.Marshal(scimUserResource(e.srv.scimValues(u)))
-	const golden = `{"active":false,"displayName":"Alice Smith","emails":[{"primary":true,"type":"work","value":"alice@example.com"}],"externalId":"u-1",` +
-		`"name":{"familyName":"Smith","formatted":"Alice Smith","givenName":"Alice"},"schemas":["urn:ietf:params:scim:schemas:core:2.0:User","urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"],` +
-		`"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User":{"costCenter":"CC1","department":"R\u0026D","division":"Div","employeeNumber":"7","organization":"Org"},"userName":"alice"}`
+			"costCenter": "CC1", "organization": "Org", "division": "Div", "job_title": "Engineer", "manager": "bob", "other": "x"}}
+	got, _ := json.Marshal(scimUserResource(e.srv.scimValues(u, &store.ProvisioningTarget{}, "m-7")))
+	const golden = `{"active":false,"displayName":"Alice Smith","emails":[{"primary":true,"type":"work","value":"alice@example.com"}],"externalId":"alice",` +
+		`"name":{"familyName":"Smith","formatted":"Alice Smith","givenName":"Alice"},"schemas":["urn:ietf:params:scim:schemas:core:2.0:User","urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"],"title":"Engineer",` +
+		`"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User":{"costCenter":"CC1","department":"R\u0026D","division":"Div","employeeNumber":"7","manager":{"value":"m-7"},"organization":"Org"},"userName":"alice"}`
 	if string(got) != golden {
 		t.Fatalf("resource\n%s\nwant\n%s", got, golden)
 	}
 	// Empty values are left out.
-	got, _ = json.Marshal(scimUserResource(e.srv.scimValues(&store.User{ID: "u-2", Username: "bob"})))
-	if string(got) != `{"active":true,"externalId":"u-2","schemas":["urn:ietf:params:scim:schemas:core:2.0:User","urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"],"userName":"bob"}` {
+	got, _ = json.Marshal(scimUserResource(e.srv.scimValues(&store.User{ID: "u-2", Username: "bob"}, &store.ProvisioningTarget{}, "")))
+	if string(got) != `{"active":true,"externalId":"bob","schemas":["urn:ietf:params:scim:schemas:core:2.0:User","urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"],"userName":"bob"}` {
 		t.Fatalf("minimal resource %s", got)
 	}
 }
@@ -907,7 +911,8 @@ func TestSCIMRenamed(t *testing.T) {
 	s.provisioned("alice", nil)
 	s.saveUser("alice", func(v url.Values) { v.Set("username", "alice2") })
 	wantLines(t, f, "PATCH /Users/42")
-	wantOps(t, f.received()[0], `replace userName="alice2"`)
+	// The mail nickname, the default externalId, follows the username.
+	wantOps(t, f.received()[0], `replace userName="alice2"`, `replace externalId="alice2"`)
 }
 
 // Spec: provisioning / Email cleared
@@ -1209,7 +1214,7 @@ func TestSCIMEntraStyle(t *testing.T) {
 	s.saveUser("alice2", func(v url.Values) { v.Set("groups", ""); v.Set("email", "a@example.com") })
 	wantLines(t, f, "PATCH /Users/42", "PATCH /Users/42", "PATCH /Groups/"+gid)
 	r = f.received()
-	if got := rawOps(t, r[0]); got != `[{"op":"Replace","path":"userName","value":"alice2"},{"op":"Replace","path":"active","value":"False"}]` {
+	if got := rawOps(t, r[0]); got != `[{"op":"Replace","path":"userName","value":"alice2"},{"op":"Replace","path":"active","value":"False"},{"op":"Replace","path":"externalId","value":"alice2"}]` {
 		t.Fatalf("user PATCH %s", got)
 	}
 	if got := rawOps(t, r[1]); got != `[{"op":"Add","path":"emails[type eq \"work\"].value","value":"a@example.com"}]` {

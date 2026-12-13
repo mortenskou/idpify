@@ -26,6 +26,10 @@ var (
 		{config.PatchStandard, "Standard — RFC 7644, as Entra sends with its compliance fixes"},
 		{config.PatchEntra, `Entra legacy — "Replace", "False", member removal by value list`},
 	}
+	externalIDOptions = []option{
+		{config.ExternalIDMailNickname, "Mail nickname (Entra's default)"},
+		{config.ExternalIDObjectID, "Object ID (the user ID; the oid under the Entra profile)"},
+	}
 	scimFaultOptions = []option{
 		{"", "None — behave correctly"},
 		{config.SCIMWrongToken, "Wrong bearer token"},
@@ -48,6 +52,7 @@ type targetForm struct {
 	Scope                 string
 	HasToken              bool
 	Deprovision, Styles   []option
+	ExternalIDs           []option
 	Faults                []option
 	Log                   []scimLogEntry
 	Username              string
@@ -56,7 +61,7 @@ type targetForm struct {
 
 func (s *Server) newTargetForm(t *store.ProvisioningTarget, isNew bool) targetForm {
 	f := targetForm{T: t, IsNew: isNew, Scope: strings.Join(t.ScopeGroups, ", "), HasToken: t.Token != "",
-		Deprovision: deprovisionOptions, Styles: patchStyleOptions, Faults: scimFaultOptions}
+		Deprovision: deprovisionOptions, Styles: patchStyleOptions, ExternalIDs: externalIDOptions, Faults: scimFaultOptions}
 	if !isNew {
 		f.Log = s.scimLog.read(t.ID, 0)
 		p := s.store.Provisioned(t.ID)
@@ -105,6 +110,7 @@ func (s *Server) handleAdminTargetSave(w http.ResponseWriter, r *http.Request, s
 		Disabled: form.Get("enabled") != "on", BaseURL: strings.TrimSpace(form.Get("base_url")),
 		ScopeGroups: splitList(form.Get("scope_groups")), ProvisionGroups: form.Get("provision_groups") == "on",
 		Deprovision: form.Get("deprovision"), PatchStyle: form.Get("patch_style"), Fault: form.Get("fault"),
+		ExternalID: form.Get("external_id"),
 	}
 	if id != "" {
 		mu := s.targetLock(id)
@@ -133,6 +139,8 @@ func (s *Server) handleAdminTargetSave(w http.ResponseWriter, r *http.Request, s
 		errMsg = "Deprovisioning must be one of the listed choices."
 	case !optionValue(patchStyleOptions, t.PatchStyle):
 		errMsg = "PATCH style must be one of the listed choices."
+	case t.ExternalID != "" && !optionValue(externalIDOptions, t.ExternalID):
+		errMsg = "External ID must be one of the listed choices."
 	case !optionValue(scimFaultOptions, t.Fault):
 		errMsg = "Fault injection must be one of the listed choices."
 	}

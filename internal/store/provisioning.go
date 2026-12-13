@@ -21,10 +21,12 @@ type ProvisioningTarget struct {
 	ProvisionGroups bool     `json:"provision_groups,omitempty"`
 	// Deprovision is "disable" or "delete"; PatchStyle "standard" or
 	// "entra"; Fault "", "wrong_token" or "no_token".
-	Deprovision string    `json:"deprovision,omitempty"`
-	PatchStyle  string    `json:"patch_style,omitempty"`
-	Fault       string    `json:"fault,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
+	Deprovision string `json:"deprovision,omitempty"`
+	PatchStyle  string `json:"patch_style,omitempty"`
+	// ExternalID is "mail_nickname" (also when empty) or "object_id".
+	ExternalID string    `json:"external_id,omitempty"`
+	Fault      string    `json:"fault,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 // Provisioned is what IdPify provisioned to one target: per IdPify user ID
