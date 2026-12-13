@@ -64,6 +64,23 @@ tar -xzf idpify_1.2.3_linux_amd64.tar.gz
 ./idpify_1.2.3_linux_amd64/idpify -version
 ```
 
+To start it, copy `config.example.json` to `config.json`, change the passwords in it, and run `idpify` in that folder (or pass `-config` with the file's path). The admin UI is then at http://localhost:8080.
+
+On Windows, in PowerShell (compare the hash with the file's line in `SHA256SUMS`):
+
+```powershell
+(Get-FileHash idpify_1.2.3_windows_amd64.zip -Algorithm SHA256).Hash.ToLower()
+Expand-Archive idpify_1.2.3_windows_amd64.zip -DestinationPath .
+cd idpify_1.2.3_windows_amd64
+Unblock-File .\idpify.exe
+Copy-Item config.example.json config.json
+.\idpify.exe
+```
+
+Run it from a terminal like this. Double-clicking `idpify.exe` opens a console window that closes when IdPify stops, so without a `config.json` it seems to disappear.
+
+The binaries are not code-signed. Downloaded with a browser, Windows says "Windows protected your PC" (SmartScreen) and macOS says it cannot verify the app. After checking the checksum, allow it once: on Windows with `Unblock-File` as above, or **More info → Run anyway**; on macOS with `xattr -d com.apple.quarantine ./idpify`. The Docker image and `go install` don't get this warning.
+
 The binaries are static; they need nothing else installed. Example: [`examples/run-binary`](examples/run-binary/).
 
 ### Docker image
