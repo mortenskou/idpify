@@ -1,0 +1,177 @@
+# Configuration
+
+Every configuration key, environment variables in the file, the configuration in an environment variable, and sessions that survive a restart.
+
+- [Users](#users)
+- [Clients](#clients)
+- [Service providers](#service-providers)
+- [Environment variables](#environment-variables)
+- [Configuration in an environment variable](#configuration-in-an-environment-variable)
+- [Sessions across restarts](#sessions-across-restarts)
+
+Everything is in one JSON file (or in [one environment variable](#configuration-in-an-environment-variable)). Start from [`config.example.json`](../config.example.json). The top-level keys come first, then the keys of [users](#users), [clients](#clients) and [service providers](#service-providers). Mistakes that would otherwise be silently ignored stop the server at startup with a message: an unknown key, anything after the configuration object, the same user, client or service provider listed twice, or a value that a choice field (`mfa`, `fault`, `nameid_format`, `slo_binding`, `encryption_method`, `key_transport`) does not accept. String values can take [environment variables](#environment-variables).
+
+| Key | Purpose |
+|---|---|
+| `issuer` | Public base URL (default `http://localhost:8080`). It is the OIDC issuer and the SAML entity ID. Cookies are `HttpOnly` and `SameSite=Lax`, and `Secure` when it is https; under the [Auth0 profile](profiles.md#replacing-auth0) with an https issuer the session cookie is `SameSite=None`. |
+| `listen` | Listen address (default `:8080`). |
+| `data_dir` | Where `store.json` and the keys are kept (default `./data`). |
+| `in_memory` | Keep everything in memory. The signing key is regenerated on every start unless `signing` is set. |
+| `signing.key`, `signing.certificate` | PEM files with the RSA signing key (PKCS#8 or PKCS#1, at least 2048 bits) and its certificate. Set both or neither. When set, they sign tokens and SAML messages and are published in the JWKS and the SAML metadata, also with `in_memory`, so apps can pin the certificate. Nothing is written to `data_dir` for them. Paths are relative to the working directory. |
+| `signing.algorithms` | Signing algorithms besides RS256, which is always on: `PS256`, `ES256` or both, e.g. `["RS256","ES256","PS256"]`. Each gets its own key. Default: RS256 only. See [Signing algorithms](signing-keys.md#signing-algorithms). |
+| `signing.keys` | PEM files with the keys of enabled algorithms, instead of generated ones: `{"ES256": "ec.pem", "PS256": "pss.pem"}`. ES256 takes a P-256 key (PKCS#8 or SEC 1), PS256 an RSA key of at least 2048 bits (PKCS#8 or PKCS#1). The RS256 key is `signing.key`. Nothing is written to `data_dir` for them. |
+| `emulate.profile` | The hosted identity provider to [emulate](profiles.md): `none` (default, also when empty), `entra`, `cognito`, `okta`, `auth0`, `google` or `firebase`. |
+| `emulate.entra.tenant_id` | A GUID, required with `emulate.profile` `entra`: see [Replacing Entra ID](profiles.md#replacing-entra-id). Checked even when another profile is chosen. |
+| `emulate.cognito.user_pool_id` | A user pool ID such as `us-east-1_Example1` (a region, `_`, letters and digits), required with `emulate.profile` `cognito`: see [Replacing Amazon Cognito](profiles.md#replacing-amazon-cognito). Checked even when another profile is chosen. |
+| `emulate.okta.authorization_server` | `default` (also when empty), a custom authorization server ID of up to 64 letters and digits such as `aus1a2b3c4d5e6f7g8h9`, or `org` for the org authorization server: see [Replacing Okta](profiles.md#replacing-okta). Checked even when another profile is chosen. |
+| `emulate.okta.audience` | The access-token audience of the custom authorization server (default `api://default`). Not allowed with `org`. |
+| `emulate.okta.groups_filter` | A regular expression a group name must match in full to be in the `groups` claim (default `.*`), like Okta's "Matches regex" filter. |
+| `emulate.auth0.provider` | The `sub` prefix, Auth0's identity provider ID (default `auth0`; `google-oauth2`, `samlp`, …): lower-case letters, digits and `-`. See [Replacing Auth0](profiles.md#replacing-auth0). The `emulate.auth0` settings are checked even when another profile is chosen. |
+| `emulate.auth0.default_audience` | The tenant's default API: the client ID of a client in the file with `api_scopes`, used when a request names no `audience`. |
+| `emulate.auth0.allowed_logout_urls` | The tenant's allowed logout URLs (absolute http or https, no fragment), for `/v2/logout` without `client_id` and `/oidc/logout` without a client. |
+| `emulate.auth0.groups_claim` | A namespaced claim name (an http or https URL, not on `auth0.com`, `webtask.io` or `webtask.run`) that carries the user's groups in ID tokens, JWT access tokens and userinfo. |
+| `emulate.auth0.rbac` | Per API (its client ID in the file): `{"add_permissions": true, "roles": {"<group>": ["<api scope>", …]}}`. The user's groups act as Auth0 roles. |
+| `emulate.google.issuer` | `provider` (default, also when empty): tokens and discovery carry `https://accounts.google.com`, which Google's libraries require; `local`: the configured `issuer`, for generic OIDC libraries that want discovery's `issuer` to be its URL. See [Replacing Google Sign-In](profiles.md#replacing-google-sign-in). The `emulate.google` and `emulate.firebase` settings are checked even when another profile is chosen. |
+| `emulate.google.hosted_domains` | Email domains whose users get an `hd` claim, as Google Workspace accounts do: `["example.com"]`. Stored in lower case; no `@`, `*`, `/` or spaces, and no domain twice. |
+| `emulate.firebase.project_id` | The Firebase project ID, required with `emulate.profile` `firebase`: 6 to 30 lower-case letters, digits and `-`, starting with a letter, not ending with `-`, and not one of IdPify's own paths (`static`, `account`, `authorize`, …). See [Replacing Firebase Authentication](profiles.md#replacing-firebase-authentication). |
+| `emulate.firebase.issuer` | `provider` (default): `https://securetoken.google.com/{project_id}`, what every Firebase verifier compares; `local`: `{issuer}/{project_id}`. |
+| `emulate.firebase.toolkit_client` | The `client_id` of a client in the file whose tokens, MFA policy, allowed origins and fault the [Identity Toolkit paths](profiles.md#signing-in-with-the-firebase-client-sdks) use; it must not ask for consent. Empty (the default) leaves those paths off. |
+| `emulate.firebase.api_key` | When set (letters, digits, `-` and `_`), Identity Toolkit requests must carry it as `?key=`; empty (the default) accepts any key, as Firebase's emulator does. |
+| `emulate.auth0.organizations`, `emulate.auth0.organization_names` | Organizations: `[{"id": "org_…", "name": "acme", "members": ["alice"]}]` (IDs `org_` and letters or digits, names lower case, both unique, members are usernames); with `organization_names` the `organization` parameter also takes a name and tokens carry `org_name`. |
+| `entra.tenant_id` | Deprecated: the earlier form of `emulate.profile` `entra` with `emulate.entra.tenant_id`. It still works and logs a warning at start; it can't be combined with the `emulate` block. It will be removed in the next major version. |
+| `saml.publish_encryption_key` | Add the IdP certificate to the SAML metadata as an encryption key, so service providers can [encrypt NameIDs](saml.md#encrypted-nameids-and-attributes) in their logout requests to it. Off by default. |
+| `seed_mode` | `create` (default): `users`, `clients` and `service_providers` are created only when missing, so edits made in the UI survive restarts. `overwrite`: on every start they are set to exactly what this file says (a key left out gets its default); a user keeps its ID and passkeys. Entries that are not in the file are left alone. `overwrite` resets passwords, TOTP secrets and client secrets on every start, so use it for test environments. |
+| `trust_proxy` | Set to `true` when the server runs behind a reverse proxy. The address shown for a session is then the last entry of `X-Forwarded-For`, which is the one the nearest proxy added. Off by default, where the header is ignored and the address of the connection is shown. With more than one proxy in a row, the inner proxy's address is shown. |
+| `admin` | The bootstrap admin: `username` and `password` (both required), `email`, `name`, `mfa` (`"required"` forces a second factor), and `id` (a fixed user ID, see `users[]`). It is re-applied on every start, its password always comes from this file, and it can't be deleted from the UI. |
+| `webauthn.rp_id`, `rp_name`, `origins` | Passkey settings. They default to the issuer's host, `IdPify`, and the issuer's origin. |
+| `tokens.access_token_ttl`, `id_token_ttl`, `refresh_token_ttl`, `session_ttl` | Go durations such as `"1h"` or `"15m"`, greater than zero. Leave one out to get its default: 1h, 1h, 24h, 8h (`refresh_token_ttl` is 90 days under the [Entra profile](profiles.md#replacing-entra-id)). |
+| `tls.cert`, `tls.key` | Certificate and key files to serve https. |
+| `tls.self_signed` | Generate a self-signed certificate for the issuer's host instead. |
+| `registration.enabled` | Turn on [dynamic client registration](oidc.md#dynamic-client-registration) at `/register`. Off by default. |
+| `registration.initial_access_token` | Require this token (16 characters or more) as a bearer token to register. Without it anyone who can reach the server can register a client. Needs `registration.enabled`. |
+| `device_flow.enabled` | Turn on the [device flow](oidc.md#device-flow) (RFC 8628) for every client. Off by default. |
+| `device_flow.interval`, `code_lifetime` | How long a device must wait between polls (default `5s`, at least `1s`) and how long a device code lasts (default `15m`, longer than the interval). Shorten them to reach `slow_down` and `expired_token` quickly in tests. |
+| `cors.max_age` | How long a browser may cache a [CORS preflight](oidc.md#browser-apps-cors) answer (`Access-Control-Max-Age`), a duration in whole seconds from `0s` to `24h`. Default `600s` (10 minutes). `"0s"` sends no `Access-Control-Max-Age`, so every request is preflighted, which helps when you are changing a client's origins. |
+| `ciba.enabled` | Turn on [CIBA](oidc.md#ciba) (Client-Initiated Backchannel Authentication) for every confidential client. Off by default. |
+| `ciba.interval`, `request_lifetime` | How long a client must wait between polls (default `5s`, at least `1s`) and how long a request waits for the user (default `5m`, longer than the interval). |
+| `sessions.persist` | Keep browser sessions and refresh tokens across restarts, in `data_dir/sessions.json`. Off by default. Can't be combined with `in_memory`. See [Sessions across restarts](#sessions-across-restarts). |
+| `test_mode.magic_otp` | A TOTP code accepted for every user (for automated tests). |
+| `test_mode.show_totp_codes` | Show the current code on the MFA page. |
+| `test_mode.password_grant` | Accept `grant_type=password` at the token endpoint. See [Test API](test-api.md). |
+| `test_mode.api_key` | Turn on the [test API](test-api.md) under `/test/`, for requests that send this key (16 characters or more) as a bearer token. Take it from an environment variable. |
+| `users`, `clients`, `service_providers` | Seed data. How they are applied on start depends on `seed_mode`. Each username (in any letter case, and not the admin's), `client_id` and `entity_id` may appear once. |
+| `provisioning` | [SCIM provisioning](provisioning.md) targets, seeded like clients (created when missing; set again with `seed_mode` `overwrite`). Their keys are listed in that section. |
+
+## Users
+
+| Key | Purpose |
+|---|---|
+| `username`, `password` | Login credentials. A user without a password can only sign in with a passkey. |
+| `id` | A fixed user ID: the OIDC `sub` and the persistent SAML NameID. 1 to 64 letters, digits, `.`, `_`, `~` or `-`, unique across users and the admin. Without it the ID is random, which with `in_memory` means a new one on every start. If a stored user with the same username has another ID, the server refuses to start rather than rename it. |
+| `disabled` | The user exists but cannot sign in. |
+| `email`, `name`, `groups`, `claims` | Profile data. `claims` is a free-form object that ends up in ID tokens and SAML attributes. |
+| `admin` | Give the user access to the admin UI. |
+| `mfa` | `required` forces a second factor for this user; `optional` (or empty) does not. |
+| `totp_secret` | Pre-enroll TOTP with a fixed base32 seed. |
+
+## Clients
+
+| Key | Purpose |
+|---|---|
+| `client_id` | Required. |
+| `client_secret` | Required unless `public` is true or `token_endpoint_auth_method` is `private_key_jwt` (then it is refused). |
+| `public` | Public client: no secret, PKCE. |
+| `name` | Display name. |
+| `redirect_uris`, `post_logout_redirect_uris` | Allowed redirect targets. |
+| `mfa` | `optional`, `required` or `none`. |
+| `fault` | `expired`, `wrong_audience`, `wrong_issuer`, `bad_signature`, `missing_nonce`, `wrong_nonce`, `unknown_kid` (validly signed, but with a `kid` that is not in the JWKS), `wrong_hash` (`at_hash` and `c_hash` that don't match), or the [algorithm faults](signing-keys.md#signing-algorithms) `alg_none`, `alg_hs256` and `wrong_alg`. With a [DPoP](oidc.md#dpop) proof only: `dpop_wrong_jkt` or `dpop_no_cnf`. For [logout tokens](oidc.md#back-channel-logout) only: `logout_expired`, `logout_wrong_audience`, `logout_wrong_issuer`, `logout_bad_signature` or `logout_nonce`. For [front-channel logout](oidc.md#front-channel-logout) only: `frontchannel_wrong_iss` or `frontchannel_wrong_sid`. For [CIBA](oidc.md#ciba) pings only: `ciba_ping_wrong_token` or `ciba_ping_missing`. With the [Cognito profile](profiles.md#replacing-amazon-cognito) only: `cognito_wrong_token_use`. With the [Google profile](profiles.md#replacing-google-sign-in) only: `google_wrong_hd`, `google_email_unverified`, `google_issuer_without_scheme` or `google_no_refresh_token`. With the [Firebase profile](profiles.md#replacing-firebase-authentication) only: `firebase_wrong_project`. With the [Okta profile](profiles.md#replacing-okta) only: `okta_scp_string` or `okta_missing_groups`. With the [Auth0 profile](profiles.md#replacing-auth0) only: `auth0_missing_audience`, `auth0_missing_permission` or `auth0_wrong_org`. Leave empty for correct behavior. |
+| `backchannel_logout_uri` | Where the app receives [logout tokens](oidc.md#back-channel-logout). Absolute `http` or `https`, no fragment. Empty: nothing is sent. |
+| `backchannel_logout_session_required` | Stored and returned in registration. Logout tokens always carry `sid`. |
+| `frontchannel_logout_uri` | Loaded in a hidden frame on the signed-out page ([front-channel logout](oidc.md#front-channel-logout)). Absolute `http` or `https` with a plain host name or IP address and an optional port; no user info, no fragment. Empty: no frame. |
+| `frontchannel_logout_session_required` | `true` adds `iss` and `sid` to the frame's URL. |
+| `consent` | `true` makes users agree on a [consent page](oidc.md#consent) before the app gets their data. Off by default. |
+| `api_scopes` | Scope names this client exposes as an [API](oidc.md#apis-and-token-exchange), e.g. `["access_as_user"]`. No spaces or `/`, not `.default`. Empty: not an API. |
+| `token_exchange` | `true` lets this confidential client [exchange](oidc.md#apis-and-token-exchange) a user's access token for one addressed to an API. Off by default. |
+| `implicit_id_token`, `implicit_access_token` | `true` allows the [implicit and hybrid](oidc.md#implicit-and-hybrid-flows) response types that return an ID token, or an access token, from the authorization endpoint. Off by default. |
+| `jwks` | The client's public signing keys, a JWK set object (`{"keys": [...]}`): RSA of 2048 to 8192 bits or EC P-256, no private parts, `use` absent or `sig`, a distinct `kid` on each when there are several. For [key-based clients](oidc.md#key-based-clients) and [signed request objects](oidc.md#signed-request-objects). |
+| `token_endpoint_auth_method` | `private_key_jwt`: the client [authenticates](oidc.md#key-based-clients) with an assertion signed by one of its `jwks` keys, and has no secret. Absent: a secret, or none for a public client. |
+| `require_signed_request_object` | `true` refuses authorization requests that are not a [signed request object](oidc.md#signed-request-objects) (`invalid_request`). Off by default. |
+| `require_pushed_authorization_requests` | `true` refuses authorization requests that were not [pushed](oidc.md#pushed-authorization-requests) to `/par` first (`invalid_request`). Off by default. |
+| `dpop_bound_access_tokens` | `true` makes every token request need a [DPoP](oidc.md#dpop) proof (`invalid_dpop_proof` without one), and refuses response types that return an access token from the authorization endpoint. Off by default. |
+| `dpop_nonce` | `true` makes this client's [DPoP](oidc.md#dpop) proofs carry a nonce the server issued (`use_dpop_nonce` and a `DPoP-Nonce` header otherwise). Off by default. |
+| `id_token_signed_response_alg` | `RS256` (default), `PS256` or `ES256`: signs this client's ID tokens and [logout tokens](oidc.md#back-channel-logout). Must be an [enabled algorithm](signing-keys.md#signing-algorithms). |
+| `access_token_signed_response_alg` | `RS256` (default), `PS256` or `ES256`: signs access tokens addressed to this client, its own or, for an [API](oidc.md#apis-and-token-exchange), those other clients get for it. Must be an enabled algorithm. |
+| `allowed_origins` | Origins whose JavaScript may call this client's endpoints from the browser ([CORS](oidc.md#browser-apps-cors)), besides the origins of its redirect URIs: `["http://localhost:5173"]`. Each is `scheme://host[:port]` (`http` or `https`), without a path; a trailing `/` is dropped. `*` only with `allow_any_origin`. |
+| `allow_any_origin` | `true` lets every origin except `null` call this client's endpoints from the browser; the origin is echoed, never `*`. For quick local tests. Off by default. |
+| `backchannel_token_delivery_mode` | [CIBA](oidc.md#ciba) delivery mode: `poll` (default) or `ping`. `push` is not supported. |
+| `backchannel_client_notification_endpoint` | Where a `ping` client is told that the user has answered. Absolute `http` or `https`, no fragment; required for `ping`, kept and ignored for `poll`. |
+| `backchannel_user_code_parameter` | Only `false` (or absent): CIBA user codes are not supported. |
+
+## Service providers
+
+| Key | Purpose |
+|---|---|
+| `entity_id`, `acs_urls` | Required. The first ACS URL is the default. |
+| `name` | Display name. |
+| `nameid_format` | `email` (default), `persistent`, `transient` or `unspecified`. |
+| `mfa` | `optional`, `required` or `none`. |
+| `sign_response` | Also sign the Response (the Assertion is always signed). |
+| `certificate` | The SP's signing certificate (PEM), used to verify its requests. |
+| `require_signed_requests` | Reject unsigned AuthnRequests and LogoutRequests, and treat an unsigned LogoutResponse as not confirmed. A LogoutRequest over [SOAP](saml.md#soap-single-logout) must be signed in any case. |
+| `slo_url`, `slo_binding` | Single Logout endpoint and binding (`redirect` or `post`). |
+| `slo_soap_url` | SOAP logout endpoint, an absolute `http` or `https` URL. When set, IdPify sends this SP's LogoutRequests there directly instead of through the browser. See [SOAP Single Logout](saml.md#soap-single-logout). Empty (default): never contacted by SOAP. |
+| `encrypt_assertions` | Encrypt the assertion for this SP. |
+| `encrypt_nameid` | Send the NameID as an `EncryptedID`, in assertions and in logout requests to this SP. See [encrypted NameIDs and attributes](saml.md#encrypted-nameids-and-attributes). |
+| `encrypt_attributes` | Send each attribute as its own `EncryptedAttribute`. |
+| `encryption_certificate` | Certificate to encrypt to (assertions, NameID, attributes). Defaults to `certificate`. |
+| `encryption_method` | `aes256-gcm` (default), `aes128-gcm`, `aes256-cbc` or `aes128-cbc`. |
+| `key_transport` | `rsa-oaep-mgf1p` (default) or `rsa-oaep`. |
+| `fault` | `expired`, `wrong_audience`, `wrong_issuer`, `bad_signature` or `unsigned`. Leave empty for correct behavior. |
+
+The config format is JSON because the standard library has no YAML parser.
+
+## Environment variables
+
+Any string value in the file can take values from the environment, so secrets and per-environment URLs stay out of the file:
+
+| Write | Gives |
+|---|---|
+| `"${NAME}"` | The variable `NAME`. Startup fails, naming it, when it is not set. |
+| `"${NAME:-default}"` | `NAME`, or `default` when `NAME` is unset or empty. |
+| `"https://${HOST}:${PORT}/cb"` | Several variables and plain text in one value. |
+| `"$${"` | A literal `${`. A `$` on its own needs no escaping, so `"pa$word"` stays as it is. |
+
+Variable names are letters, digits and underscores, starting with a letter or underscore. Only string values are substituted; keys, numbers and booleans (such as `in_memory`) are not. A value is inserted as text, so a variable can't add keys or change the file's structure.
+
+## Configuration in an environment variable
+
+Instead of a file, the whole JSON configuration can be in the environment variable `IDPIFY_CONFIG`, for setups that cannot mount a file, such as [CI service containers](ci.md#service-containers). It is read with the same rules as a file: one JSON object, unknown keys refused, `${NAME}` substitution, defaults and validation. Errors name `IDPIFY_CONFIG` where they would name the file. Relative paths in it (`data_dir`, `signing.key`, …) are relative to the working directory.
+
+IdPify takes its configuration from exactly one source:
+
+| `-config` | `IDPIFY_CONFIG` | Configuration |
+|---|---|---|
+| not given | not set | `config.json` in the working directory. When it is missing, startup fails naming both `-config` and `IDPIFY_CONFIG`. |
+| given | not set | That file. |
+| not given | set | The variable. A `config.json` in the working directory is ignored, with a warning in the log. |
+| given | set | None: startup fails naming both. |
+| either | set but empty or only whitespace | None: startup fails with `IDPIFY_CONFIG is set but empty`, so a CI variable that did not resolve doesn't fall back to a file. |
+
+The "idpify listening" line names the source (`config=IDPIFY_CONFIG` or `config=<path>`). Neither the log nor an error message quotes the configuration.
+
+Keep the secrets in their own variables and refer to them with `${NAME}`: CI systems mask secret variables in their logs, and the variable's value is visible to anyone who can inspect the container or process (`docker inspect`), as a mounted file is to anyone who can read it. Linux limits one environment variable to 128 KiB; a larger configuration needs a file.
+
+## Sessions across restarts
+
+With `"sessions": {"persist": true}`, a restart of IdPify no longer signs everyone out. Use it to test that your app keeps working when its identity provider is redeployed or its container restarts.
+
+- **Kept:** browser sessions (the user, how they signed in, `auth_time`, the apps they signed in to and what SAML Single Logout needs) and refresh tokens, each until it expires. A browser that was signed in still is, and a refresh token issued before the restart can still be redeemed once.
+- **Also kept under the [Google profile](profiles.md#replacing-google-sign-in):** its opaque access tokens, so an app's stored access token still works at userinfo and tokeninfo.
+- **Not kept:** sign-ins in progress, authorization codes, apps' pending requests and logouts in progress. A user in the middle of signing in starts over.
+- **Ended stays ended:** the file is written as soon as a session or refresh token is created, changed or ended, so logging out, revoking a session or token, and `/test/reset` are not undone by a restart, even after a crash. A session of a user who was disabled or deleted while IdPify was stopped is refused.
+- **Changes from the configuration file count:** a start that changes a user through the file (the `admin` block, or a user in `seed_mode: "overwrite"`) ends that user's saved sessions and tokens as the same change in the admin UI does. A disabled or deleted user's sessions are removed and their refresh tokens end (under the Entra, Okta, Auth0 and Google profiles a disabled user's refresh tokens work again once the user is enabled, as there). A password changed by the file is an administrator setting it: under the [Entra profile](profiles.md#replacing-entra-id) it revokes the user's refresh tokens of public clients (`AADSTS50173`); other profiles keep them, as in the admin UI. A user created again under the same configured `id` (for example after `store.json` was deleted) gets none of the earlier user's sessions or tokens.
+- **No notifications at a start:** what a start ends is not announced to apps (no back-channel or SAML SOAP logout, no provisioning), unlike the admin UI: the apps are often not running yet when IdPify starts, and each unreachable one would delay the start. To test those notifications, disable the user in the admin UI or with the [test API](test-api.md) instead.
+- **The file holds live credentials:** `data_dir/sessions.json` contains session cookie values and refresh tokens. It is written with mode 0600, like `store.json`. Don't commit it or copy it out of the test environment.
+- **Damaged file:** if the file can't be read, IdPify refuses to start and leaves the file alone. Delete it to start without sessions.
+
+Example: [`examples/run-sessions-across-restarts`](../examples/run-sessions-across-restarts/).

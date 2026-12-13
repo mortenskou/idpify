@@ -1,0 +1,18 @@
+{
+  "issuer": "https://${IDP_HOST:-idp}",
+  "listen": "${IDP_LISTEN:-:443}",
+  "in_memory": true,
+  "tls": {"cert": "${IDP_TLS_CERT}", "key": "${IDP_TLS_KEY}"},
+  "emulate": {"profile": "entra", "entra": {"tenant_id": "6f1c2e4a-0b9d-4c3e-8a7f-123456789abc"}},
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "test_mode": {"api_key": "${IDP_TEST_API_KEY}", "password_grant": true},
+  "users": [
+    {"id": "3f1d7c2a-6b8e-4c5d-9a0f-1e2d3c4b5a69", "username": "alice", "password": "alice-pass", "email": "alice@example.test", "name": "Alice Example"}
+  ],
+  "clients": [
+    {"client_id": "desktop", "public": true, "name": "Desktop app", "redirect_uris": ["http://localhost"]},
+    {"client_id": "daemon", "client_secret": "${IDP_CLIENT_SECRET}", "name": "Nightly job"},
+    {"client_id": "api-a", "client_secret": "${IDP_API_A_SECRET}", "name": "Orders API", "api_scopes": ["access_as_user"], "token_exchange": true},
+    {"client_id": "api-b", "client_secret": "${IDP_API_B_SECRET}", "name": "Stock API", "api_scopes": ["read", "write"]}
+  ]
+}

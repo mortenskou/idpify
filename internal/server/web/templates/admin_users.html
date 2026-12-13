@@ -1,0 +1,21 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <h1 class="ma-page-title">Users</h1>
+  <p class="ma-page-desc">People who can sign in, with their second factors.</p>
+</div><div class="ma-page-actions"><a class="ma-btn ma-btn--primary" href="/admin/users/new">{{icon "plus" 18}}New user</a></div></div>
+{{end}}
+{{define "content"}}
+<div class="ma-table-wrap"><div class="ma-table-scroll"><table class="ma-table">
+<thead><tr><th scope="col">User</th><th scope="col">Status</th><th scope="col">Groups</th><th scope="col">Second factors</th><th scope="col">Last sign-in</th></tr></thead>
+<tbody>
+{{range .D}}
+<tr>
+  <td><div class="ma-cell-user"><span class="ma-avatar" aria-hidden="true">{{initial .Username}}</span><div><div class="ma-cell-primary"><a href="/admin/users/{{.ID}}">{{.Username}}</a></div><div class="ma-cell-secondary">{{.Email}}</div></div></div></td>
+  <td><div class="app-inline">{{if .Disabled}}<span class="ma-badge ma-badge--danger"><span class="ma-badge-dot"></span>Disabled</span>{{else}}<span class="ma-badge ma-badge--success"><span class="ma-badge-dot"></span>Active</span>{{end}}{{if .Admin}}<span class="ma-badge ma-badge--brand">Admin</span>{{end}}{{if eq .MFA "required"}}<span class="ma-badge">MFA required</span>{{end}}</div></td>
+  <td>{{join .Groups ", "}}</td>
+  <td><div class="app-inline">{{if .TOTPEnabled}}<span class="ma-badge ma-badge--info">TOTP</span>{{end}}{{if .Passkeys}}<span class="ma-badge ma-badge--info">{{len .Passkeys}} passkey{{if gt (len .Passkeys) 1}}s{{end}}</span>{{end}}{{if not (or .TOTPEnabled .Passkeys)}}<span class="app-muted">—</span>{{end}}</div></td>
+  <td class="app-muted">{{ago .LastLogin}}</td>
+</tr>
+{{end}}
+</tbody></table></div></div>
+{{end}}

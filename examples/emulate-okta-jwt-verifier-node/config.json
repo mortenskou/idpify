@@ -1,0 +1,19 @@
+{
+  "issuer": "https://localhost:${IDP_PORT:-8080}",
+  "listen": "127.0.0.1:${IDP_PORT:-8080}",
+  "data_dir": "${IDP_DATA_DIR:-./data}",
+  "tls": {"self_signed": true},
+  "emulate": {"profile": "okta", "okta": {"authorization_server": "default", "audience": "api://default"}},
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "test_mode": {"api_key": "${IDP_TEST_API_KEY}"},
+  "users": [
+    {"id": "00uexample0alice0001", "username": "alice", "password": "alice-pass", "email": "alice@example.test", "groups": ["Everyone", "admins"]}
+  ],
+  "clients": [
+    {"client_id": "web", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["https://localhost:3000/callback"]},
+    {"client_id": "web-expired", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["https://localhost:3000/callback"], "fault": "expired"},
+    {"client_id": "web-wrong-audience", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["https://localhost:3000/callback"], "fault": "wrong_audience"},
+    {"client_id": "web-bad-signature", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["https://localhost:3000/callback"], "fault": "bad_signature"},
+    {"client_id": "web-scp-string", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["https://localhost:3000/callback"], "fault": "okta_scp_string"}
+  ]
+}

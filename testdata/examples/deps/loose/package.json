@@ -1,0 +1,5 @@
+{
+  "name": "fixture-loose",
+  "private": true,
+  "dependencies": {"example-pkg": "^1.0.0"}
+}

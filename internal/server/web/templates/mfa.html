@@ -1,0 +1,27 @@
+{{define "header"}}
+<div>
+  <h1>Verify it's you</h1>
+  <p class="app-lead">{{if .D.User}}Signed in as <strong>{{.D.User.Username}}</strong>. {{end}}{{if .D.Required}}This sign-in requires a second step.{{else}}Your account has two-step verification turned on.{{end}}</p>
+</div>
+{{end}}
+{{define "content"}}
+{{if .D.TOTP}}
+<form method="post" action="/login/totp" class="app-stack">
+  <input type="hidden" name="flow" value="{{.D.FlowID}}">
+  <div class="ma-field">
+    <label class="ma-label" for="code">Code from your authenticator app</label>
+    <input class="ma-input app-code-input" id="code" name="code" inputmode="numeric" pattern="[0-9 ]*" autocomplete="one-time-code" maxlength="7" required autofocus>
+  </div>
+  {{if .D.TestCode}}{{template "testcode" .D.TestCode}}{{end}}
+  <button class="ma-btn ma-btn--lg ma-btn--primary app-block">Verify code</button>
+</form>
+{{end}}
+{{if and .D.TOTP .D.Passkey}}<div class="app-divider"><span>or</span></div>{{end}}
+{{if .D.Passkey}}
+<div class="app-stack app-stack--tight">
+  <button class="ma-btn ma-btn--lg {{if .D.TOTP}}ma-btn--secondary{{else}}ma-btn--primary{{end}} app-block" type="button" data-passkey-login data-flow="{{.D.FlowID}}">{{icon "key" 18}}Use a passkey</button>
+  {{template "jserror"}}
+</div>
+{{end}}
+<form method="post" action="/login/cancel" class="app-center"><input type="hidden" name="flow" value="{{.D.FlowID}}"><button class="ma-btn ma-btn--ghost ma-btn--sm" type="submit">Cancel sign-in</button></form>
+{{end}}

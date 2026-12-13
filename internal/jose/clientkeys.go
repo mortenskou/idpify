@@ -1,0 +1,302 @@
+package jose
+
+// Verification of JWTs that clients sign with their own keys: assertions for
+// private_key_jwt client authentication (RFC 7523) and request objects (RFC
+// 9101). The keys come only from the client's registered JWK set, never from
+// the token; the algorithm must fit the key; none, HMAC, crit and keys or
+// key URLs in the header are refused. Separate from Signer, which signs
+// with the IdP's own key.
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"strings"
+)
+
+// ClientAlgs are the signature algorithms accepted from clients.
+var ClientAlgs = []string{"RS256", "PS256", "ES256"}
+
+// ClientKey is one public key of a client.
+type ClientKey struct {
+	KID, Use, Alg string
+	RSA           *rsa.PublicKey
+	EC            *ecdsa.PublicKey
+}
+
+// ClientKeys is a client's public key set.
+type ClientKeys struct{ keys []ClientKey }
+
+// Len returns the number of keys.
+func (ks ClientKeys) Len() int { return len(ks.keys) }
+
+var b64s = b64.Strict()
+
+// privateMembers are JWK members that hold private or symmetric key material.
+var privateMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
+
+// ParseClientKeys reads a JWK set ({"keys": [...]}) of public signing keys:
+// RSA of at least 2048 bits or EC P-256, without private parts, use absent
+// or sig, alg absent or one that fits the key, and distinct kids when there
+// are several keys. Errors name the key (counted from 1) and the rule.
+func ParseClientKeys(raw []byte) (ClientKeys, error) {
+	var doc struct {
+		Keys []map[string]json.RawMessage `json:"keys"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return ClientKeys{}, fmt.Errorf("the key set is not a JSON object with a keys array: %v", err)
+	}
+	if len(doc.Keys) == 0 {
+		return ClientKeys{}, errors.New("the key set needs at least one key in keys")
+	}
+	var ks ClientKeys
+	kids := map[string]bool{}
+	for i, m := range doc.Keys {
+		k, err := parseClientKey(m)
+		if err != nil {
+			return ClientKeys{}, fmt.Errorf("key %d: %v", i+1, err)
+		}
+		if len(doc.Keys) > 1 {
+			if k.KID == "" {
+				return ClientKeys{}, fmt.Errorf("key %d: a set with several keys needs a kid on each", i+1)
+			}
+			if kids[k.KID] {
+				return ClientKeys{}, fmt.Errorf("key %d: kid %q is used twice", i+1, k.KID)
+			}
+			kids[k.KID] = true
+		}
+		ks.keys = append(ks.keys, k)
+	}
+	return ks, nil
+}
+
+// MaxRSABits is the largest RSA modulus a client key or DPoP proof key may
+// have. A key comes from the request, and verifying with a modulus of
+// millions of bits costs far more than the request's size. 8192 is the
+// limit Go's crypto/tls puts on peers' RSA keys (CVE-2023-29409), and above
+// the 4096 bits that clients and providers use in practice.
+const MaxRSABits = 8192
+
+func parseClientKey(m map[string]json.RawMessage) (ClientKey, error) {
+	var k ClientKey
+	for _, p := range privateMembers {
+		if _, ok := m[p]; ok {
+			return k, fmt.Errorf("private key part %s; paste only the public key", p)
+		}
+	}
+	str := func(name string) (string, error) {
+		v, ok := m[name]
+		if !ok {
+			return "", nil
+		}
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil {
+			return "", fmt.Errorf("%s must be a string", name)
+		}
+		return s, nil
+	}
+	bin := func(name string) ([]byte, error) {
+		s, err := str(name)
+		if err != nil {
+			return nil, err
+		}
+		b, err := b64s.DecodeString(s)
+		if err != nil || len(b) == 0 {
+			return nil, fmt.Errorf("%s must be base64url without padding", name)
+		}
+		return b, nil
+	}
+	kty, err := str("kty")
+	if err != nil {
+		return k, err
+	}
+	if k.KID, err = str("kid"); err != nil {
+		return k, err
+	}
+	if k.Use, err = str("use"); err != nil {
+		return k, err
+	}
+	if k.Use != "" && k.Use != "sig" {
+		return k, fmt.Errorf("use %q; only signing keys (use sig) are accepted", k.Use)
+	}
+	if k.Alg, err = str("alg"); err != nil {
+		return k, err
+	}
+	switch kty {
+	case "RSA":
+		if k.Alg != "" && k.Alg != "RS256" && k.Alg != "PS256" {
+			return k, fmt.Errorf("alg %q does not fit an RSA key; use RS256 or PS256, or leave alg out", k.Alg)
+		}
+		n, err := bin("n")
+		if err != nil {
+			return k, err
+		}
+		e, err := bin("e")
+		if err != nil {
+			return k, err
+		}
+		N := new(big.Int).SetBytes(n)
+		if N.BitLen() < 2048 {
+			return k, fmt.Errorf("RSA key of %d bits; it needs at least 2048 bits", N.BitLen())
+		}
+		if N.BitLen() > MaxRSABits {
+			return k, fmt.Errorf("RSA key of %d bits; it may have at most %d bits", N.BitLen(), MaxRSABits)
+		}
+		E := new(big.Int).SetBytes(e)
+		if len(e) > 4 || E.Bit(0) == 0 || E.Cmp(big.NewInt(1)) <= 0 || E.Cmp(big.NewInt(1<<31-1)) > 0 {
+			return k, errors.New("RSA exponent e must be odd, greater than 1 and fit in 31 bits")
+		}
+		k.RSA = &rsa.PublicKey{N: N, E: int(E.Int64())}
+	case "EC":
+		if k.Alg != "" && k.Alg != "ES256" {
+			return k, fmt.Errorf("alg %q does not fit a P-256 key; use ES256, or leave alg out", k.Alg)
+		}
+		crv, err := str("crv")
+		if err != nil {
+			return k, err
+		}
+		if crv != "P-256" {
+			return k, fmt.Errorf("curve %q; only P-256 is supported", crv)
+		}
+		x, err := bin("x")
+		if err != nil {
+			return k, err
+		}
+		y, err := bin("y")
+		if err != nil {
+			return k, err
+		}
+		if len(x) != 32 || len(y) != 32 {
+			return k, errors.New("P-256 coordinates x and y must be 32 bytes each")
+		}
+		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{4}, x...), y...))
+		if err != nil {
+			return k, errors.New("the point x, y is not on the P-256 curve")
+		}
+		k.EC = pub
+	case "":
+		return k, errors.New("kty is missing; use RSA or EC")
+	default:
+		return k, fmt.Errorf("kty %q; only RSA and EC keys are supported", kty)
+	}
+	return k, nil
+}
+
+// JSON returns the set with only the public members of each key, the form
+// kept in the store.
+func (ks ClientKeys) JSON() []byte {
+	keys := make([]map[string]string, 0, len(ks.keys))
+	for _, k := range ks.keys {
+		m := map[string]string{}
+		if k.RSA != nil {
+			m["kty"], m["n"], m["e"] = "RSA", b64.EncodeToString(k.RSA.N.Bytes()), b64.EncodeToString(big.NewInt(int64(k.RSA.E)).Bytes())
+		} else {
+			raw, _ := k.EC.Bytes()
+			m["kty"], m["crv"], m["x"], m["y"] = "EC", "P-256", b64.EncodeToString(raw[1:33]), b64.EncodeToString(raw[33:])
+		}
+		for name, v := range map[string]string{"kid": k.KID, "use": k.Use, "alg": k.Alg} {
+			if v != "" {
+				m[name] = v
+			}
+		}
+		keys = append(keys, m)
+	}
+	out, _ := json.Marshal(map[string]any{"keys": keys})
+	return out
+}
+
+// refusedHeaders are header members that are never accepted from a client:
+// crit (no extensions are understood), and keys or key URLs, since keys
+// come only from the client's registered set.
+var refusedHeaders = []string{"crit", "jwk", "jku", "x5c", "x5u"}
+
+// VerifyClientJWT checks a compact JWS signed by a client with one of its
+// keys and returns header and claims. It does not check any claim.
+func VerifyClientJWT(token string, ks ClientKeys) (Header, map[string]any, error) {
+	var h Header
+	parts := strings.Split(token, ".")
+	if len(parts) == 5 {
+		return h, nil, errors.New("encrypted JWTs (JWE) are not supported; sign the JWT instead")
+	}
+	if len(parts) != 3 {
+		return h, nil, errors.New("not a signed JWT: it must have three dot-separated parts")
+	}
+	hb, err := b64s.DecodeString(parts[0])
+	if err != nil {
+		return h, nil, errors.New("the JWT header is not base64url")
+	}
+	var hm map[string]json.RawMessage
+	if err := json.Unmarshal(hb, &hm); err != nil || hm == nil {
+		return h, nil, errors.New("the JWT header is not a JSON object")
+	}
+	for _, name := range refusedHeaders {
+		if _, ok := hm[name]; ok {
+			return h, nil, fmt.Errorf("the JWT header member %s is not accepted; keys come only from the client's registered key set", name)
+		}
+	}
+	if err := json.Unmarshal(hb, &h); err != nil {
+		return h, nil, errors.New("the JWT header members alg, kid and typ must be strings")
+	}
+	switch {
+	case h.Alg == "none":
+		return h, nil, errors.New("unsigned JWTs (alg none) are not accepted")
+	case strings.HasPrefix(h.Alg, "HS"):
+		return h, nil, fmt.Errorf("alg %s (HMAC) is not accepted; sign with RS256, PS256 or ES256", h.Alg)
+	case h.Alg != "RS256" && h.Alg != "PS256" && h.Alg != "ES256":
+		return h, nil, fmt.Errorf("alg %q is not supported; use RS256, PS256 or ES256", h.Alg)
+	}
+	sig, err := b64s.DecodeString(parts[2])
+	if err != nil {
+		return h, nil, errors.New("the JWT signature is not base64url")
+	}
+	var candidates []ClientKey
+	if _, named := hm["kid"]; named {
+		for _, k := range ks.keys {
+			if k.KID == h.Kid {
+				candidates = append(candidates, k)
+			}
+		}
+		if len(candidates) == 0 {
+			return h, nil, fmt.Errorf("kid %q names no key of the client", h.Kid)
+		}
+	} else {
+		candidates = ks.keys
+	}
+	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	fits, ok := false, false
+	for _, k := range candidates {
+		if k.Alg != "" && k.Alg != h.Alg {
+			continue
+		}
+		var f bool
+		if f, ok = verifySignature(h.Alg, k.RSA, k.EC, digest[:], sig); f {
+			fits = true
+		}
+		if ok {
+			break
+		}
+	}
+	if !fits {
+		return h, nil, fmt.Errorf("no key of the client fits alg %s", h.Alg)
+	}
+	if !ok {
+		return h, nil, errors.New("the JWT signature does not verify with the client's keys")
+	}
+	cb, err := b64s.DecodeString(parts[1])
+	if err != nil {
+		return h, nil, errors.New("the JWT payload is not base64url")
+	}
+	claims := map[string]any{}
+	dec := json.NewDecoder(bytes.NewReader(cb))
+	dec.UseNumber()
+	if err := dec.Decode(&claims); err != nil || claims == nil {
+		return h, nil, errors.New("the JWT payload is not a JSON object")
+	}
+	return h, claims, nil
+}

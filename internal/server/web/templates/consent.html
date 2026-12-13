@@ -1,0 +1,19 @@
+{{define "header"}}
+<div>
+  <h1>Allow access?</h1>
+  <p class="app-lead"><strong>{{.D.AppName}}</strong> would like to:</p>
+</div>
+{{end}}
+{{define "content"}}
+<form method="post" action="/consent" class="app-stack">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="req" value="{{.D.Req}}">
+  <input type="hidden" name="scope_choice" value="1">
+  {{template "scopes" .D.Scopes}}
+  <p class="app-small app-muted">Uncheck anything you don't want to share. Signed in as {{.User.Username}}. You can withdraw this later on your account page.</p>
+  <div class="app-stack app-stack--tight">
+    <button class="ma-btn ma-btn--lg ma-btn--primary app-block" name="decision" value="allow">Allow</button>
+    <button class="ma-btn ma-btn--lg ma-btn--secondary app-block" name="decision" value="decline">Decline</button>
+  </div>
+</form>
+{{end}}

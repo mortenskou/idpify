@@ -1,0 +1,147 @@
+/* IdPify application styles.
+
+   The look comes from the design system: /static/ds/tokens.css and
+   /static/ds/components.css (served from design-system/). This file holds
+   only what the design system has no component for, and builds it from the
+   tokens: every colour and font here is a var(--…). */
+
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+
+a { color: var(--brand-ink); text-decoration: none; }
+a:hover { text-decoration: underline; }
+a.ma-btn:hover, a.ma-nav-item:hover, a.ma-sidebar-brand:hover, a.ma-card:hover { text-decoration: none; }
+a:focus-visible, summary:focus-visible { outline: none; border-radius: var(--radius-sm); box-shadow: 0 0 0 2px var(--surface-000), 0 0 0 4px var(--focus); }
+a.ma-btn--primary { color: var(--on-brand); }
+a.ma-btn--secondary { color: var(--ink); }
+a.ma-btn--ghost { color: var(--ink-muted); }
+
+h2, h3, p { margin: 0; }
+h2 { font-size: 18px; line-height: 26px; font-weight: 600; }
+h3 { font-size: 15px; line-height: 24px; font-weight: 600; margin-bottom: var(--space-2); }
+code, pre { font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; }
+pre.app-wrap { margin: var(--space-3) 0 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-200); line-height: 20px; white-space: pre-wrap; word-break: break-all; }
+details > summary { cursor: pointer; font-size: 13px; line-height: 20px; color: var(--ink-muted); }
+details[open] > summary { margin-bottom: var(--space-3); }
+
+.app-muted { color: var(--ink-muted); }
+.app-small { font-size: 13px; line-height: 20px; }
+.app-center { text-align: center; }
+.app-block { width: 100%; }
+.app-narrow { max-width: 560px; }
+
+/* ---------- Shell: sidebar, top bar, page ---------- */
+.app { display: flex; min-height: 100%; }
+.app > .ma-sidebar { flex: none; position: sticky; top: 0; height: 100vh; }
+.ma-sidebar-brand { color: var(--ink); }
+.app-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.app-topbar { flex: none; position: sticky; top: 0; z-index: var(--z-sticky); display: flex; align-items: center; gap: var(--space-3); height: var(--size-topbar); padding: 0 var(--space-6); background: var(--surface-000); border-bottom: 1px solid var(--line); }
+.app-issuer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 13px; color: var(--ink-muted); }
+.app-spacer { flex: 1; }
+.app-page { width: 100%; max-width: var(--size-content-max); padding: var(--space-6); }
+.app-page > .ma-page-header { margin-bottom: var(--space-6); }
+.app-page > .ma-alert { margin-bottom: var(--space-5); }
+.app-user { display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-2); }
+.app-user-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; }
+.app-collapse-show { display: none; }
+[data-theme="dark"] .app-when-light { display: none; }
+:root:not([data-theme="dark"]) .app-when-dark { display: none; }
+
+/* ---------- Layout helpers ---------- */
+.app-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); align-items: start; }
+.app-grid--form { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.app-grid--stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: var(--space-5); }
+.app-stack { display: flex; flex-direction: column; gap: var(--space-5); }
+.app-stack--tight { gap: var(--space-3); }
+.app-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: start; }
+.app-two .ma-field, .app-auth .ma-field { min-width: 0; }
+.app-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+.app-inline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.app-inline--fill { flex-wrap: nowrap; }
+.app-inline--fill > .ma-input { flex: 1; min-width: 0; }
+.app-list { margin: 0; padding: 0; list-style: none; }
+.app-list > li { padding: var(--space-3) 0; border-top: 1px solid var(--line); }
+.app-list > li:first-child { border-top: 0; padding-top: 0; }
+.app-list > li:last-child { padding-bottom: 0; }
+/* A list item with an icon that stays beside text of any length (consent scopes). */
+.app-scope { display: flex; align-items: flex-start; gap: var(--space-2); }
+.app-scope > svg { flex: none; margin-top: 1px; color: var(--ink-muted); }
+
+/* Key/value lists */
+.app-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2) var(--space-5); margin: 0; font-size: 14px; line-height: 22px; }
+.app-kv dt { color: var(--ink-muted); }
+.app-kv dd { margin: 0; min-width: 0; }
+.app-kv--stacked { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.app-kv--stacked dt { font-size: 13px; line-height: 20px; font-weight: 500; }
+.app-kv--stacked dd { margin-bottom: var(--space-3); }
+.app-kv--stacked dd:last-child { margin-bottom: 0; }
+
+/* ---------- Additions to the design system's components ---------- */
+/* The scroll area contains its visually hidden labels, so they cannot widen the page. */
+.ma-table-scroll { position: relative; }
+.ma-table th { text-align: left; }
+.ma-table td { padding-top: var(--space-2); padding-bottom: var(--space-2); }
+.ma-table form { margin: 0; }
+a.ma-stat { color: var(--ink); transition: border-color 150ms ease-out; }
+a.ma-stat:hover { border-color: var(--line-strong); }
+.ma-empty-title { font-size: 18px; }
+.ma-modal-overlay .ma-modal-desc:empty { display: none; }
+
+/* Multi-line input: the design system has only the single-line TextField. */
+.app-textarea { display: block; height: auto; min-height: var(--size-control-lg); padding: var(--space-2) var(--space-3); font-family: var(--font-mono); font-size: 13px; line-height: 20px; resize: vertical; }
+.app-code-input { font-family: var(--font-mono); font-size: 18px; letter-spacing: .25em; text-align: center; }
+/* A device's user code on the confirmation page, as the device shows it. */
+.app-user-code { margin: 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-200); font-family: var(--font-mono); font-size: 22px; line-height: 32px; font-weight: 600; letter-spacing: .15em; text-align: center; color: var(--ink); }
+.app-fieldset { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; margin: 0; padding: var(--space-4) var(--space-5) var(--space-5); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.app-fieldset > legend { padding: 0 var(--space-2); font-size: 13px; line-height: 20px; font-weight: 600; color: var(--ink-muted); }
+.app-import { padding: var(--space-4); border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); }
+.app-divider { display: flex; align-items: center; gap: var(--space-3); font-size: 13px; line-height: 20px; color: var(--ink-subtle); }
+.app-divider::before, .app-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+
+/* Authenticator set-up: QR code and key */
+.app-qrbox { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); text-align: center; }
+.app-qr { width: 100%; max-width: 208px; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-000); }
+.app-qr svg { display: block; width: 100%; height: auto; border-radius: var(--radius-sm); }
+.app-secret { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--surface-200); }
+
+/* ---------- Pages before sign-in ---------- */
+.app-auth { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-5); min-height: 100%; padding: var(--space-5) var(--space-4); }
+.app-auth-brand { display: flex; align-items: center; gap: var(--space-3); }
+.app-auth-card { width: 100%; max-width: 420px; }
+.app-auth-card > .ma-card-body { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-6); }
+.app-auth h1 { margin: 0; font-size: 22px; line-height: 30px; font-weight: 600; letter-spacing: -0.01em; }
+.app-lead { margin-top: var(--space-1); font-size: 15px; line-height: 24px; color: var(--ink-muted); }
+.app-auth-foot { margin: 0; font-family: var(--font-mono); font-size: 13px; line-height: 20px; color: var(--ink-subtle); overflow-wrap: anywhere; text-align: center; }
+
+/* ---------- Narrow screens ---------- */
+/* Below 1024px the sidebar collapses to icons (Sidebar rules). */
+@media (max-width: 1023px) {
+  .app > .ma-sidebar { width: calc(var(--size-control-md) + 2 * var(--space-4)); padding-left: var(--space-4); padding-right: var(--space-4); }
+  .ma-sidebar .ma-sidebar-name, .ma-nav-text, .ma-nav-label, .app-user-name, .app-user .ma-avatar, .app-collapse-hide { display: none; }
+  .app-collapse-show { display: block; }
+  .ma-sidebar-brand, .ma-nav-item, .app-user { justify-content: center; padding: 0; }
+  .app-user .ma-btn { width: var(--size-control-md); height: var(--size-control-md); padding: 0; }
+  .app-grid, .app-grid--form { grid-template-columns: minmax(0, 1fr); }
+  .app-grid--stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* On phones it becomes a row of icons across the top. */
+@media (max-width: 639px) {
+  .app { flex-direction: column; }
+  .app > .ma-sidebar { position: static; flex-direction: row; align-items: center; gap: var(--space-2); width: 100%; height: auto; padding: var(--space-2) var(--space-4); border-right: 0; border-bottom: 1px solid var(--line); }
+  .ma-sidebar-nav { flex-direction: row; gap: var(--space-1); overflow-x: auto; overflow-y: hidden; }
+  .ma-nav-section { flex-direction: row; }
+  .ma-nav-item { flex: none; width: var(--size-control-md); }
+  .ma-sidebar-footer { padding-top: 0; border-top: 0; }
+  .app-topbar { position: static; height: var(--size-control-lg); padding: 0 var(--space-4); }
+  .app-page { padding: var(--space-5) var(--space-4); }
+  .app-page > .ma-page-header { margin-bottom: var(--space-5); }
+  .ma-page-title { font-size: 22px; line-height: 30px; }
+  .app-two, .app-grid--stats { grid-template-columns: minmax(0, 1fr); }
+  .app-kv { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .app-kv dd { margin-bottom: var(--space-2); }
+  .app-auth-card > .ma-card-body { padding: var(--space-5); }
+  .ma-card-footer { flex-wrap: wrap; }
+}
+
+/* Front-channel logout frames: loaded, never seen. */
+.app-frontchannel { position: absolute; width: 0; height: 0; border: 0; }

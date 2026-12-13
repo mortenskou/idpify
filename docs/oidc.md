@@ -1,0 +1,441 @@
+# OpenID Connect and OAuth 2.0
+
+The OpenID Connect and OAuth 2.0 features that have settings or rules worth knowing, from refresh tokens to logout.
+
+- [Refresh tokens](#refresh-tokens)
+- [Consent](#consent)
+- [Implicit and hybrid flows](#implicit-and-hybrid-flows)
+- [Key-based clients](#key-based-clients)
+- [Signed request objects](#signed-request-objects)
+- [Pushed authorization requests](#pushed-authorization-requests)
+- [DPoP](#dpop)
+- [Browser apps (CORS)](#browser-apps-cors)
+- [APIs and token exchange](#apis-and-token-exchange)
+- [Dynamic client registration](#dynamic-client-registration)
+- [Device flow](#device-flow)
+- [CIBA](#ciba)
+- [Back-channel logout](#back-channel-logout)
+- [Front-channel logout](#front-channel-logout)
+
+The basics (discovery, the code flow with PKCE, userinfo, logout) need no setup and are listed under [Features](reference.md#features). These sections cover the parts with settings or rules worth knowing.
+
+## Refresh tokens
+
+A token response for a user carries a refresh token only when its granted scope includes `offline_access`, as in Entra ID, Okta and Auth0. Ask for `openid profile offline_access` to get one; `openid profile` gets ID and access tokens only. This holds for every grant that signs a user in: authorization code, refresh, [device](#device-flow), [CIBA](#ciba), the test-mode password grant and [`/test/token`](test-api.md), at the root and at every [profile](profiles.md) token path, except under the [Cognito profile](profiles.md#replacing-amazon-cognito), which has no `offline_access`, and the authorization code grant under the [Google profile](profiles.md#replacing-google-sign-in), which follows `access_type=offline` instead. The [Okta profile](profiles.md#replacing-okta) follows the rule, as Okta does. [On-behalf-of](#apis-and-token-exchange) follows it too, under every profile. Client credentials (no user), [RFC 8693 token exchange](#apis-and-token-exchange) and the [implicit and hybrid](#implicit-and-hybrid-flows) responses never carry one.
+
+- **Rotation:** every refresh uses the token up and returns a new one, as long as the new scope still has `offline_access`. Under the [Entra profile](profiles.md#replacing-entra-id) the used one stays valid, as Entra's do. A refresh with a narrower `scope` that leaves `offline_access` out returns the narrower ID and access tokens and no refresh token, which ends the chain. MSAL and most libraries send `offline_access` on every refresh, so they keep theirs.
+- **Consent:** for a client that [asks for consent](#consent), unchecking `offline_access` withholds the refresh token.
+- **Disabled or deleted users:** disabling or deleting a user (admin UI or [test API](test-api.md)) removes their opaque access tokens, and while the user is disabled or deleted their refresh tokens are refused (`invalid_grant`, with the profile's own code where it has one) and introspection reports them `{"active": false}`. A deleted user's refresh tokens never work again. When a disabled user is enabled again, IdPify does what the emulated provider does: without a profile and under the [Cognito](profiles.md#replacing-amazon-cognito) and [Firebase](profiles.md) profiles the old refresh tokens stay ended (sign in again), as Cognito and Firebase revoke them at the disable; under the Entra, Okta, Auth0 and Google profiles they work again, as those providers keep them until an administrator revokes them. JWT access tokens stay valid until they expire, as everywhere, but userinfo refuses them and introspection reports them `{"active": false}` while the user is disabled or gone.
+- **Revoking all of a user's sessions:** **Revoke all sessions** on the user's admin page, **Sign out everywhere** on the account page and [`POST /test/users/{username}/revoke-sessions`](test-api.md) revoke every refresh token issued to the user for good, under every profile, whatever happens to the user afterwards: confidential and public clients, [on-behalf-of](#apis-and-token-exchange) grants and Firebase toolkit tokens alike. A refresh gets 400 `invalid_grant` saying an administrator revoked the user's sessions, with `AADSTS50173` at the [Entra](profiles.md#replacing-entra-id) token paths and `TOKEN_EXPIRED` at the Firebase Secure Token path, and introspection reports exactly `{"active": false}`. The user's opaque access tokens are removed, so they are inactive too; JWT access and ID tokens stay valid until they expire (so a client allowed [token exchange](#apis-and-token-exchange) can still exchange a user's access token it holds until then). A refresh running at the moment of the revocation does not escape it: its new refresh token is revoked too. Other users' tokens are not touched. Codes, device codes and CIBA requests the user approved before the revocation, a password change or a disable stay redeemable for their short lifetime, as a redemption a moment earlier would have been.
+- **No `prompt=consent` needed.** OpenID Connect Core section 11 says a server should ignore `offline_access` unless the request has `prompt=consent` or consent is ensured another way. IdPify honours it whenever it is granted: the consent page is that other way for clients that ask for consent, and a client that doesn't is treated as a first-party app. Entra ID, Okta and Auth0 do the same, and apps written for them never send `prompt=consent`.
+- **Upgrading from an earlier version:** IdPify used to return a refresh token with every user token response. If your app or tests use refresh tokens, add `offline_access` to the scope they request (MSAL already does). `POST /test/token` needs `"scope": "openid offline_access"`. A refresh token persisted with [`sessions.persist`](configuration.md#sessions-across-restarts) before the upgrade whose scope lacks `offline_access` still works once; that response has no new refresh token.
+
+## Consent
+
+A client with `"consent": true` (in the configuration, or "Ask users for consent" in the admin UI) shows users a consent page after they have signed in: the app's name, what each requested scope gives it in plain words, and Allow or Decline. Clients that [registered themselves](#dynamic-client-registration) ask by default, like third-party apps; an administrator can turn it off.
+
+- **Allow** stores the consent and the app gets its code. **Decline** sends `error=access_denied` (with `state` and `iss`) to the redirect URI, by query or form post as requested.
+- **A choice per scope:** every requested scope except `openid` has a checkbox, checked at first; `openid` ("Sign you in") is fixed, and Decline is how to refuse it. Allow grants `openid` (when requested) and the checked scopes, so an app can be tested against a user who keeps back `email` or an API scope. Allow with nothing left (no `openid` requested and every box unchecked) is a Decline.
+- **What the app gets** is the granted scope, everywhere: the token response's `scope`, the ID token's and userinfo's claims (no `email` without `email`), the access token's `scope` and audience (an unchecked API scope is not granted; with no API scope left the access token is the app's own), implicit and hybrid responses, and the refresh token, which can't be widened. Unchecking `offline_access` ("Keep access when you are not using the app") withholds the refresh token, as [everywhere](#refresh-tokens).
+- **In a test**, post the page's form yourself: `csrf`, `req`, `decision=allow`, `scope_choice=1` and one `scope` field per scope to grant. Scopes that were not requested are ignored. Without `scope_choice` (a script that only posts `decision=allow`) every requested scope is granted, as before.
+- **Remembered per scope:** a later request whose scopes the user has all agreed to gets its code without the page. A request with a scope not agreed to asks again (also one the user unchecked before), and Allow records the answer for each scope shown: checked scopes are added, unchecked ones removed, others kept. `prompt=consent` always asks. `prompt=none` answers `consent_required` instead of showing the page.
+- **Withdrawal:** the account page lists the apps the user allowed, with the scopes and date. Removing one also revokes the refresh tokens that app holds for the user, removes its codes not yet redeemed, and denies its device codes and CIBA requests the user approved but the app has not yet redeemed (the poll gets `access_denied`), so the app has to ask again. Deleting a client removes every user's consent to it.
+- **Without a browser:** the [password grant](test-api.md) is refused with `invalid_grant` for an app the user has not agreed to (sign in through the browser once), as in Entra ID. `/test/token` skips consent.
+- Consents are kept with the user in `store.json`. `seed_mode: "overwrite"` keeps them, like passkeys; `/test/reset` removes them.
+
+## Implicit and hybrid flows
+
+Older apps get tokens straight from the authorization endpoint: single-page apps built on the OpenID Connect implicit flow, ASP.NET OWIN/Katana middleware, and apps set up with Entra ID's "Implicit grant and hybrid flows" switches. IdPify supports them so these apps can be tested, but only for clients that are set up for them.
+
+**Why they are deprecated.** Tokens in a URL fragment end up in browser history, can leak through referrers and logs, and can't be bound to the app that asked. The OAuth 2.0 Security BCP (RFC 9700) advises against them and OAuth 2.1 drops them. For new apps use the code flow with PKCE.
+
+**Turning them on.** Two switches per client, like Entra ID's: `implicit_id_token` ("Allow ID tokens" on the admin client form) and `implicit_access_token` ("Allow access tokens"). A response type that returns an ID token needs the first, one that returns an access token the second. Otherwise the client gets `unauthorized_client`.
+
+| `response_type` | Returned from `/authorize` | Needs |
+|---|---|---|
+| `code` | code | nothing |
+| `id_token` | ID token | ID tokens |
+| `id_token token` | ID token, access token | both |
+| `code id_token` | code, ID token | ID tokens |
+| `code token` | code, access token | access tokens |
+| `code id_token token` | code, ID token, access token | both |
+
+The words may come in any order. `token` alone and `none` are `unsupported_response_type`.
+
+- **Response modes:** every type but `code` answers in the redirect URI's fragment by default, errors included. `response_mode=query` is refused for them (`invalid_request`, in the fragment), because tokens must not go in a query string. `form_post` works for all types, and `fragment` also for `code`.
+- **Requests:** a type with `id_token` needs a `nonce` and the `openid` scope (`invalid_request` otherwise). A public client needs PKCE only when the type has `code`. Sign-in, step-up, `prompt`, `max_age`, `acr_values` and consent work as in the code flow.
+- **Tokens:** the ID token carries the `nonce`, `at_hash` when an access token comes with it, and `c_hash` when a code does. The access token is the one the token endpoint would issue, with `token_type`, `expires_in` and `scope`. No refresh token comes from `/authorize`. A code from a hybrid response is redeemed at `/token` as usual.
+- **Faults:** the client's fault applies to tokens from `/authorize` as it does at `/token`. `wrong_hash` puts a wrong `at_hash` and `c_hash` in the ID token, at both endpoints, to test that your app checks them.
+- **Registration:** with [dynamic client registration](#dynamic-client-registration) an app registers the types in `response_types` together with the `implicit` grant type, which turns on the switches those types need. A type with `code` also needs `authorization_code`.
+
+Discovery lists all six response types, the `fragment` mode and the `implicit` grant, whatever the clients allow.
+
+## Key-based clients
+
+Apps built for FAPI, Open Banking or Entra ID certificate credentials authenticate with a JWT signed by their private key instead of a secret (`private_key_jwt`, RFC 7523). IdPify keeps only the public keys, as an inline JWK set per client: in `config.json` (`jwks`), on the admin client form ("Public keys"), or in [registration](#dynamic-client-registration). Keys must be RSA of 2048 to 8192 bits or EC P-256; a set with a private part, an RSA key under 2048 or over 8192 bits, another curve, `use` `enc` or a repeated `kid` is refused with an error naming the key and the rule.
+
+**A key client.** Set `token_endpoint_auth_method` to `private_key_jwt` (client type "Private key JWT" on the admin form). Such a client has no secret, and a secret sent for it is refused. Secret clients may hold keys too, for request objects.
+
+```json
+{"client_id": "api", "redirect_uris": ["http://localhost:3000/cb"], "token_endpoint_auth_method": "private_key_jwt",
+ "jwks": {"keys": [{"kty": "RSA", "kid": "key-1", "n": "...", "e": "AQAB"}]}}
+```
+
+**Making a key and an assertion.** With `openssl` and a few lines of Python (`cryptography` package):
+
+```sh
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out client.key
+```
+
+```python
+import base64, json, time, uuid
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding
+
+b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+key = serialization.load_pem_private_key(open("client.key", "rb").read(), None)
+n = key.public_key().public_numbers()
+print(json.dumps({"keys": [{"kty": "RSA", "kid": "key-1", "n": b64(n.n.to_bytes(256, "big")), "e": "AQAB"}]}))  # the jwks
+
+header = {"alg": "RS256", "kid": "key-1", "typ": "JWT"}
+claims = {"iss": "api", "sub": "api", "aud": "http://localhost:8080", "jti": str(uuid.uuid4()), "exp": int(time.time()) + 300}
+si = b64(json.dumps(header).encode()) + "." + b64(json.dumps(claims).encode())
+print(si + "." + b64(key.sign(si.encode(), padding.PKCS1v15(), hashes.SHA256())))  # the assertion
+```
+
+```sh
+curl -s http://localhost:8080/token -d grant_type=client_credentials \
+  -d client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer -d client_assertion=<assertion>
+```
+
+The assertion is accepted at `/token`, `/introspect`, `/revoke`, `/device_authorization` and `/par` (and the Entra tenant token path):
+
+- **Signature:** RS256, PS256 (salt as long as the hash) or ES256 (the 64-byte `r||s` form, not DER), with a key of the client's set: the one the header's `kid` names, or any key that fits when there is no `kid`. The algorithm must fit the key type and the key's own `alg` when it has one. `none`, HMAC, other algorithms, `crit`, and keys or key URLs in the header (`jwk`, `jku`, `x5c`, `x5u`) are refused.
+- **Claims:** `iss` and `sub` are the client ID (and equal `client_id` when the request has one); `aud` is, or is an array holding, the issuer or the URL of the endpoint called; `exp` is in the future and at most an hour ahead; `nbf` and `iat`, when present, are not in the future; `jti` is present. 30 seconds of clock skew are allowed.
+- **Replay:** a `jti` is used once per client until its assertion expires, whether or not the request succeeded. Used `jti`s live in memory: a restart or `/test/reset` forgets them. An assertion with a bad signature uses up nothing.
+- **Errors:** every refusal is 401 `invalid_client`, with an `error_description` naming the failing rule. An assertion together with a secret is refused too.
+
+## Signed request objects
+
+A client with keys can send its authorization request as a JWT signed with one of them (JAR, RFC 9101, by value): `/authorize?client_id=api&request=<jwt>`. The object's claims are the request parameters (`response_type`, `redirect_uri`, `scope`, `state`, `nonce`, ...), and only they are used: parameters outside the object, other than `client_id`, are ignored.
+
+- **Checks:** signed as an [assertion](#key-based-clients) is (same algorithms and key rules), `aud` is or holds the issuer, `iss` and `client_id`, when present, are the client ID, `exp` and `nbf`, when present, are valid, and the object holds no `request` or `request_uri`. Request objects have no replay check.
+- **Errors:** a failing object, or one from a client without keys, sends the client `invalid_request_object` at the redirect URI given outside the object, without a sign-in page. When the outer parameters name no registered redirect URI (and the client has several), the answer is a 400 page.
+- **Requiring them:** `require_signed_request_object` ("Require signed request objects" on the admin form) makes a plain request `invalid_request`.
+- **`request_uri`** works only for one that [`/par`](#pushed-authorization-requests) issued; any other gets `invalid_request_uri`: IdPify never fetches a URL a client names. Encrypted request objects are not supported.
+
+Discovery lists `private_key_jwt`, `token_endpoint_auth_signing_alg_values_supported` and `request_object_signing_alg_values_supported` (`["RS256","PS256","ES256"]`), `request_parameter_supported: true` and `request_uri_parameter_supported: false`.
+
+**Why no `jwks_uri` or `request_uri` by reference.** Both would make IdPify fetch URLs a client chooses: an SSRF path into the test network, and tests that depend on the network. Paste the public keys instead; every client library can export them.
+
+## Pushed authorization requests
+
+A client can post its authorization request to `/par` (PAR, RFC 9126) and send the browser to `/authorize` with only `client_id` and the `request_uri` it gets back:
+
+```sh
+curl -s -u web:web-secret http://localhost:8080/par -d response_type=code \
+  -d redirect_uri=http://localhost:3000/callback -d scope=openid -d state=xyz -d code_challenge=<challenge> -d code_challenge_method=S256
+# → 201 {"request_uri": "urn:ietf:params:oauth:request_uri:...", "expires_in": 60}
+# then: /authorize?client_id=web&request_uri=urn:ietf:params:oauth:request_uri:...
+```
+
+- **Authentication:** as at the token endpoint: a secret (HTTP Basic or the body), `client_id` alone for a public client, or a [`private_key_jwt` assertion](#key-based-clients) whose `aud` may be the issuer or `{issuer}/par`. A failure is 401 `invalid_client`.
+- **Checks:** the request is checked as `/authorize` checks it, by the same code, when it is pushed and again when it is used, so a client changed in between gets the current rules. Errors are 400 JSON: `invalid_request` (redirect URI not registered, missing PKCE for a public client, a `request_uri` parameter, a `client_id` other than the authenticated client), `unsupported_response_type`, `unauthorized_client`, `invalid_request_object`.
+- **Request objects:** a pushed request may be a [signed request object](#signed-request-objects) in `request`; it is verified at the push, and a pushed object satisfies `require_signed_request_object`.
+- **Using the `request_uri`:** only the pushed parameters count; other parameters on `/authorize` are ignored. A `request_uri` works once (also when the sign-in is abandoned), for 60 seconds, and only with the `client_id` that pushed it. Anything else sends the client `invalid_request_uri` at the redirect URI on `/authorize` (or its only registered one), without a sign-in page; with no registered redirect URI to use, the answer is a 400 page. Pushed requests live in memory: a restart or `/test/reset` forgets them.
+- **Requiring PAR:** `require_pushed_authorization_requests` (in the configuration, as "Require pushed authorization requests" on the admin form, or in registration) makes every authorization request that was not pushed `invalid_request`, a request object sent straight to `/authorize` included.
+
+Discovery lists `pushed_authorization_request_endpoint` (`{issuer}/par`, also under the Entra profile, which has no tenant path for it) and `require_pushed_authorization_requests: false`. `request_uri_parameter_supported` stays `false`: that is about fetching requests by reference, which IdPify does not do.
+
+## DPoP
+
+DPoP (RFC 9449) binds an access token to a key the client holds, so a stolen token is useless without the key. Clients that send a `DPoP` header get bound tokens; clients that don't see no change at all.
+
+**A proof** is a JWT in the `DPoP` header of each request, signed with the client's key, which it carries in its own header:
+
+- header: `typ` `dpop+jwt`, `alg` `RS256`, `PS256` or `ES256`, and `jwk`, the public key: RSA of 2048 to 8192 bits or EC P-256, without private parts. `none`, HMAC, an algorithm that does not fit the key, `jku`, `x5c`, `x5u` and `crit` are refused; `kid` is ignored.
+- claims: `jti` (unique), `htm` (the request's method), `htu` (the URL called, without query and fragment; scheme and host in any case, a default port the same as none), `iat` (within 60 seconds of IdPify's clock, either way), and at userinfo `ath`, the base64url SHA-256 of the access token. A `jti` can be used once; used ones are remembered for two minutes, in memory.
+- one `DPoP` header per request. Anything else at the token endpoint is 400 `invalid_dpop_proof`, with an `error_description` naming the rule, and no token. A bad proof never uses up a code or refresh token.
+
+```python
+import base64, hashlib, json, time, uuid
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+
+b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+key = ec.generate_private_key(ec.SECP256R1())
+n = key.public_key().public_numbers()
+jwk = {"crv": "P-256", "kty": "EC", "x": b64(n.x.to_bytes(32, "big")), "y": b64(n.y.to_bytes(32, "big"))}
+jkt = b64(hashlib.sha256(json.dumps(jwk, separators=(",", ":"), sort_keys=True).encode()).digest())  # RFC 7638
+
+def proof(method, url, access_token=None, nonce=None):
+    claims = {"jti": str(uuid.uuid4()), "htm": method, "htu": url, "iat": int(time.time())}
+    if access_token:
+        claims["ath"] = b64(hashlib.sha256(access_token.encode()).digest())
+    if nonce:
+        claims["nonce"] = nonce
+    si = b64(json.dumps({"typ": "dpop+jwt", "alg": "ES256", "jwk": jwk}).encode()) + "." + b64(json.dumps(claims).encode())
+    r, s = decode_dss_signature(key.sign(si.encode(), ec.ECDSA(hashes.SHA256())))
+    return si + "." + b64(r.to_bytes(32, "big") + s.to_bytes(32, "big"))  # r||s, not DER
+```
+
+```sh
+curl -s -u web:web-secret http://localhost:8080/token -d grant_type=client_credentials \
+  -H "DPoP: <proof('POST', 'http://localhost:8080/token')>"
+# → {"access_token": "...", "token_type": "DPoP", "expires_in": 3599}
+curl -s http://localhost:8080/userinfo -H "Authorization: DPoP <access token>" \
+  -H "DPoP: <proof('GET', 'http://localhost:8080/userinfo', access_token)>"
+```
+
+- **Bound tokens:** with a valid proof, the access token carries `cnf: {"jkt": "<thumbprint>"}` (the RFC 7638 SHA-256 thumbprint of the proof key) and the response says `token_type` `DPoP`. This holds for the authorization code, refresh token, client credentials, device code, token exchange (the new token is bound to the requesting API's own key; the subject token's `cnf` is not checked) and password grants, at the root and every [profile](profiles.md) token path whose provider has DPoP (Okta's and Auth0's; with `htu` the URL called). Entra's, Cognito's and Google's paths ignore a proof and issue `Bearer` tokens, as those providers do. The ID token never has `cnf`. Introspection shows `cnf` too, so a test can see which tokens are bound.
+- **Requiring DPoP:** `dpop_bound_access_tokens` (in the configuration, as "Require DPoP" on the admin form, or in [registration](#dynamic-client-registration)) makes a token request without a proof `invalid_dpop_proof`, and an authorization request whose response type returns an access token (`token` in it) `invalid_request`: tokens from the authorization endpoint cannot be bound. `code id_token` stays allowed.
+- **Binding the code:** an authorization request may carry `dpop_jkt`, the thumbprint of the key the client will use. The code then works only with a proof signed by that key; another key or no proof is `invalid_grant` and uses the code up, as a wrong PKCE verifier does. A `dpop_jkt` that is not 43 base64url characters sends the client `invalid_request`.
+- **Pushed requests:** a [pushed request](#pushed-authorization-requests) may carry `dpop_jkt`, or a `DPoP` proof on the push itself (`htm` `POST`, `htu` `{issuer}/par`), which binds the code to that key. Both together must name the same key, else 400 `invalid_dpop_proof` and no `request_uri`.
+- **Refresh tokens:** a refresh token issued to a public client with a proof is bound to that key: it works only with a proof of the same key (and the new refresh token is bound again); another key or no proof is `invalid_grant` and uses it up. Confidential clients' refresh tokens are not bound, as RFC 9449 says: the client authenticates anyway, so a proof only binds the new access token. Bound refresh tokens keep their key across restarts with [`sessions.persist`](configuration.md#sessions-across-restarts).
+- **Userinfo:** send a bound token as `Authorization: DPoP <token>` (the scheme in any case) with a proof for that request (`htm` `GET` or `POST`, `htu` `{issuer}/userinfo`, `ath`) signed by the bound key. A failed proof is 401 with `WWW-Authenticate: DPoP error="invalid_dpop_proof", ..., algs="RS256 PS256 ES256"`. A bound token sent as `Bearer` (header or body) is 401 `invalid_token`, and so is an unbound token sent with the `DPoP` scheme. A request without a token gets two challenges: `Bearer` and `DPoP algs="RS256 PS256 ES256"`.
+- **Nonces:** `dpop_nonce` (configuration, or "Require DPoP nonces" on the admin form) makes the token endpoint and userinfo refuse this client's proofs without a nonce IdPify issued: 400 `use_dpop_nonce` at the token endpoint, 401 with `error="use_dpop_nonce"` at userinfo, each with a fresh `DPoP-Nonce` header. The client is expected to make a new proof with that value in `nonce` and send the request again; the code or refresh token is not used up by the first try. Successful DPoP answers carry a new `DPoP-Nonce` as well. A nonce is accepted, any number of times, for five minutes. `/par` does not ask for nonces.
+- **Faults:** with a proof, `dpop_wrong_jkt` gives a `DPoP` access token whose `cnf.jkt` is another key's (43 characters, one changed), and `dpop_no_cnf` one with no `cnf` at all. An API that receives either must refuse it: the proof's key does not match `cnf.jkt`, or a `DPoP` token without `cnf` is not bound. IdPify's userinfo refuses both with 401. Without a proof these faults change nothing.
+- **Test API:** [`/test/token`](test-api.md) with `dpop_jkt` returns a bound token, for API tests in CI without a browser (and binds a public client's refresh token).
+- **Memory:** used `jti`s and issued nonces live in memory: a restart or `/test/reset` forgets them.
+
+Discovery lists `dpop_signing_alg_values_supported` (`["RS256","PS256","ES256"]`) at the root and in the Okta and Auth0 profiles' discovery; Entra's, Cognito's and Google's leave it out.
+
+## Browser apps (CORS)
+
+Single-page apps on another origin (MSAL.js, oidc-client-ts, auth0-spa-js, Okta Auth JS and the like) call some endpoints with `fetch()`. IdPify answers their CORS requests, for every client and with nothing to turn on:
+
+- **Which endpoints:** the token endpoint, userinfo (`GET` and `POST` only), `/revoke`, `/introspect`, `/par`, `/device_authorization` (with the device flow on), `/jwks` and discovery, and the [emulation profile's](profiles.md) paths for the same endpoints (such as Entra's `/{tenant}/oauth2/v2.0/token`). The Firebase [Identity Toolkit paths](profiles.md#signing-in-with-the-firebase-client-sdks) have a policy of their own: only the toolkit client's origins. Pages (`/authorize`, `/login`, `/logout`, `/device`), SAML, `/register` and the test API answer no CORS.
+- **Which origins:** a client's origins are the origins (`scheme://host[:port]`) of its `http` and `https` redirect URIs, plus its `allowed_origins`. Set them in the configuration, on the admin client form ("Allowed origins") or in [registration](#dynamic-client-registration). Changes apply to the next request.
+- **Per client:** a preflight (`OPTIONS`) passes for an origin of any client, because the client is not known yet. The answer itself is readable only by an origin of the client the request is for: the authenticated client, or at userinfo the access token's client. When no client could be identified (a wrong secret, an invalid token), any client's origin can read the error, so your app sees why it failed.
+- **The token endpoint refuses other origins:** a token request with an `Origin` the client does not allow, `null` included, gets 400 `invalid_request` naming the origin, the client and how to allow it, for every grant, before anything is used up: the code, refresh token or device code still works from the right origin. The refusal is readable when the origin belongs to some client; otherwise the browser reports a CORS error. Requests without `Origin` (from a server) are never affected.
+- **Other endpoints** answer a disallowed origin as usual, without CORS headers, so the browser keeps the answer from the page. The server log has a line `cors origin not allowed` naming the origin, the path and the client.
+- **Any origin, for quick tests:** `allow_any_origin` (configuration, the "Allow any origin" checkbox, or registration) lets every origin except `null` call that client. While any client has it, every preflight passes; other clients still check their own origins. `*` in `allowed_origins` is accepted only together with it.
+- **Discovery and the key set** answer `Access-Control-Allow-Origin: *` to everyone.
+- **Preflights** echo the requested headers (up to 20 valid names, so `Authorization`, `DPoP` and SDK headers such as `Auth0-Client` work) and the endpoint's methods, and are cached for `cors.max_age` (10 minutes by default). An origin no client allows, another method or a bad header name gets 403.
+- **No credentials:** `Access-Control-Allow-Credentials` is never sent, so the browser sends no IdPify cookies with these calls; none of these endpoints needs them. Answers carry `Vary: Origin` and expose `WWW-Authenticate` and `DPoP-Nonce`.
+
+## APIs and token exchange
+
+A front end often calls API A, which calls API B as the same user. IdPify can issue the tokens for that chain.
+
+**An API is a client with `api_scopes`.** Set them in the configuration or the admin UI. Other clients ask for them in `scope`:
+
+- `api://<client_id>/<name>` or `<client_id>/<name>`, for one scope of that API;
+- `api://<client_id>/.default` or `<client_id>/.default`, for all of its scopes.
+
+The access token's `aud` is then the API, and its `scope` claim holds the API's scope names (`read write`, not the full strings). `client_id` stays the client that asked. The ID token is still for that client, and the response's `scope` is what was asked for. This works for every grant: the code flow, refresh, client credentials, the password grant, the device flow and `/test/token`. With the [Entra profile](profiles.md#replacing-entra-id), a user's token for an API also has `scp` (the same names) and `azp` (the client that asked).
+
+A request may combine the OIDC scopes (`openid`, `profile`, `email`, `groups`, `offline_access`) with scopes of one API. Scopes of two APIs, a name the API does not expose, or an API scope next to any other scope is `invalid_scope`: in the redirect for an authorization request, as a 400 from the token endpoint. A scope like `api://other/read`, where `other` exposes no API scopes, is an ordinary scope, as before. Any client may ask for any API's scopes.
+
+**Token exchange.** A confidential client with `token_exchange` can swap a user's access token addressed to it for one addressed to an API. Discovery lists both grant types while at least one client may (a profile's discovery only those its provider has: see [Emulation profiles](profiles.md)). Two forms, both at `/token`; on-behalf-of also at the Entra tenant token endpoint, which refuses RFC 8693 as Entra does:
+
+```sh
+# RFC 8693 token exchange; audience=api-b instead of scope asks for all of api-b's scopes
+curl -u api-a:api-a-secret http://localhost:8080/token \
+  -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+  -d subject_token="$USER_TOKEN" \
+  -d subject_token_type=urn:ietf:params:oauth:token-type:access_token \
+  -d scope=api://api-b/read
+# → {"access_token": "...", "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+#    "token_type": "Bearer", "expires_in": 3599, "scope": "api://api-b/read"}
+
+# Entra on-behalf-of
+curl -u api-a:api-a-secret http://localhost:8080/token \
+  -d grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer \
+  -d requested_token_use=on_behalf_of \
+  -d assertion="$USER_TOKEN" \
+  -d scope=api://api-b/.default
+```
+
+The new access token keeps the user's `sub`, `auth_time`, `amr` and `sid` (and `oid` and `tid` with the Entra profile). It has a new `jti` and the usual lifetime. There is no ID token, even when `openid` is asked for. The requesting client's `fault` applies, so API B can be tested against broken exchanged tokens.
+
+**Refresh tokens.** On-behalf-of returns a `refresh_token` for API A when the scope includes `offline_access`, as Entra does; MSAL always sends it. RFC 8693 returns none, with or without `offline_access`, as Keycloak, Okta and Google STS do by default.
+
+- **A refresh** (`grant_type=refresh_token` with API A's credentials, at `/token` or the tenant token endpoint) returns an access token for the same API (`aud` `api-b`, the same scopes) with the exchange's `sub`, `auth_time`, `amr` and `sid` (and `oid` and `tid`), `client_id` (and `azp` with the Entra profile) `api-a`, and API A's `fault` applied. It also returns a new refresh token while `offline_access` stays, and never an ID token.
+- **Sign-out does not end it**, as Entra keeps confidential clients' refresh tokens at single sign-out.
+- **It is refused** (`invalid_grant`) once API A no longer has `token_exchange` (IdPify's stand-in for removing the middle tier's permission in Entra), for another client, when the user is disabled or deleted, and after the user withdraws [consent](#consent) for API A. For a client that asks for consent, the user must have agreed to `offline_access` too; otherwise the exchange is `consent_required`.
+
+With MSAL for Python and the Entra profile (https, as for the other flows), API A calls:
+
+```python
+app = msal.ConfidentialClientApplication("api-a", client_credential="api-a-secret",
+    authority="https://idp.test/{tenant_id}", validate_authority=False)
+result = app.acquire_token_on_behalf_of(user_assertion=user_token, scopes=["api://api-b/.default"])
+```
+
+This was checked with MSAL for Python 1.40: the token has `aud` `api-b`, `scp` with all of API B's scopes and `azp` `api-a`. MSAL adds `openid profile offline_access` to the scopes, so the answer has a refresh token, which MSAL keeps in its token cache, and no ID token. To refresh, API A takes the refresh token from the result (or the cache) and calls:
+
+```python
+result = app.acquire_token_by_refresh_token(refresh_token, scopes=["api://api-b/.default"])
+```
+
+This was checked with MSAL for Python 1.40 as well: the new token has `aud` `api-b` and `azp` `api-a`, and MSAL caches the new refresh token. MSAL records no account for an on-behalf-of answer (it has no ID token, as Entra's has none), so `acquire_token_silent` does not apply; a repeated `acquire_token_on_behalf_of` exchanges the user's token again.
+
+Errors (all 400):
+
+| Error | When |
+|---|---|
+| `unauthorized_client` | The client does not have `token_exchange`. |
+| `invalid_request` | RFC 8693: no `subject_token`, a `subject_token_type` or `requested_token_type` other than the access token type, or an `actor_token`. On-behalf-of: `requested_token_use` is not `on_behalf_of`, or no `assertion`. |
+| `invalid_target` | An `audience` that is not an API, or not the API that `scope` names, or a `resource` parameter. |
+| `invalid_grant` | The user's token is not an unexpired access token from this IdP addressed to the requesting client (an ID token, an app-only token, a token for another client, a tampered one), or the user is gone or disabled. |
+| `invalid_grant` with `"suberror": "consent_required"` | The requesting client has `consent` and the user has not agreed to these scopes for it. The user agrees by signing in to that client once with the same scopes. |
+| `invalid_scope` | `scope` names no API, or a scope the API does not expose. |
+
+Access tokens are not revoked at logout, so an exchanged token stays valid until it expires, as in Entra. Not supported: custom App ID URIs, restricting which clients may ask for an API, the `act` claim and actor tokens, `resource` indicators (RFC 8707), exchanging ID tokens, refresh tokens or tokens from other issuers, and token exchange through dynamic client registration.
+
+## Dynamic client registration
+
+Apps that register themselves when they start (RFC 7591) and manage their registration afterwards (RFC 7592) can do so with `"registration": {"enabled": true}`. Discovery then lists `registration_endpoint`.
+
+```sh
+# Register (add -H "Authorization: Bearer <initial_access_token>" when one is configured)
+curl -s -H "Content-Type: application/json" http://localhost:8080/register -d '{
+  "client_name": "Demo", "redirect_uris": ["http://localhost:3000/callback"],
+  "grant_types": ["authorization_code", "refresh_token"]}'
+# → 201 {"client_id": "...", "client_secret": "...", "registration_access_token": "...",
+#        "registration_client_uri": "http://localhost:8080/register/<client_id>", ...}
+
+# Read, replace and delete the registration with its registration access token
+curl -s -H "Authorization: Bearer $RAT" http://localhost:8080/register/$CLIENT_ID
+curl -s -X PUT -H "Authorization: Bearer $RAT" -H "Content-Type: application/json" http://localhost:8080/register/$CLIENT_ID \
+  -d '{"client_name": "Demo", "redirect_uris": ["http://localhost:3000/new-callback"]}'
+curl -s -X DELETE -H "Authorization: Bearer $RAT" http://localhost:8080/register/$CLIENT_ID
+```
+
+- **Metadata:** `redirect_uris` (required; absolute, no fragment), `client_name`, `post_logout_redirect_uris`, `backchannel_logout_uri` and `backchannel_logout_session_required` (see [Back-channel logout](#back-channel-logout)), `frontchannel_logout_uri` and `frontchannel_logout_session_required` (see [Front-channel logout](#front-channel-logout)), `token_endpoint_auth_method` (`client_secret_basic` by default, `client_secret_post`, or `none` for a public client, which must use PKCE), `grant_types` (`authorization_code` by default, `implicit`, `refresh_token`, `client_credentials` but not for a public client) and `response_types` (`["code"]` by default; see [Implicit and hybrid flows](#implicit-and-hybrid-flows)). Other fields, such as `logo_uri`, are ignored and not echoed. Errors are 400 `invalid_redirect_uri` or `invalid_client_metadata`.
+- **Afterwards:** a registered client is an ordinary client. It gets the default second-factor policy and can be edited, rotated and deleted in the admin UI, where it is marked "Registered". A `PUT` replaces the metadata and keeps the `client_id` and secret. Configured clients and clients made in the admin UI can't be read or changed through `/register`: the answer is 401, as for a wrong token.
+- **Housekeeping:** registered clients stay until deleted, also across restarts with a `data_dir`. `/test/reset` removes them.
+- **Browser apps:** `allowed_origins` and `allow_any_origin`, checked like the [configuration settings](#browser-apps-cors) (400 `invalid_client_metadata` for a value that is not an origin, or `*` without `allow_any_origin`). Reads return them.
+- **CIBA:** `backchannel_token_delivery_mode` (`poll` or `ping`; `push` is refused), `backchannel_client_notification_endpoint` (required for `ping`), and `backchannel_user_code_parameter` (only `false`). With CIBA on, `grant_types` may list `urn:openid:params:grant-type:ciba` (not for a public client). `backchannel_authentication_request_signing_alg` is refused: signed CIBA requests are not supported. Reads return them. See [CIBA](#ciba).
+- **Keys:** `jwks` (inline public keys, checked like the `jwks` setting), `token_endpoint_auth_method` `private_key_jwt` (needs `jwks`; no secret is issued), `require_signed_request_object`, `require_pushed_authorization_requests` and `dpop_bound_access_tokens` (see [DPoP](#dpop); `dpop_nonce` is not registration metadata and is ignored). Reads return them. `jwks_uri` is refused: IdPify fetches nothing.
+- **Not supported:** software statements, `jwks_uri`, and per-client restrictions: `grant_types` is checked and echoed, but a client can use every grant, like any other client.
+- **Open registration** lets anyone who can reach IdPify create clients. The server logs a warning at start. Outside a private test network, set `registration.initial_access_token`.
+
+## Device flow
+
+Command-line tools, TVs and other devices without a browser sign users in with the OAuth 2.0 Device Authorization Grant (RFC 8628). Turn it on with `"device_flow": {"enabled": true}`; every client may then use it. Discovery lists `device_authorization_endpoint` and the grant type `urn:ietf:params:oauth:grant-type:device_code`.
+
+1. The device asks for a code, with its client ID (and secret, for a confidential client) and scopes:
+
+   ```sh
+   curl -s -d client_id=cli -d scope="openid profile offline_access" http://localhost:8080/device_authorization
+   ```
+
+   The answer has `device_code`, `user_code` (such as `WDJB-MJHT`), `verification_uri` (`{issuer}/device`), `verification_uri_complete` (the same with the code filled in), `expires_in`, `interval` and a `message` to show the user. Add `acr_values=mfa` to require a second factor.
+2. The user opens `/device` in a browser and types the code (letter case, spaces and the dash don't matter), signs in, and chooses **Allow** or **Deny** on a page that names the app and the code. The usual sign-in rules apply: the client's and the user's MFA policy, enrollment and step-up. When the client asks for [consent](#consent), the same page lists the scopes with the same choice per scope, Allow stores the answer, and the device's tokens carry only the granted scope; Allow with nothing granted denies the code.
+3. Meanwhile the device polls the token endpoint:
+
+   ```sh
+   curl -s -d grant_type=urn:ietf:params:oauth:grant-type:device_code -d client_id=cli \
+     -d device_code=<device_code> http://localhost:8080/token
+   ```
+
+   After Allow, it gets the usual token response, with ID and access tokens, a refresh token when `offline_access` was granted, and the client's `fault` applied. A device code works once, and only for the client that asked for it (`invalid_grant` otherwise).
+
+Every answer a device must handle can be reached on purpose:
+
+| Error (400) | How to get it |
+|---|---|
+| `authorization_pending` | Poll before the user has answered. |
+| `slow_down` | Poll again sooner than `interval` seconds after the previous poll. Each time adds 5 seconds to that code's interval. |
+| `access_denied` | Choose Deny, or cancel the sign-in. |
+| `expired_token` | Poll after `code_lifetime`. Set `"device_flow": {"interval": "1s", "code_lifetime": "3s"}` to get there quickly. |
+
+With MSAL for Python and the [Entra profile](profiles.md#replacing-entra-id), use the tenant authority as for the other flows (`https`, `validate_authority=False`); MSAL finds `/{tenant_id}/oauth2/v2.0/devicecode` in the tenant discovery. Port 443 is not needed:
+
+```python
+app = msal.PublicClientApplication("cli", authority="https://idp.test/{tenant_id}", validate_authority=False)
+flow = app.initiate_device_flow(scopes=[])
+print(flow["message"])
+result = app.acquire_token_by_device_flow(flow)  # polls until the user answers
+```
+
+Device codes live in memory: a restart or `/test/reset` drops them. Anyone who can reach IdPify can request a code and anyone with a user code can answer it, so keep the switch for test environments.
+
+## CIBA
+
+Call-centre agents, point-of-sale terminals and banking back offices sign users in with OpenID Connect Client-Initiated Backchannel Authentication (CIBA): the app names the user, the user approves somewhere else, and the app gets tokens by polling, or after a ping. Turn it on with `"ciba": {"enabled": true}`; every confidential client may then use it, in `poll` mode unless its `backchannel_token_delivery_mode` is `ping`. Discovery lists `backchannel_authentication_endpoint` (`{issuer}/bc-authorize`), `backchannel_token_delivery_modes_supported` (`["poll","ping"]`), `backchannel_user_code_parameter_supported` (`false`) and the grant type `urn:openid:params:grant-type:ciba`.
+
+The user's own account is the authentication device: signed-in users get **Sign-in requests** in the sidebar, which lists the requests that name them, with the app, the binding message and the time left. **Review** opens one; it asks for a second factor first when the client or the user requires MFA or the request sent `acr_values=mfa`, and, when the client asks for [consent](#consent), lists the scopes with the same choice per scope as the consent page. **Allow** and **Deny** answer it. Nothing tells a user who isn't signed in: the request waits until it is answered or expires. In CI, answer through the [test API](test-api.md) instead.
+
+**Poll mode, end to end:**
+
+```sh
+# 1. The app names the user (a username or an email address) and gets an auth_req_id.
+curl -s -u bank:bank-secret -d scope="openid profile offline_access" -d login_hint=alice \
+  -d binding_message="Order 4711" http://localhost:8080/bc-authorize
+# → {"auth_req_id": "...", "expires_in": 300, "interval": 5}
+
+# 2. alice opens http://localhost:8080/account/sign-in-requests, reviews "Order 4711" and chooses Allow.
+#    (Or a test does it: see the test API.)
+
+# 3. The app polls, no faster than interval, until it gets the tokens.
+curl -s -u bank:bank-secret -d grant_type=urn:openid:params:grant-type:ciba \
+  -d auth_req_id=$AUTH_REQ_ID http://localhost:8080/token
+# → 400 {"error": "authorization_pending"} ... then 200 {"id_token": ..., "access_token": ..., "refresh_token": ...}
+```
+
+**Ping mode:** give the client `"backchannel_token_delivery_mode": "ping"` and `"backchannel_client_notification_endpoint": "http://localhost:3000/ciba"`, and send `client_notification_token` with each request. When the user answers (Allow or Deny), IdPify POSTs `{"auth_req_id": "..."}` as JSON to the endpoint with `Authorization: Bearer <client_notification_token>`, once, through the [back-channel logout](#back-channel-logout) client: no redirects followed, the same 5-second timeout, not retried. The answer page (or the test API's 204) comes after the ping has been tried, so a slow endpoint slows it down. A failed ping is logged and changes nothing; the app can still poll. Expired requests are not notified.
+
+```sh
+curl -s -u pingbank:pingbank-secret -d scope=openid -d login_hint=alice \
+  -d client_notification_token=t0k3n http://localhost:8080/bc-authorize
+# alice allows it → POST http://localhost:3000/ciba, Authorization: Bearer t0k3n, {"auth_req_id": "..."}
+curl -s -u pingbank:pingbank-secret -d grant_type=urn:openid:params:grant-type:ciba \
+  -d auth_req_id=$AUTH_REQ_ID http://localhost:8080/token
+```
+
+**The request.** `POST /bc-authorize` authenticates the client as the token endpoint does (secrets or [`private_key_jwt`](#key-based-clients), whose assertion may name the issuer or the endpoint's URL as `aud`). It takes `scope` (must contain `openid`), exactly one of `login_hint` (a username, or an email address in any letter case; with two users on one address the first by username wins, so keep addresses unique) or `id_token_hint` (an ID token IdPify issued to this client, also once expired), and optionally `binding_message` (at most 100 characters, no line breaks), `requested_expiry` (1 to 3600 seconds, instead of `request_lifetime`), `acr_values=mfa` and, for ping clients, `client_notification_token` (required, at most 1024 characters). The answer has `auth_req_id`, `expires_in` and `interval`.
+
+**The token.** After Allow the poll gets ID and access tokens, and a refresh token when `offline_access` was granted, once, built like every other token response: the client's `fault` applies, a [DPoP](#dpop) proof binds the access token, and the ID token has no `nonce`. Tokens from an approval on the account page carry that browser session's `sid`, `auth_time` and `amr`, and the client counts as used in the session, so signing out sends it a [logout token](#back-channel-logout). Approvals through the test API have no session.
+
+Every answer a CIBA client must handle can be reached on purpose:
+
+| Error | Where | How to get it |
+|---|---|---|
+| `invalid_client` (401) | `/bc-authorize` | No secret, a wrong secret or an unknown client. |
+| `unauthorized_client` | `/bc-authorize` | A public client. |
+| `invalid_scope` | `/bc-authorize` | A `scope` without `openid`. |
+| `invalid_request` | `/bc-authorize` | Neither or both hints, `login_hint_token` or `user_code` (not supported), a `requested_expiry` outside 1–3600, or a ping client without `client_notification_token`. |
+| `invalid_binding_message` | `/bc-authorize` | A `binding_message` over 100 characters or with a line break. |
+| `unknown_user_id` | `/bc-authorize` | A hint that names no user or a disabled one, or an ID token that is forged, from another issuer or for another client. This answer tells whether a username exists, which is fine for a test IdP. |
+| `authorization_pending` | `/token` | Poll before the user has answered. |
+| `slow_down` | `/token` | Poll again sooner than `interval` seconds after the previous poll. Each time adds 5 seconds to that request's interval. |
+| `access_denied` | `/token` | Choose Deny, or cancel the second-factor step. |
+| `expired_token` | `/token` | Poll after the request expired. Send `requested_expiry=2`, or set `"ciba": {"interval": "1s", "request_lifetime": "3s"}`. |
+| `invalid_grant` | `/token` | An unknown or already redeemed `auth_req_id`, or another client's. |
+
+All errors but `invalid_client` are 400.
+
+**Faults** for ping clients: `ciba_ping_wrong_token` sends the ping with another bearer token, and `ciba_ping_missing` sends none, so you can test that the app checks the token and falls back to polling. Neither changes the tokens, and the token faults don't change the ping.
+
+**Not supported:** push mode (refused in the configuration, the admin form and registration), `user_code`, `login_hint_token`, signed authentication requests, and an Entra tenant alias (Entra ID has no CIBA). CIBA requests live in memory: a restart or `/test/reset` drops them. Any confidential client can start a request for any user, so keep the switch for test environments.
+
+## Back-channel logout
+
+Apps that keep their own session can be told when the user's session at IdPify ends (OpenID Connect Back-Channel Logout 1.0). Give the client a `backchannel_logout_uri`, in the configuration, the admin UI or through registration. Discovery says `backchannel_logout_supported` and `backchannel_logout_session_supported`.
+
+- **When:** a session ends through `/logout` (also the Entra tenant path and the Okta logout path), a SAML LogoutRequest, an administrator revoking the session, an administrator or the test API disabling or deleting the user, or a revocation of all of the user's sessions (the admin page's **Revoke all sessions**, the account page's **Sign out everywhere**, the test API). Each client that got a code in that session and has a URI gets one POST, `application/x-www-form-urlencoded` with `logout_token=...`.
+- **When not:** a session that expires, one that another user's sign-in replaces, and `/test/reset` send nothing. Clients not used in the session are not called. When the same user signs in again in the browser (a step-up to MFA, `prompt=login`), the session goes on: it keeps its `sid`, its SAML `SessionIndex` and the apps it signed in to, so a later logout still reaches them, while its cookie and CSRF token are new.
+- **The token:** a JWT signed like ID tokens, with `typ: logout+jwt`, `iss`, `aud` (the client), `iat`, `exp` (two minutes), `jti`, `sub`, `sid` (as in the session's ID tokens) and `events` with `http://schemas.openid.net/event/backchannel-logout`. No `nonce`.
+- **Delivery:** before the request that ended the session is answered, so your test can check the app right away. All clients at once, 5 seconds each, no redirects followed, no retries. A 2xx answer counts as signed out, anything else as not confirmed.
+- **Reporting:** the "Signed out" page lists each app as signed out or not confirmed. A SAML provider that started the logout gets `PartialLogout` if an app did not confirm. A revocation in the admin UI says so, and the test API's revocation lists the apps under `backchannel`. Each failure is logged with the client, URI and status.
+- **Faults:** `logout_expired`, `logout_wrong_audience`, `logout_wrong_issuer`, `logout_bad_signature` and `logout_nonce` break only the logout token, so the app can sign in normally and then be sent a bad one. The other faults leave logout tokens alone.
+- **Outbound requests:** IdPify POSTs to whatever URI a client has. With open registration anyone who can register can make IdPify call an address it can reach, when a user who signed in to that client logs out. The body is fixed, the answer is discarded and only its status is logged. Set `registration.initial_access_token` outside a private network. The system trust store is used for https, so a self-signed endpoint fails; use `http` in a test network.
+
+## Front-channel logout
+
+Apps can also learn about a logout through the user's browser (OpenID Connect Front-Channel Logout 1.0): the page the logout ends on loads each app's logout URL in a hidden frame. Give the client a `frontchannel_logout_uri`, in the configuration, the admin UI or through registration, and turn on `frontchannel_logout_session_required` to get `iss` and `sid`. Discovery says `frontchannel_logout_supported` and `frontchannel_logout_session_supported`.
+
+- **When:** a browser logs out at `/logout` or at an [emulation profile's](profiles.md) logout path (Entra's tenant path, Okta's `/v1/logout`, Auth0's `/v2/logout` and `/oidc/logout`; Cognito's `/logout` is the root one), or a SAML LogoutRequest ends its session. Each client that got a code in that session and has a URI gets one frame. Sessions ended without the user's browser (an administrator revoking it, disabling or deleting the user, expiry, `/test/reset`, a SOAP LogoutRequest) load nothing: there is no page to put frames on. Use [back-channel logout](#back-channel-logout) for those.
+- **The URL:** the URI as registered. With the session setting, `iss` (the OIDC issuer, the tenant issuer with the Entra profile) and `sid` (as in the session's ID tokens) are added to its query, next to its own parameters.
+- **The frames:** hidden, and sandboxed with `allow-scripts allow-same-origin`: the app's page runs its script and reads its own cookies, but can't navigate the signed-out page, open popups or submit forms.
+- **Where:** when the logout ends on IdPify's "Signed out" page (or the error page for an unregistered `post_logout_redirect_uri`), the frames are on that page. When it ends with a redirect to a `post_logout_redirect_uri` or with an answer to a SAML provider, the browser first gets a "Signing you out" page with the frames; it goes on when every frame has loaded, or after 5 seconds, to the same redirect or answer as without frames. Without JavaScript, the "Continue" button does it (`GET /logout/continue`, which works once, for 10 minutes). A logout without front-channel clients has no extra page.
+- **Content security policy:** only a page with frames gets `frame-src` with exactly the frames' origins; every other directive, and every other page, keep the usual policy. That is why the URI's host must be a plain name or IP address: anything else (`;`, `,`, quotes, spaces, `*`) could change the policy.
+- **Reporting:** the page lists front-channel apps as "Notified", next to the back-channel and SAML results. IdPify can't know whether a frame worked, so they never make a SAML answer `PartialLogout`.
+- **With back-channel logout:** a client with both URIs gets both: the logout token before the page is answered, and the frame on the page.
+- **Faults:** `frontchannel_wrong_iss` puts `{issuer}/wrong-issuer` in `iss`, and `frontchannel_wrong_sid` a `sid` of no session, also with the session setting off, so the app can be tested for checking them. Tokens are unaffected.
+- **Third-party cookies:** many browsers don't send cookies to a frame from another site, so the app may not see its own session cookie in the frame. End the session by `sid` on the server instead, which is what the session setting is for.
+- **Open registration:** anyone who can register a client can make the browsers of users who signed in to it load a URL of its choice when they log out. That is the protocol; the frames are sandboxed and only that client's origin is allowed. Set `registration.initial_access_token` outside a private network.

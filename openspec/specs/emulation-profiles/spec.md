@@ -1,0 +1,2036 @@
+# emulation-profiles Specification
+
+## Purpose
+Emulation profiles that make IdPify present a hosted identity provider's surface (issuer, paths, claims, grants, errors and faults): the shared rules, and Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In and Firebase Authentication.
+
+## Requirements
+### Requirement: Profile setting
+The configuration SHALL accept an optional `emulate.profile`: `none` or empty (no profile, the default) or the name of a profile; the profiles are `entra`, `cognito`, `okta`, `auth0`, `google` and `firebase`. A profile's settings SHALL be an object under `emulate` named after the profile. Loading MUST fail naming `emulate.profile` and listing the accepted values for any other value, and MUST fail naming the setting when the chosen profile lacks a required setting.
+
+#### Scenario: Entra profile chosen
+- **GIVEN** `emulate.profile` is `entra` and `emulate.entra.tenant_id` is `6F1C2E4A-0B9D-4C3E-8A7F-123456789ABC`
+- **WHEN** the configuration is loaded and a client completes the code flow
+- **THEN** loading succeeds and the ID token's `iss` is `{issuer}/6f1c2e4a-0b9d-4c3e-8a7f-123456789abc/v2.0` and its `tid` is `6f1c2e4a-0b9d-4c3e-8a7f-123456789abc`
+
+#### Scenario: Profile from an environment variable
+- **GIVEN** `emulate.profile` is `${IDPIFY_PROFILE:-none}`, `emulate.entra.tenant_id` is a GUID `T`, and `IDPIFY_PROFILE` is `entra`
+- **WHEN** the configuration is loaded and `/T/v2.0/.well-known/openid-configuration` is requested
+- **THEN** the response is 200 with `issuer` `{issuer}/T/v2.0`
+
+#### Scenario: Unknown profile
+- **WHEN** `emulate.profile` is `example` or `Entra`
+- **THEN** loading fails with a message naming `emulate.profile`, the value and the accepted values `none` and `entra`
+
+#### Scenario: Chosen profile without its settings
+- **WHEN** `emulate.profile` is `entra` and `emulate.entra.tenant_id` is missing or empty
+- **THEN** loading fails naming `emulate.entra.tenant_id`
+
+#### Scenario: Settings of a profile that is not chosen are checked
+- **WHEN** `emulate.profile` is `none` and `emulate.entra.tenant_id` is `contoso.onmicrosoft.com`
+- **THEN** loading fails naming `emulate.entra.tenant_id`
+
+#### Scenario: Unknown setting under emulate
+- **WHEN** the `emulate` block has a member `tenant_id` or `example`
+- **THEN** loading fails naming the unknown field
+
+### Requirement: Without a profile nothing changes
+With no profile, IdPify SHALL behave exactly as a server without an `emulate` block: tokens, discovery, routes, SAML assertions and the admin overview carry nothing from any profile, and every profile path MUST be 404.
+
+#### Scenario: Explicit none
+- **GIVEN** `emulate.profile` is `none` and `emulate.entra.tenant_id` is a valid GUID `T`
+- **WHEN** a client completes the code flow and requests `/T/v2.0/.well-known/openid-configuration` and `/common/userrealm/alice`
+- **THEN** the ID token's `iss` is the configured issuer and it has no `oid`, `tid` or `ver`, and both paths are 404
+
+#### Scenario: Empty profile from an unset variable
+- **GIVEN** `emulate.profile` is `${IDPIFY_PROFILE:-}` and `IDPIFY_PROFILE` is not set
+- **WHEN** the configuration is loaded and root discovery is requested
+- **THEN** loading succeeds and the discovery `issuer` is the configured issuer
+
+### Requirement: Earlier Entra setting keeps working
+A configuration with `entra.tenant_id` and no `emulate.profile` or `emulate.entra.tenant_id` SHALL behave exactly as `emulate.profile` `entra` with that tenant ID, and the server SHALL log a warning at start that names `emulate.entra.tenant_id` as the replacement. Loading MUST fail naming both settings when `entra.tenant_id` is set together with either of them.
+
+#### Scenario: Old and new form give the same tokens
+- **GIVEN** two servers in memory with the same users and clients, one with `entra.tenant_id` `T`, the other with `emulate.profile` `entra` and `emulate.entra.tenant_id` `T`
+- **WHEN** `alice` completes the code flow at `/T/oauth2/v2.0/authorize` on each
+- **THEN** both ID tokens have `iss` `{issuer}/T/v2.0`, `tid` `T`, `ver` `2.0` and the same `oid`
+
+#### Scenario: Deprecation warning
+- **GIVEN** `entra.tenant_id` `T`
+- **WHEN** the server starts
+- **THEN** the log has a line at level WARN that names `entra.tenant_id` and `emulate.entra.tenant_id`, and with the new form no such line is logged
+
+#### Scenario: Both forms
+- **WHEN** `entra.tenant_id` is set together with `emulate.profile` `entra`, or together with `emulate.entra.tenant_id`, even to the same GUID
+- **THEN** loading fails with a message naming `entra.tenant_id` and `emulate`
+
+### Requirement: One OIDC issuer per server
+The chosen profile SHALL decide the one OIDC issuer of the server. Every token the server issues, whichever endpoint or grant issued it (root or profile endpoint, code flow, client credentials, device flow, token exchange, the test API, back-channel logout tokens), SHALL carry it, and the server's own endpoints MUST refuse an access token or ID token hint with any other issuer.
+
+#### Scenario: Test API token under a profile
+- **GIVEN** `emulate.profile` `entra` with tenant ID `T` and a test API key
+- **WHEN** `/test/token` is asked for tokens for `alice` and `web` with `scope=openid`
+- **THEN** the ID token and the access token have `iss` `{issuer}/T/v2.0` and `tid` `T`, and `/userinfo` accepts the access token
+
+#### Scenario: Token with the configured issuer refused under a profile
+- **GIVEN** `emulate.profile` `entra` with tenant ID `T`
+- **WHEN** `/introspect` receives, from an authenticated client, an access token signed by the server's current key whose `iss` is the configured issuer
+- **THEN** the response is 200 with `active` `false`
+
+### Requirement: Profile paths leave IdPify's own paths alone
+A profile's endpoints SHALL be served only at fixed paths, registered only while that profile is chosen. With any profile, IdPify's pages, static files, health check, test API, SAML endpoints and root OIDC endpoints SHALL answer as they do without a profile, except the root paths a profile presents as its provider's (A profile's provider surface follows its provider), and a path that only resembles a profile path MUST be 404.
+
+#### Scenario: Own paths unchanged (all profiles)
+- **GIVEN** `emulate.profile` `entra` with tenant ID `T`
+- **WHEN** a client requests `/static/app.js`, `/healthz`, `/login`, `/saml/metadata` and `/.well-known/openid-configuration`
+- **THEN** the responses are 200, the metadata's `entityID` is the configured issuer, and root discovery lists `{issuer}/authorize` and `{issuer}/token`
+
+#### Scenario: Look-alike paths (all profiles)
+- **GIVEN** `emulate.profile` `entra` with tenant ID `T`
+- **WHEN** a client requests `/static/v2.0/.well-known/openid-configuration`, `/account/oauth2/v2.0/authorize` or `/T/oauth2/v2.0/authorize/extra`
+- **THEN** each response is 404
+
+### Requirement: The profile is shown to administrators
+The admin overview SHALL show an "Emulation profile" row in its Instance card with the chosen provider's name, or "None" without a profile, as plain text without provider logos, colours or other branding.
+
+#### Scenario: Profile on the overview (all profiles)
+- **GIVEN** `emulate.profile` `entra` with tenant ID `T`
+- **WHEN** an administrator opens `/admin`
+- **THEN** the Instance card has the row "Emulation profile" with "Entra ID", and the OpenID Connect card still lists the Entra authority and tenant discovery URL
+
+#### Scenario: No profile on the overview
+- **GIVEN** no `emulate` block and no `entra` block
+- **WHEN** an administrator opens `/admin`
+- **THEN** the Instance card has the row "Emulation profile" with "None" and the page has no "Entra authority"
+
+#### Scenario: Not an administrator (all profiles)
+- **GIVEN** `emulate.profile` `entra` and a signed-in user who is not an administrator
+- **WHEN** they request `/admin`
+- **THEN** the response is 403 and does not name the profile
+
+### Requirement: The startup log names the profile
+The log line that reports the server listening SHALL carry the chosen profile's name, or `none`.
+
+#### Scenario: Profile in the startup log (all profiles)
+- **GIVEN** `emulate.profile` `entra` with a tenant ID
+- **WHEN** the binary starts
+- **THEN** the "idpify listening" log line has `profile=entra`
+
+#### Scenario: No profile in the startup log
+- **GIVEN** no `emulate` block, or only `entra.tenant_id`
+- **WHEN** the binary starts
+- **THEN** the "idpify listening" log line has `profile=none`, or `profile=entra` for the earlier Entra setting
+
+### Requirement: A profile's provider surface follows its provider
+Under a profile, the provider's paths (the profile's own paths, and the root token, revocation and discovery paths a profile presents as its provider's) SHALL offer only what the provider offers: a grant it lacks MUST be refused as the provider refuses it, its discovery MUST NOT list what it lacks, and a DPoP proof SHALL be ignored where it lacks DPoP. IdPify's other root paths and the test API SHALL answer as without a profile.
+
+#### Scenario: Root paths keep every feature
+- **GIVEN** Entra tenant ID `T`, CIBA on, `api-a` allowed to exchange, and an access token for `alice` with `aud` `api-a`
+- **WHEN** `api-a` sends an RFC 8693 exchange to `/T/oauth2/v2.0/token` and then to `/token`, and the test API issues a token for `alice`
+- **THEN** the first answers 400 `unsupported_grant_type`, the second 200 with an access token, and the test API 200
+
+#### Scenario: DPoP ignored where the provider lacks it
+- **GIVEN** Entra tenant ID `T`, client `web` and a valid DPoP proof of key `K` for each URL
+- **WHEN** `web` redeems a code at `/T/oauth2/v2.0/token` with a proof, and another code at `/token` with a proof
+- **THEN** the first response is 200 with `token_type` `Bearer` and an access token without `cnf`, and the second has `token_type` `DPoP` and `cnf.jkt` the thumbprint of `K`
+
+#### Scenario: Test API under a provider without the grant
+- **GIVEN** the Google profile and the test API key
+- **WHEN** `POST /test/token` asks for a token for `alice` and `web` sends `grant_type=client_credentials` to `/token`
+- **THEN** the test API answers 200 with tokens, and `/token` answers 400 `unsupported_grant_type`
+
+### Requirement: Tenant setting
+The configuration SHALL accept an optional tenant ID, as `emulate.entra.tenant_id` with `emulate.profile` `entra`, or in the earlier form `entra.tenant_id` (see emulation-profiles). It MUST be a GUID in the form `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` with hexadecimal digits in any letter case, stored in lower case. Loading MUST fail, naming the setting, for any other value. Without the Entra profile, tokens, discovery, routes and SAML assertions SHALL be exactly as before.
+
+#### Scenario: Valid tenant ID
+- **GIVEN** `entra.tenant_id` is `6F1C2E4A-0B9D-4C3E-8A7F-123456789ABC`
+- **WHEN** the configuration is loaded
+- **THEN** the tenant ID is `6f1c2e4a-0b9d-4c3e-8a7f-123456789abc`
+
+#### Scenario: Valid tenant ID in the profile settings
+- **GIVEN** `emulate.profile` is `entra` and `emulate.entra.tenant_id` is `6F1C2E4A-0B9D-4C3E-8A7F-123456789ABC`
+- **WHEN** the configuration is loaded
+- **THEN** the tenant ID is `6f1c2e4a-0b9d-4c3e-8a7f-123456789abc`
+
+#### Scenario: Invalid tenant ID
+- **WHEN** `entra.tenant_id` is `contoso.onmicrosoft.com` or `6f1c2e4a0b9d4c3e8a7f123456789abc`
+- **THEN** loading fails naming `entra.tenant_id`
+
+#### Scenario: No tenant ID
+- **GIVEN** no `entra` block and no `emulate` block
+- **WHEN** a client completes the code flow and requests `/{any-guid}/v2.0/.well-known/openid-configuration`
+- **THEN** the ID token's `iss` is the configured issuer, it has no `oid` or `tid`, and the tenant discovery path is 404
+
+### Requirement: Tenant issuer
+With a tenant ID, the OIDC issuer SHALL be `{issuer}/{tenant_id}/v2.0` in ID tokens, access tokens, introspection responses and the `iss` authorization response parameter. Access tokens and ID token hints MUST be accepted only with that issuer. The SAML entity ID SHALL stay the configured issuer.
+
+#### Scenario: Tokens carry the tenant issuer
+- **GIVEN** tenant ID `T`
+- **WHEN** a client completes the code flow through the root endpoints
+- **THEN** the callback's `iss`, the ID token's `iss` and the access token's `iss` are `{issuer}/T/v2.0`, and userinfo accepts the access token
+
+#### Scenario: Token with the plain issuer refused (Entra)
+- **GIVEN** tenant ID `T`
+- **WHEN** userinfo receives an access token signed by the server's key whose `iss` is the configured issuer without the tenant path
+- **THEN** the response is 401 `invalid_token`
+
+#### Scenario: SAML entity ID unchanged (Entra)
+- **GIVEN** tenant ID `T`
+- **WHEN** the SAML metadata is requested
+- **THEN** its `entityID` is the configured issuer
+
+### Requirement: Entra-shaped endpoints
+With a tenant ID, the system SHALL serve, for `{tenant}` equal to the tenant ID, `common` or `organizations`: discovery at `/{tenant}/v2.0/.well-known/openid-configuration`, authorization at `/{tenant}/oauth2/v2.0/authorize`, the token endpoint at `/{tenant}/oauth2/v2.0/token`, logout at `/{tenant}/oauth2/v2.0/logout`, and the key set at `/{tenant}/discovery/v2.0/keys`, each behaving like its root counterpart except as this capability says. Any other `{tenant}` MUST be 404.
+
+#### Scenario: Tenant discovery
+- **GIVEN** tenant ID `T`
+- **WHEN** a client requests `/T/v2.0/.well-known/openid-configuration`
+- **THEN** the `issuer` is `{issuer}/T/v2.0`, the authorization, token, logout and key set URLs are the `/T/…` paths above, and the other fields equal the root document's apart from the members Entra's discovery does not have
+
+#### Scenario: Multi-tenant discovery
+- **GIVEN** tenant ID `T`
+- **WHEN** a client requests `/common/v2.0/.well-known/openid-configuration` or `/organizations/v2.0/.well-known/openid-configuration`
+- **THEN** the `issuer` is `{issuer}/{tenantid}/v2.0` literally and the endpoint URLs use `/common/…` or `/organizations/…`
+
+#### Scenario: Code flow through tenant endpoints
+- **GIVEN** tenant ID `T`
+- **WHEN** a client starts at `/T/oauth2/v2.0/authorize`, the user signs in, and the client redeems the code at `/common/oauth2/v2.0/token`
+- **THEN** the token response is 200 and the ID token verifies with the key from `/T/discovery/v2.0/keys`
+
+#### Scenario: Unknown tenant
+- **GIVEN** tenant ID `T`
+- **WHEN** a client requests discovery, authorization or the token endpoint under `/consumers/…` or another GUID
+- **THEN** the response is 404
+
+### Requirement: User realm discovery
+With a tenant ID, the system SHALL answer `GET /common/userrealm/{username}` with JSON whose `account_type` is `Managed`, for any username, known or not, so that MSAL's password flow continues at the token endpoint and the answer reveals nothing about which users exist. Without a tenant ID the path MUST be 404.
+
+#### Scenario: Managed realm
+- **GIVEN** tenant ID `T`
+- **WHEN** a client requests `/common/userrealm/alice?api-version=1.0` and `/common/userrealm/nobody@x.test?api-version=1.0`
+- **THEN** both responses are 200 with the same JSON, whose `account_type` is `Managed`
+
+#### Scenario: No realm without a tenant
+- **GIVEN** no tenant ID
+- **WHEN** a client requests `/common/userrealm/alice`
+- **THEN** the response is 404
+
+### Requirement: Entra claims
+With a tenant ID, ID tokens, access tokens and userinfo for a user SHALL carry `oid` and `tid`, and ID and access tokens SHALL carry `ver` `2.0`. `oid` SHALL be the user ID in lower case when it is a GUID, and otherwise a name-based GUID derived from the tenant ID and the user ID, so it is the same whenever the user ID is. A `client_credentials` access token SHALL carry `tid`, `ver`, `idtyp` `app` and an `oid` derived from the client ID.
+
+#### Scenario: User with a GUID ID
+- **GIVEN** tenant ID `T` and a user whose ID is `0b5e…` (a GUID)
+- **WHEN** tokens are issued for the user
+- **THEN** the ID token, access token and userinfo have `oid` equal to that ID and `tid` `T`, and the tokens have `ver` `2.0`
+
+#### Scenario: Derived object ID is stable
+- **GIVEN** tenant ID `T` and a user whose ID is `alice-1`
+- **WHEN** the server is started twice in memory and tokens are issued for the user each time
+- **THEN** `oid` is the same GUID both times and differs from the `oid` derived for `bob-1`
+
+#### Scenario: App-only token
+- **GIVEN** tenant ID `T`
+- **WHEN** a confidential client requests `client_credentials`
+- **THEN** the access token has `tid` `T`, `ver` `2.0`, `idtyp` `app` and a GUID `oid`
+
+#### Scenario: Custom claim does not override (Entra)
+- **GIVEN** tenant ID `T` and a user with a custom claim `oid` of `x`
+- **WHEN** tokens are issued
+- **THEN** the token's `oid` is the derived GUID, not `x`
+
+### Requirement: Entra SAML attribute names
+With a tenant ID, SAML assertions SHALL also carry, under Entra's claim URIs, the object identifier (`oid`), the tenant ID, the name (username), the email address, the display name and the groups when the user has them, and the role values from a `roles` custom claim. The existing attributes SHALL stay.
+
+#### Scenario: Entra attributes
+- **GIVEN** tenant ID `T` and a user with an email address, a display name, a group and a custom claim `roles` of `["Admin"]`
+- **WHEN** the user signs in to a service provider
+- **THEN** the assertion has `http://schemas.microsoft.com/identity/claims/objectidentifier`, `http://schemas.microsoft.com/identity/claims/tenantid` (`T`), `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name`, `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress`, `http://schemas.microsoft.com/identity/claims/displayname`, `http://schemas.microsoft.com/ws/2008/06/identity/claims/groups` and `http://schemas.microsoft.com/ws/2008/06/identity/claims/role` (`Admin`), and still has `uid` and `email`
+
+#### Scenario: No tenant, no Entra attributes
+- **GIVEN** no tenant ID
+- **WHEN** the user signs in to a service provider
+- **THEN** the assertion has no attribute whose name starts with `http://schemas.microsoft.com/`
+
+### Requirement: Grants and discovery as Entra's
+At the tenant token endpoints, the grants Entra lacks, RFC 8693 token exchange and CIBA, MUST be answered 400 `unsupported_grant_type` with an `error_description` starting `AADSTS70003: `, `error_codes` `[70003]`, `timestamp`, `trace_id` and `correlation_id`. Tenant discovery SHALL have no `grant_types_supported` and no introspection, revocation, registration, PAR, CIBA or DPoP members, as Entra's has none.
+
+#### Scenario: Grant Entra lacks at the tenant endpoint
+- **GIVEN** tenant ID `T`, CIBA on with an approved request of `bank` for `alice`, and `api-a` allowed to exchange with an access token for `alice` addressed to it
+- **WHEN** `bank` polls `/T/oauth2/v2.0/token` with the CIBA grant, and `api-a` sends an RFC 8693 exchange there
+- **THEN** both answer 400 with `error` `unsupported_grant_type`, `error_codes` `[70003]` and an `error_description` starting `AADSTS70003: `, and the CIBA request still answers 200 when polled at `/token`
+
+#### Scenario: Grants Entra has stay
+- **GIVEN** tenant ID `T`, the device flow and the password grant on, and `api-a` allowed to exchange
+- **WHEN** clients use the authorization code, refresh token, client credentials, device code, password and on-behalf-of grants at `/T/oauth2/v2.0/token`
+- **THEN** each answers 200 as at `/token`
+
+#### Scenario: Tenant discovery leaves out what Entra lacks
+- **GIVEN** tenant ID `T`, with registration, CIBA and the device flow on
+- **WHEN** a client requests `/T/v2.0/.well-known/openid-configuration`
+- **THEN** it has `device_authorization_endpoint` and no `grant_types_supported`, `introspection_endpoint`, `revocation_endpoint`, `registration_endpoint`, `pushed_authorization_request_endpoint`, `backchannel_authentication_endpoint` or `dpop_signing_alg_values_supported`
+
+### Requirement: Entra refresh tokens serve every agreed API
+Under the Entra profile, a refresh SHALL issue an access token for the API its `scope` names (the first one when it names several), or the original grant's API when it names none, if the client may get that API and, when it asks for consent, the user agreed to it. Otherwise it MUST get `invalid_grant` with `AADSTS65001`, and an API scope the API does not expose `invalid_scope` with `AADSTS70011`.
+
+#### Scenario: Refresh for another API
+- **GIVEN** Entra tenant ID `T`, APIs `api-b` and `api-c` exposing `read`, and a refresh token of `web` for `alice` from a code granted for `openid offline_access api://api-b/read`
+- **WHEN** `web` refreshes it at `/T/oauth2/v2.0/token` with `scope=openid offline_access api://api-c/read`, and then with `scope=api://api-c/read api://api-b/read`
+- **THEN** both answer 200; the first access token has `aud` `api-c` and `scp` `read`, with a `refresh_token` and an `id_token`; the second has `aud` `api-c`
+
+#### Scenario: API the user has not agreed to
+- **GIVEN** Entra tenant ID `T`, APIs `api-b` and `api-c` exposing only `read`, client `web` set to ask for consent, and `alice`'s refresh token from a consent to `openid offline_access api://api-b/read` only
+- **WHEN** `web` refreshes it with `scope=api://api-c/read`, and with `scope=api://api-b/delete`
+- **THEN** the first answers 400 `invalid_grant` with `error_codes` `[65001]`, the second 400 `invalid_scope` with `error_codes` `[70011]`, and the refresh token still works for `api://api-b/read`
+
+### Requirement: Entra refresh tokens stay valid after use
+Under the Entra profile, each refresh SHALL return a new refresh token while `offline_access` stays and MUST leave the one used valid until it expires or is revoked, as Entra does. Without a configured `refresh_token_ttl`, each refresh token SHALL expire 90 days after its own issue; an expired one MUST get `invalid_grant` with `AADSTS700082`.
+
+#### Scenario: Old refresh token still works
+- **GIVEN** Entra tenant ID `T` and a refresh token `R1` of `web` for `alice`
+- **WHEN** `web` refreshes `R1`, gets `R2`, and then refreshes `R1` again and `R2`
+- **THEN** all three answer 200, each with a refresh token different from the one sent
+
+#### Scenario: Lifetime and expiry
+- **GIVEN** Entra tenant ID `T`, no `refresh_token_ttl`, a refresh token `R1` issued at day 0 and `R2` from refreshing it at day 60
+- **WHEN** at day 91 (test clock) `web` refreshes `R1` and `R2`
+- **THEN** `R1` answers 400 `invalid_grant` with `error_codes` `[700082]` and `R2` answers 200
+
+### Requirement: Single-page-app refresh tokens last 24 hours
+Under the Entra profile, a code redeemed with an `Origin` header (cross-origin redemption, which Entra allows only for single-page-app redirect URIs) SHALL give a refresh token that expires 24 hours after that redemption, or sooner with a shorter `refresh_token_ttl`, and every refresh token from it MUST keep that expiry; afterwards it MUST get `invalid_grant` with `AADSTS700084`.
+
+#### Scenario: SPA refresh token expires after a day
+- **GIVEN** Entra tenant ID `T`, public client `spa` with redirect URI `https://app.test/cb`, and a code for `alice` redeemed at `/T/oauth2/v2.0/token` with `Origin: https://app.test`
+- **WHEN** `spa` refreshes with `Origin: https://app.test` after 23 hours and gets a new refresh token, and refreshes that one after 25 hours
+- **THEN** the first answers 200 and the second 400 `invalid_grant` with `error_codes` `[700084]`
+
+#### Scenario: Same client without Origin
+- **GIVEN** Entra tenant ID `T`, no `refresh_token_ttl`, and a code for public client `cli` redeemed without an `Origin` header
+- **WHEN** `cli` refreshes after 25 hours
+- **THEN** the response is 200
+
+### Requirement: Credential changes revoke as in Entra
+Under the Entra profile, a user changing their own password MUST revoke their public clients' refresh tokens from sign-ins that used a password, and an administrator setting it MUST revoke all their public clients' refresh tokens. Confidential clients' refresh tokens SHALL stay valid, as SHALL every refresh token when the user signs out. A revoked one MUST get `invalid_grant` with `AADSTS50173`.
+
+#### Scenario: User changes the password
+- **GIVEN** Entra tenant ID `T`, and refresh tokens for `alice` of public client `cli` from a password sign-in, of public client `cli2` from a passkey sign-in, and of confidential client `web` from a password sign-in
+- **WHEN** `alice` changes her password on the account page and each client refreshes
+- **THEN** `cli` gets 400 `invalid_grant` with `error_codes` `[50173]`, and `cli2` and `web` get 200
+
+#### Scenario: Administrator sets the password
+- **GIVEN** the same three refresh tokens
+- **WHEN** an administrator sets `alice`'s password and each client refreshes
+- **THEN** `cli` and `cli2` get 400 `invalid_grant` with `error_codes` `[50173]`, and `web` gets 200
+
+#### Scenario: Sign-out leaves refresh tokens
+- **GIVEN** the same three refresh tokens
+- **WHEN** `alice` signs out at `/T/oauth2/v2.0/logout` and each client refreshes
+- **THEN** all three answer 200
+
+### Requirement: Refresh errors in Entra's shape
+At the Entra tenant token endpoints, a refused refresh SHALL answer 400 with `error`, an `error_description` starting `AADSTS<code>: ` and ending with trace, correlation and timestamp lines, `error_codes` `[<code>]`, `timestamp`, `trace_id` and `correlation_id`. Besides the codes above: 9002313 for an unknown token, 70000 for another client's token, 50057 for a disabled user, 50034 for a deleted one.
+
+#### Scenario: Error body (Entra)
+- **GIVEN** Entra tenant ID `T`, a refresh token of `web` for `alice`, and confidential client `other`
+- **WHEN** `web` sends an unknown refresh token, `other` sends `web`'s, and, after `alice` is disabled, `web` sends its own, each to `/T/oauth2/v2.0/token`
+- **THEN** they answer 400 `invalid_grant` with `error_codes` `[9002313]`, `[70000]` and `[50057]`, each `error_description` starting with `AADSTS` and its code and containing `Trace ID:`, and each `trace_id` and `correlation_id` a GUID
+
+#### Scenario: Root token endpoint keeps IdPify's errors
+- **GIVEN** Entra tenant ID `T`
+- **WHEN** `web` sends an unknown refresh token to `/token`
+- **THEN** the response is 400 `invalid_grant` without `error_codes`
+
+### Requirement: Refresh tokens of a re-enabled user work again
+Under the Entra profile, a refresh token of a disabled user MUST get `invalid_grant` with `AADSTS50057` at the tenant token endpoints and be reported inactive, and SHALL work again once the user is enabled, as Entra keeps refresh tokens until they are revoked. A deleted user's refresh token MUST get `AADSTS50034`.
+
+#### Scenario: Disabled, then enabled again (Entra)
+- **GIVEN** Entra tenant ID `T` and a refresh token of `web` for `alice`
+- **WHEN** an administrator disables `alice`, `web` refreshes at `/T/oauth2/v2.0/token`, the administrator enables `alice` again, and `web` refreshes again
+- **THEN** the first answer is 400 `invalid_grant` with `error_codes` `[50057]` and the second is 200
+
+#### Scenario: Deleted
+- **GIVEN** Entra tenant ID `T` and a refresh token of `web` for `alice`
+- **WHEN** `alice` is deleted through the test API and `web` refreshes at `/T/oauth2/v2.0/token`
+- **THEN** the response is 400 `invalid_grant` with `error_codes` `[50034]`, and introspection reports the token inactive
+
+### Requirement: Cognito profile setting
+The configuration SHALL accept `cognito` as `emulate.profile`, with the setting `emulate.cognito.user_pool_id`. The pool ID MUST be a region (two lower-case letters, optionally `gov-`, a word and a digit, as `us-east-1` or `us-gov-west-1`), an underscore and one or more ASCII letters or digits. Loading MUST fail naming the setting for any other value, whether or not the profile is chosen.
+
+#### Scenario: Cognito profile chosen
+- **GIVEN** `emulate.profile` is `cognito` and `emulate.cognito.user_pool_id` is `us-east-1_Example1`
+- **WHEN** the configuration is loaded and `alice` completes the code flow with `scope=openid`
+- **THEN** loading succeeds and the ID token's `iss` is `{issuer}/us-east-1_Example1`
+
+#### Scenario: Missing pool ID
+- **WHEN** `emulate.profile` is `cognito` and `emulate.cognito.user_pool_id` is missing or empty
+- **THEN** loading fails naming `emulate.cognito.user_pool_id`
+
+#### Scenario: Malformed pool ID
+- **WHEN** `emulate.cognito.user_pool_id` is `Example1`, `us-east-1-Example1`, `US-EAST-1_Example1` or `us-east-1_Ex/ample`, with `emulate.profile` `cognito` or `none`
+- **THEN** loading fails naming `emulate.cognito.user_pool_id`
+
+#### Scenario: Profile name in the accepted values (Cognito)
+- **WHEN** `emulate.profile` is `Cognito`
+- **THEN** loading fails with a message naming `emulate.profile` whose accepted values include `cognito`
+
+### Requirement: Pool issuer
+With the Cognito profile, the OIDC issuer SHALL be `{issuer}/{user_pool_id}` in every token the server issues, in discovery and in the `iss` authorization response parameter, and the server's own endpoints MUST refuse an access token with any other issuer. The SAML entity ID SHALL stay the configured issuer.
+
+#### Scenario: Issuer with Cognito's host
+- **GIVEN** `issuer` is `https://cognito-idp.us-east-1.amazonaws.com` and the Cognito profile with pool `us-east-1_Example1`
+- **WHEN** `/test/token` issues tokens for `alice` and `web` with `scope=openid`
+- **THEN** the ID token's and the access token's `iss` are `https://cognito-idp.us-east-1.amazonaws.com/us-east-1_Example1`
+
+#### Scenario: Token with the plain issuer refused (Cognito)
+- **GIVEN** the Cognito profile with pool `P`
+- **WHEN** `/oauth2/userInfo` receives an access token signed by the server's current key whose `iss` is the configured issuer without `/P`
+- **THEN** the response is 401 with `WWW-Authenticate` naming `invalid_token`
+
+#### Scenario: SAML entity ID unchanged (Cognito)
+- **GIVEN** the Cognito profile with pool `P`
+- **WHEN** the SAML metadata is requested
+- **THEN** its `entityID` is the configured issuer
+
+### Requirement: Pool discovery and key set
+With the Cognito profile, the system SHALL serve a discovery document at `/{user_pool_id}/.well-known/openid-configuration` and the key set at `/{user_pool_id}/.well-known/jwks.json`. The document's endpoints SHALL be the configured issuer followed by `/oauth2/authorize`, `/oauth2/token`, `/oauth2/userInfo` and `/oauth2/revoke`, and its `jwks_uri` the pool key-set URL. Any other pool ID in these paths MUST be 404.
+
+#### Scenario: Pool discovery
+- **GIVEN** the Cognito profile with pool `us-east-1_Example1`
+- **WHEN** a client requests `/us-east-1_Example1/.well-known/openid-configuration`
+- **THEN** the response is 200 with `issuer` `{issuer}/us-east-1_Example1`, `authorization_endpoint` `{issuer}/oauth2/authorize`, `token_endpoint` `{issuer}/oauth2/token`, `userinfo_endpoint` `{issuer}/oauth2/userInfo`, `revocation_endpoint` `{issuer}/oauth2/revoke` and `jwks_uri` `{issuer}/us-east-1_Example1/.well-known/jwks.json`
+
+#### Scenario: Key set at the pool path
+- **GIVEN** the Cognito profile with pool `P`
+- **WHEN** a client requests `/P/.well-known/jwks.json`
+- **THEN** the response is 200 and equals the document at `/jwks`, and an ID token from the code flow verifies with a key from it
+
+#### Scenario: Other pool ID
+- **GIVEN** the Cognito profile with pool `us-east-1_Example1`
+- **WHEN** a client requests `/us-east-1_Other/.well-known/openid-configuration` or `/us-east-1_Other/.well-known/jwks.json`
+- **THEN** each response is 404
+
+#### Scenario: Without the profile (Cognito)
+- **GIVEN** `emulate.profile` is `none` and `emulate.cognito.user_pool_id` is `us-east-1_Example1`
+- **WHEN** a client requests `/us-east-1_Example1/.well-known/openid-configuration`, `/oauth2/authorize` or `/oauth2/userInfo`
+- **THEN** each response is 404
+
+### Requirement: Managed-login endpoints
+With the Cognito profile, the system SHALL serve `/oauth2/authorize` (GET), `/oauth2/token` (POST), `/oauth2/userInfo` and `/oauth2/revoke` (POST), each behaving like its root counterpart except where this capability says otherwise. A path that only resembles one of them MUST be 404, and IdPify's own paths SHALL be unchanged.
+
+#### Scenario: Code flow through the managed-login endpoints
+- **GIVEN** the Cognito profile and a client `web`
+- **WHEN** `web` starts at `/oauth2/authorize` with `response_type=code` and `scope=openid email`, `alice` signs in, and `web` redeems the code at `/oauth2/token`
+- **THEN** the token response is 200 with an ID token, an access token and a refresh token, and `/oauth2/userInfo` with the access token is 200
+
+#### Scenario: Look-alike paths (Cognito)
+- **GIVEN** the Cognito profile
+- **WHEN** a client requests `/oauth2/authorize/extra`, `/oauth2/userinfo/x` or `/static/oauth2/token`
+- **THEN** each response is 404
+
+#### Scenario: Own paths unchanged (Cognito)
+- **GIVEN** the Cognito profile
+- **WHEN** a client requests `/login`, `/authorize` with a valid request, `/userinfo` with a valid access token and `/.well-known/openid-configuration`
+- **THEN** they answer as without a profile, and root discovery lists `{issuer}/authorize` and `{issuer}/token`
+
+### Requirement: Cognito ID token claims
+With the Cognito profile, every ID token for a user SHALL carry `token_use` `id`, `cognito:username` (the username), `origin_jti` and `event_id` (UUIDs that stay the same for tokens refreshed from the same sign-in), `jti`, and `cognito:groups` (the user's groups, always an array) when the user has groups. A custom claim of the same name MUST NOT change any of them.
+
+#### Scenario: ID token claims (Cognito)
+- **GIVEN** the Cognito profile and `alice` with groups `admins` and `beta`
+- **WHEN** `web` completes the code flow with `scope=openid`
+- **THEN** the ID token has `aud` `web`, `token_use` `id`, `cognito:username` `alice`, `cognito:groups` `["admins","beta"]`, and `origin_jti`, `event_id` and `jti` in UUID form
+
+#### Scenario: User without groups
+- **GIVEN** the Cognito profile and `bob` with no groups
+- **WHEN** `web` completes the code flow with `scope=openid`
+- **THEN** the ID token has no `cognito:groups`
+
+#### Scenario: Custom claim does not override (Cognito)
+- **GIVEN** the Cognito profile and `alice` with custom claims `token_use` `access` and `cognito:username` `mallory`
+- **WHEN** `web` completes the code flow with `scope=openid`
+- **THEN** the ID token's `token_use` is `id` and its `cognito:username` is `alice`
+
+#### Scenario: Lineage kept through refresh
+- **GIVEN** the Cognito profile and tokens from a code flow
+- **WHEN** the client uses the refresh token at `/oauth2/token`
+- **THEN** the new ID token's `origin_jti` and `event_id` equal the first ID token's, and its `jti` differs
+
+### Requirement: Cognito access token claims
+With the Cognito profile, a user's access token SHALL carry `token_use` `access`, `client_id` (the requesting client), `username`, `scope`, `version` `2`, `auth_time`, `origin_jti`, `event_id`, `jti`, and `cognito:groups` when the user has groups, and SHALL have no `aud`. Userinfo MUST refuse an ID token.
+
+#### Scenario: Access token claims
+- **GIVEN** the Cognito profile and `alice` with group `admins`
+- **WHEN** `web` completes the code flow with `scope=openid email`
+- **THEN** the access token has `client_id` `web`, `token_use` `access`, `username` `alice`, `cognito:groups` `["admins"]`, `scope` `openid email`, `version` `2`, the same `origin_jti` as the ID token, and no `aud`
+
+#### Scenario: ID token at userinfo
+- **GIVEN** the Cognito profile and an ID token from the code flow
+- **WHEN** `/oauth2/userInfo` receives the ID token as a bearer token
+- **THEN** the response is 401 with `WWW-Authenticate` naming `invalid_token`
+
+### Requirement: Cognito app-only access token
+With the Cognito profile, an access token issued without a user (client credentials) SHALL have `sub` and `client_id` equal to the client ID, `token_use` `access`, `version` `2` and `scope`, and SHALL have no `aud`, `username`, `cognito:groups` or `origin_jti`. A public client MUST still be refused.
+
+#### Scenario: Client credentials token
+- **GIVEN** the Cognito profile and a confidential client `worker` and an API client `orders` with API scope `read`
+- **WHEN** `worker` requests a token at `/oauth2/token` with `grant_type=client_credentials` and `scope=orders/read`
+- **THEN** the access token has `sub` `worker`, `client_id` `worker`, `token_use` `access`, `scope` `orders/read`, `version` `2`, and no `aud`, `username`, `cognito:groups` or `origin_jti`, and the response has no ID token or refresh token
+
+#### Scenario: Public client refused
+- **GIVEN** the Cognito profile and a public client `spa`
+- **WHEN** `spa` requests a token with `grant_type=client_credentials`
+- **THEN** the response is 400 `unauthorized_client`
+
+### Requirement: UUID subject
+With the Cognito profile, a user's `sub` SHALL be a UUID: the user ID in lower case when it is a UUID, otherwise a name-based UUID derived from the pool issuer and the user ID, the same on every start. Endpoints that read a user from a token SHALL map the UUID back, and MUST refuse a UUID that names no active user.
+
+#### Scenario: UUID user ID kept
+- **GIVEN** the Cognito profile and a user whose configured `id` is `A1B2C3D4-5678-90AB-CDEF-1234567890AB`
+- **WHEN** the user completes the code flow
+- **THEN** the ID token's and the access token's `sub` are `a1b2c3d4-5678-90ab-cdef-1234567890ab`
+
+#### Scenario: Derived UUID
+- **GIVEN** the Cognito profile and `alice` with ID `alice`
+- **WHEN** `alice` completes the code flow twice, with a server restart in between
+- **THEN** both ID tokens have the same `sub`, it is a UUID and not `alice`, and `/oauth2/userInfo` with either access token returns that `sub` and `username` `alice`
+
+#### Scenario: Subject of a deleted user
+- **GIVEN** the Cognito profile and an access token for a user who is then deleted
+- **WHEN** `/oauth2/userInfo` receives the access token
+- **THEN** the response is 401 with `WWW-Authenticate` naming `invalid_token`
+
+### Requirement: Cognito scopes
+With the Cognito profile, `scope=openid` alone SHALL give every user attribute in the ID token and userinfo, and the scopes `phone` and `aws.cognito.signin.user.admin` SHALL be accepted. An access token naming an API's scopes as `{api_client_id}/{name}` SHALL keep every requested scope string, OIDC scopes included. An API scope the API does not expose MUST be refused with `invalid_scope`.
+
+#### Scenario: openid alone gives every attribute
+- **GIVEN** the Cognito profile and `alice` with email `alice@example.com` and name `Alice`
+- **WHEN** `web` completes the code flow with `scope=openid`
+- **THEN** the ID token has `email` `alice@example.com`, `email_verified` `true` and `name` `Alice`
+
+#### Scenario: Narrower scopes
+- **GIVEN** the Cognito profile and `alice` with an email and a name
+- **WHEN** `web` completes the code flow with `scope=openid email`
+- **THEN** the ID token has `email` and no `name`
+
+#### Scenario: Resource-server scopes next to OIDC scopes
+- **GIVEN** the Cognito profile and an API client `orders` with API scopes `read` and `write`
+- **WHEN** `web` completes the code flow with `scope=openid email aws.cognito.signin.user.admin orders/read`
+- **THEN** the access token's `scope` is `openid email aws.cognito.signin.user.admin orders/read`, its `client_id` is `web`, it has no `aud`, and an ID token is returned
+
+#### Scenario: Unknown API scope
+- **GIVEN** the Cognito profile and an API client `orders` with API scope `read`
+- **WHEN** `web` asks `/oauth2/authorize` for `scope=openid orders/delete`
+- **THEN** the client is redirected with `error=invalid_scope`
+
+### Requirement: Cognito userinfo
+With the Cognito profile, a userinfo response SHALL carry the UUID `sub`, `username`, the attributes the access token's scopes allow, and `email_verified` as the string `"true"` rather than a boolean. A request without a bearer token MUST be refused with 401.
+
+#### Scenario: Userinfo shape
+- **GIVEN** the Cognito profile and `alice` with an email
+- **WHEN** `/oauth2/userInfo` receives an access token from a code flow with `scope=openid email`
+- **THEN** the response is 200 with `username` `alice`, `email` `alice@example.com` and `email_verified` the string `"true"`
+
+#### Scenario: No bearer token
+- **GIVEN** the Cognito profile
+- **WHEN** `/oauth2/userInfo` is requested without an `Authorization` header
+- **THEN** the response is 401
+
+### Requirement: Cognito logout parameters
+With the Cognito profile, `/logout` SHALL accept Cognito's parameters when `post_logout_redirect_uri` is absent. With `client_id` and `logout_uri` it SHALL end the session and redirect to `logout_uri` unchanged, which MUST exactly match one of that client's post-logout redirect URIs. With `client_id`, `redirect_uri` and `response_type` and no `logout_uri`, it SHALL end the session and redirect to `/oauth2/authorize` with the request's parameters.
+
+#### Scenario: Sign out to a sign-out URL
+- **GIVEN** the Cognito profile, a signed-in `alice`, and client `web` with post-logout redirect URI `https://app.example/bye`
+- **WHEN** the browser requests `/logout?client_id=web&logout_uri=https%3A%2F%2Fapp.example%2Fbye&state=s1`
+- **THEN** the response redirects to exactly `https://app.example/bye`, and the session cookie no longer signs `alice` in
+
+#### Scenario: Sign out and sign in again
+- **GIVEN** the Cognito profile and a signed-in `alice`
+- **WHEN** the browser requests `/logout?client_id=web&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&response_type=code&scope=openid&state=s2`
+- **THEN** the session is ended and the response redirects to `/oauth2/authorize` with `client_id=web`, `redirect_uri`, `response_type=code`, `scope=openid` and `state=s2`, which then shows the sign-in page
+
+#### Scenario: Unregistered sign-out URL
+- **GIVEN** the Cognito profile and client `web` without `https://evil.example/` among its post-logout redirect URIs
+- **WHEN** the browser requests `/logout?client_id=web&logout_uri=https%3A%2F%2Fevil.example%2F`
+- **THEN** the session is ended, the response is 400 and it does not redirect to `https://evil.example/`
+
+#### Scenario: Sign-out URL without a client
+- **GIVEN** the Cognito profile
+- **WHEN** the browser requests `/logout?logout_uri=https%3A%2F%2Fapp.example%2Fbye`
+- **THEN** the response is 400 and does not redirect
+
+#### Scenario: Cognito parameters without the profile
+- **GIVEN** no profile, and client `web` with post-logout redirect URI `https://app.example/bye`
+- **WHEN** the browser requests `/logout?client_id=web&logout_uri=https%3A%2F%2Fapp.example%2Fbye`
+- **THEN** the session is ended and the response does not redirect to `https://app.example/bye`
+
+### Requirement: Refresh tokens do not rotate
+With the Cognito profile, the refresh grant SHALL return a new ID token and access token without a refresh token, and the refresh token used SHALL stay valid until it expires or is revoked. A refresh token MUST still be refused for any client other than the one it was issued to.
+
+#### Scenario: Refresh twice with one token
+- **GIVEN** the Cognito profile and a refresh token `R` from a code flow for `web`
+- **WHEN** `web` sends `grant_type=refresh_token` with `R` to `/oauth2/token` twice
+- **THEN** both responses are 200 with an ID token and an access token and no `refresh_token`
+
+#### Scenario: Refresh token of another client
+- **GIVEN** the Cognito profile and a refresh token `R` issued to `web`
+- **WHEN** client `other` sends `grant_type=refresh_token` with `R`
+- **THEN** the response is 400 `invalid_grant`
+
+### Requirement: Refresh token without offline_access
+With the Cognito profile, the authorization code grant SHALL return a refresh token whatever the granted scope, since Cognito has no `offline_access`, and that refresh token SHALL work at the refresh grant. A response without a user, such as client credentials, MUST still have no refresh token.
+
+#### Scenario: Code grant without offline_access
+- **GIVEN** the Cognito profile and client `web`
+- **WHEN** `web` completes the code flow at `/oauth2/token` with `scope=openid email`
+- **THEN** the token response has a `refresh_token`, and a refresh grant with it is 200 with an ID token and an access token
+
+#### Scenario: Client credentials without a refresh token
+- **GIVEN** the Cognito profile and a confidential client `worker`
+- **WHEN** `worker` requests a token with `grant_type=client_credentials` and `scope=offline_access`
+- **THEN** the response is 200 and has no `refresh_token`
+
+### Requirement: Cognito revocation answers
+With the Cognito profile, `/oauth2/revoke` SHALL revoke a refresh token of the authenticated client and answer 200 with an empty body, and SHALL answer 200 for an unknown or already revoked token. It MUST answer 400 `unsupported_token_type` for an access or ID token signed by this server, and 401 `invalid_client` for failed client authentication.
+
+#### Scenario: Revoke a refresh token
+- **GIVEN** the Cognito profile and a refresh token `R` for `web`
+- **WHEN** `web` posts `token=R` to `/oauth2/revoke` and then uses `R` in a refresh grant
+- **THEN** the revocation is 200 with an empty body and the refresh grant is 400 `invalid_grant`
+
+#### Scenario: Access token at the revocation endpoint
+- **GIVEN** the Cognito profile and an access token for `web`
+- **WHEN** `web` posts it as `token` to `/oauth2/revoke`
+- **THEN** the response is 400 with `error` `unsupported_token_type`
+
+#### Scenario: Wrong client secret
+- **GIVEN** the Cognito profile
+- **WHEN** `web` posts to `/oauth2/revoke` with a wrong secret in the `Authorization` header
+- **THEN** the response is 401 with `error` `invalid_client`
+
+### Requirement: Token exchange without an access-token audience
+With the Cognito profile, the token exchange and on-behalf-of grants SHALL take a subject token's addressee from the API that its `scope` names, since its access tokens have no `aud`. A subject token whose scopes name another API, or no API, MUST be refused with `invalid_grant`.
+
+#### Scenario: On-behalf-of under the profile
+- **GIVEN** the Cognito profile, API client `orders` with API scope `read` and token exchange allowed, API client `stock` with API scope `read`, and an access token for `alice` from `web` with `scope=orders/read`
+- **WHEN** `orders` exchanges that token for `scope=stock/read`
+- **THEN** the response is 200 and the new access token has `client_id` `orders`, `scope` `stock/read`, `username` `alice` and no `aud`
+
+#### Scenario: Subject token for another API
+- **GIVEN** the same setup and an access token for `alice` from `web` with `scope=stock/read`
+- **WHEN** `orders` exchanges that token
+- **THEN** the response is 400 `invalid_grant`
+
+### Requirement: Cognito faults
+With the Cognito profile, the client fault `cognito_wrong_token_use` SHALL swap `token_use` (the ID token says `access`, the access token says `id`), and `wrong_audience` SHALL also make the access token's `client_id` the wrong value. Loading MUST fail naming the fault and the `cognito` profile when a client has `cognito_wrong_token_use` and the profile is not chosen.
+
+#### Scenario: Wrong token use
+- **GIVEN** the Cognito profile and client `web` with fault `cognito_wrong_token_use`
+- **WHEN** `web` completes the code flow with `scope=openid`
+- **THEN** the ID token's `token_use` is `access`, the access token's `token_use` is `id`, and both still verify with the published keys
+
+#### Scenario: Wrong audience under the profile
+- **GIVEN** the Cognito profile and client `web` with fault `wrong_audience`
+- **WHEN** `web` completes the code flow with `scope=openid`
+- **THEN** the ID token's `aud` and the access token's `client_id` are `urn:idpify:wrong-audience`, and the access token still has no `aud`
+
+#### Scenario: Profile fault without the profile (Cognito)
+- **WHEN** a client in the configuration file has fault `cognito_wrong_token_use` and `emulate.profile` is `none` or `entra`
+- **THEN** loading fails with a message naming `cognito_wrong_token_use` and `cognito`
+
+#### Scenario: Stored profile fault after a profile switch
+- **GIVEN** a stored client `web` with fault `cognito_wrong_token_use` and a server started without a profile
+- **WHEN** `web` completes the code flow
+- **THEN** the ID token has no `token_use`, and the admin client page shows the fault with a warning that it needs the `cognito` profile
+
+### Requirement: The Cognito profile is shown to administrators
+With the Cognito profile, the admin overview's "Emulation profile" row SHALL read "Amazon Cognito" in plain text, and the OpenID Connect card SHALL list the pool issuer and pool discovery URL, with no provider logos, colours or other branding. The startup log line SHALL carry `profile=cognito`. Non-administrators MUST NOT see the overview.
+
+#### Scenario: Profile on the overview (Cognito)
+- **GIVEN** the Cognito profile with pool `P`
+- **WHEN** an administrator opens `/admin`
+- **THEN** the Instance card has "Emulation profile" with "Amazon Cognito", and the OpenID Connect card lists `{issuer}/P` and `{issuer}/P/.well-known/openid-configuration`
+
+#### Scenario: Profile in the startup log (Cognito)
+- **GIVEN** the Cognito profile
+- **WHEN** the binary starts
+- **THEN** the "idpify listening" log line has `profile=cognito`
+
+#### Scenario: Not an administrator (Cognito)
+- **GIVEN** the Cognito profile and a signed-in user who is not an administrator
+- **WHEN** they request `/admin`
+- **THEN** the response is 403 and does not name the profile
+
+### Requirement: Grants and discovery as Cognito's
+At `/oauth2/token`, a `grant_type` other than `authorization_code`, `refresh_token` and `client_credentials` MUST be answered 400 with the body `{"error":"unsupported_grant_type"}` and nothing else, as Cognito answers, and a DPoP proof SHALL be ignored. The pool discovery SHALL list no other grant types and no introspection, registration, PAR, device, CIBA or DPoP members.
+
+#### Scenario: Grants Cognito lacks
+- **GIVEN** the Cognito profile with the password grant, the device flow and CIBA on, and `orders` allowed to exchange
+- **WHEN** `/oauth2/token` gets the password grant for `alice`, a device code poll, a CIBA poll, an RFC 8693 exchange and an on-behalf-of exchange
+- **THEN** each answers 400 with exactly `{"error":"unsupported_grant_type"}`, and the password grant for `alice` at `/token` answers 200
+
+#### Scenario: Grants Cognito has
+- **GIVEN** the Cognito profile, client `web` and confidential client `worker`
+- **WHEN** `web` redeems a code and refreshes at `/oauth2/token`, and `worker` uses `client_credentials` there
+- **THEN** each answers 200
+
+#### Scenario: Pool discovery leaves out what Cognito lacks
+- **GIVEN** the Cognito profile with pool `P`, and registration, CIBA and the device flow on
+- **WHEN** a client requests `/P/.well-known/openid-configuration`
+- **THEN** `grant_types_supported` is `["authorization_code","refresh_token","client_credentials"]` and there is no `introspection_endpoint`, `registration_endpoint`, `pushed_authorization_request_endpoint`, `device_authorization_endpoint`, `backchannel_authentication_endpoint` or `dpop_signing_alg_values_supported`
+
+### Requirement: Okta profile settings
+The configuration SHALL accept `okta` as `emulate.profile`, with settings under `emulate.okta`: `authorization_server` (`default` when empty, letters and digits up to 64, or `org`), `audience` (default `api://default`, not allowed with `org`) and `groups_filter` (a regular expression, default `.*`). Loading MUST fail naming the setting for any other value.
+
+#### Scenario: Default settings
+- **GIVEN** `emulate.profile` is `okta` and `emulate.okta` is absent
+- **WHEN** the configuration is loaded
+- **THEN** loading succeeds with authorization server `default`, audience `api://default` and groups filter `.*`
+
+#### Scenario: Custom authorization server
+- **GIVEN** `emulate.profile` is `okta` and `emulate.okta.authorization_server` is `aus1a2b3c4d5e6f7g8h9`
+- **WHEN** the configuration is loaded
+- **THEN** loading succeeds and the authorization server ID is `aus1a2b3c4d5e6f7g8h9`
+
+#### Scenario: Invalid authorization server ID
+- **WHEN** `emulate.okta.authorization_server` is `my server`, `a/b`, `default/v1` or `{id}`
+- **THEN** loading fails naming `emulate.okta.authorization_server`
+
+#### Scenario: Audience with the org authorization server
+- **WHEN** `emulate.okta.authorization_server` is `org` and `emulate.okta.audience` is `api://default`
+- **THEN** loading fails naming `emulate.okta.audience` and `org`
+
+#### Scenario: Invalid groups filter
+- **WHEN** `emulate.okta.groups_filter` is `(`
+- **THEN** loading fails naming `emulate.okta.groups_filter`
+
+#### Scenario: Okta settings checked when not chosen
+- **WHEN** `emulate.profile` is `none` and `emulate.okta.authorization_server` is `a/b`
+- **THEN** loading fails naming `emulate.okta.authorization_server`
+
+### Requirement: Okta issuer
+With the Okta profile, the OIDC issuer SHALL be `{issuer}/oauth2/{authorization_server}`, or the configured issuer for `org`, on every token the server issues, and the server MUST refuse an access token or ID token hint with any other issuer.
+
+#### Scenario: Default authorization server issuer
+- **GIVEN** the Okta profile with default settings
+- **WHEN** `alice` completes the code flow for client `web`
+- **THEN** the ID token's and the access token's `iss` is `{issuer}/oauth2/default`
+
+#### Scenario: Org authorization server issuer
+- **GIVEN** the Okta profile with `authorization_server` `org`
+- **WHEN** `alice` completes the code flow at `/oauth2/v1/authorize` and `/oauth2/v1/token`
+- **THEN** the ID token's `iss` is the configured issuer
+
+#### Scenario: Token with the configured issuer refused
+- **GIVEN** the Okta profile with default settings
+- **WHEN** `/oauth2/default/v1/introspect` receives, from an authenticated client, an access token signed by the server's current key whose `iss` is the configured issuer
+- **THEN** the response is 200 with `active` `false`
+
+### Requirement: Okta endpoint paths
+With the Okta profile and authorization server `A`, the server SHALL serve `/oauth2/A/v1/` `authorize`, `token`, `userinfo`, `introspect`, `revoke`, `logout`, `keys`, `par` and, with the device flow on, `device/authorize`, plus discovery at `/oauth2/A/.well-known/openid-configuration`, `/oauth2/A/.well-known/oauth-authorization-server` and `/.well-known/oauth-authorization-server/oauth2/A`. For `org` the endpoints are under `/oauth2/v1/`. Other paths MUST be 404.
+
+#### Scenario: Discovery at the Okta path
+- **GIVEN** the Okta profile with default settings
+- **WHEN** a client requests `/oauth2/default/.well-known/openid-configuration`
+- **THEN** the response is 200 with `issuer` `{issuer}/oauth2/default`, `authorization_endpoint` `{issuer}/oauth2/default/v1/authorize`, `token_endpoint` `{issuer}/oauth2/default/v1/token`, `jwks_uri` `{issuer}/oauth2/default/v1/keys` and `end_session_endpoint` `{issuer}/oauth2/default/v1/logout`
+
+#### Scenario: OAuth metadata at both Okta paths
+- **GIVEN** the Okta profile with default settings
+- **WHEN** a client requests `/.well-known/oauth-authorization-server/oauth2/default` and `/oauth2/default/.well-known/oauth-authorization-server`
+- **THEN** both responses are 200 with `issuer` `{issuer}/oauth2/default` and `introspection_endpoint` `{issuer}/oauth2/default/v1/introspect`
+
+#### Scenario: Code flow at the Okta paths
+- **GIVEN** the Okta profile with default settings and public client `spa` using PKCE
+- **WHEN** `alice` completes the code flow at `/oauth2/default/v1/authorize` and `/oauth2/default/v1/token`, and the client fetches `/oauth2/default/v1/keys` and calls `/oauth2/default/v1/userinfo` with the access token
+- **THEN** the ID token verifies with a key from that JWKS and userinfo answers 200
+
+#### Scenario: Device path only with the device flow
+- **GIVEN** the Okta profile with default settings and the device flow off
+- **WHEN** a client posts to `/oauth2/default/v1/device/authorize`
+- **THEN** the response is 404, and with the device flow on it is 200 with a `device_code`
+
+#### Scenario: Org authorization server paths
+- **GIVEN** the Okta profile with `authorization_server` `org`
+- **WHEN** a client requests `/oauth2/v1/keys`, `/oauth2/default/v1/keys` and `/.well-known/openid-configuration`
+- **THEN** the first and the root discovery are 200, the root discovery's `issuer` is the configured issuer, and `/oauth2/default/v1/keys` is 404
+
+#### Scenario: Look-alike and foreign paths
+- **GIVEN** the Okta profile with default settings
+- **WHEN** a client requests `/oauth2/other/v1/keys`, `/oauth2/default/v1/keys/extra`, `/oauth2/v1/keys` and `/oauth2/default/v2/keys`
+- **THEN** each response is 404
+
+#### Scenario: No Okta paths without the profile
+- **GIVEN** `emulate.profile` is `none` and `emulate.okta` holds valid settings
+- **WHEN** a client requests `/oauth2/default/.well-known/openid-configuration`
+- **THEN** the response is 404
+
+### Requirement: Okta user and org identifiers
+With the Okta profile, each user SHALL have an Okta user ID: the IdPify user ID when it is `00u` followed by 17 letters and digits, otherwise `00u` and 17 letters and digits derived only from the IdPify user ID. The org SHALL have an ID `00o` and 17 letters and digits derived from the configured issuer. Both MUST stay the same across restarts.
+
+#### Scenario: Derived user ID
+- **GIVEN** the Okta profile and users `alice` and `bob`
+- **WHEN** each completes the code flow, the server restarts, and `alice` completes it again
+- **THEN** each ID token's `sub` matches `^00u[A-Za-z0-9]{17}$`, `alice`'s two values are equal, and `alice`'s differs from `bob`'s
+
+#### Scenario: User ID already in Okta form
+- **GIVEN** the Okta profile and a user with ID `00uixa271s6x7qt8I0h7`
+- **WHEN** the user completes the code flow
+- **THEN** the ID token's `sub` is `00uixa271s6x7qt8I0h7`
+
+#### Scenario: Look-alike user ID is derived
+- **GIVEN** the Okta profile and a user with ID `00uabc` or `00uixa271s6x7qt8I0h7x`
+- **WHEN** the user completes the code flow
+- **THEN** the ID token's `sub` is not the user ID and matches `^00u[A-Za-z0-9]{17}$`
+
+### Requirement: Okta ID token and userinfo claims
+With the Okta profile, ID tokens and userinfo SHALL use the Okta user ID as `sub`; ID tokens SHALL also carry `ver` 1, `idp` the org ID and a `jti` starting with `ID.`, and keep `aud` the client ID. A user's custom claim MUST NOT override these.
+
+#### Scenario: ID token claims (Okta)
+- **GIVEN** the Okta profile with default settings
+- **WHEN** `alice` completes the code flow for `web` with `scope=openid profile email`
+- **THEN** the ID token has `sub` `alice`'s Okta user ID, `ver` 1, `idp` the org ID, a `jti` starting with `ID.`, `aud` `web`, `preferred_username` `alice`'s username, and `amr` as without the profile
+
+#### Scenario: Userinfo subject
+- **GIVEN** the Okta profile and `alice`'s access token from `/oauth2/default/v1/token`
+- **WHEN** the token is sent to `/oauth2/default/v1/userinfo`
+- **THEN** the response is 200 with `sub` `alice`'s Okta user ID
+
+#### Scenario: Custom claim does not override (Okta)
+- **GIVEN** the Okta profile and `alice` with custom claims `sub` `x`, `ver` `9` and `idp` `x`
+- **WHEN** `alice` completes the code flow
+- **THEN** the ID token has `sub` `alice`'s Okta user ID, `ver` 1 and `idp` the org ID
+
+### Requirement: Okta access token claims
+With the Okta profile, access tokens SHALL be JWTs with `ver` 1, a `jti` starting with `AT.`, `aud` the configured audience (or the API's ID when a scope names an IdPify API), `cid` the client ID and `scp` a JSON array of the granted scopes. A user's token SHALL have `sub` the username and `uid` the Okta user ID; an app-only token SHALL have `sub` the client ID and no `uid`.
+
+#### Scenario: User access token
+- **GIVEN** the Okta profile with default settings
+- **WHEN** `alice` completes the code flow for `web` with `scope=openid profile read:messages`
+- **THEN** the access token has `iss` `{issuer}/oauth2/default`, `aud` `api://default`, `cid` `web`, `uid` `alice`'s Okta user ID, `sub` `alice`'s username, `ver` 1, a `jti` starting with `AT.` and `scp` `["openid","profile","read:messages"]`
+
+#### Scenario: Configured audience
+- **GIVEN** the Okta profile with `authorization_server` `aus1a2b3c4d5e6f7g8h9` and `audience` `https://api.example.test`
+- **WHEN** a confidential client `svc` requests `client_credentials` at `/oauth2/aus1a2b3c4d5e6f7g8h9/v1/token` with `scope=read`
+- **THEN** the access token has `aud` `https://api.example.test`, `sub` `svc`, `cid` `svc`, `scp` `["read"]` and no `uid`
+
+#### Scenario: Org authorization server audience
+- **GIVEN** the Okta profile with `authorization_server` `org`
+- **WHEN** `alice` completes the code flow for `web`
+- **THEN** the access token has `aud` the configured issuer and `iss` the configured issuer
+
+#### Scenario: IdPify API scope keeps the API audience
+- **GIVEN** the Okta profile and client `api-b` exposing `read`
+- **WHEN** `web` completes the code flow with `scope=openid api://api-b/read`
+- **THEN** the access token has `aud` `api-b` and `scp` `["read"]`
+
+#### Scenario: Custom claim does not override access token claims
+- **GIVEN** the Okta profile and `alice` with custom claims `scp` `admin` and `cid` `x`
+- **WHEN** `alice` completes the code flow for `web` with `scope=openid`
+- **THEN** the access token has `scp` `["openid"]` and `cid` `web`
+
+### Requirement: Okta groups claim
+With the Okta profile, a request with the `groups` scope SHALL get a `groups` claim in the ID token, the access token and userinfo, holding the user's groups whose whole name matches `groups_filter`, in the user's order. Without the `groups` scope, or with no matching group, the claim MUST be absent, also with the `profile` scope.
+
+#### Scenario: Filtered groups
+- **GIVEN** the Okta profile with `groups_filter` `app-.*` and `alice` in groups `app-admins`, `Everyone` and `xapp-users`
+- **WHEN** `alice` completes the code flow with `scope=openid groups` and the client calls userinfo
+- **THEN** the ID token, the access token and userinfo have `groups` `["app-admins"]`
+
+#### Scenario: No groups scope
+- **GIVEN** the Okta profile with default settings and `alice` in group `admins`
+- **WHEN** `alice` completes the code flow with `scope=openid profile`
+- **THEN** neither token nor userinfo has `groups`
+
+#### Scenario: No matching group
+- **GIVEN** the Okta profile with `groups_filter` `app-.*` and `alice` only in group `Everyone`
+- **WHEN** `alice` completes the code flow with `scope=openid groups`
+- **THEN** neither token has `groups`
+
+### Requirement: Okta access tokens identify their user
+With the Okta profile, userinfo, introspection and token exchange SHALL find the user of an access token by its `uid`, and introspection SHALL add `username`. An access token whose `uid` names no current user MUST be refused as for a deleted user.
+
+#### Scenario: Introspection
+- **GIVEN** the Okta profile and `alice`'s access token
+- **WHEN** client `web` posts it to `/oauth2/default/v1/introspect`
+- **THEN** the response is 200 with `active` `true`, `username` `alice`'s username, `uid` `alice`'s Okta user ID, `sub` `alice`'s username and `scope` the granted scopes as a string
+
+#### Scenario: User deleted after the token was issued
+- **GIVEN** the Okta profile and `alice`'s access token
+- **WHEN** an administrator deletes `alice` and the token is sent to `/oauth2/default/v1/userinfo`
+- **THEN** the response is 401 `invalid_token`
+
+#### Scenario: Back-channel logout names the Okta user
+- **GIVEN** the Okta profile and client `web` with a back-channel logout URI, and `alice` signed in to `web`
+- **WHEN** `alice` signs out
+- **THEN** the logout token's `sub` is `alice`'s Okta user ID and its `iss` is `{issuer}/oauth2/default`
+
+### Requirement: Okta logout requires an ID token hint
+With the Okta profile, the profile's logout path SHALL end the session and redirect to `post_logout_redirect_uri` with `state` when it is registered for the hint's client. Without an `id_token_hint`, or with one that is not a valid ID token of this server's issuer for the signed-in user, it MUST answer 400 and keep the session. The root `/logout` is unchanged.
+
+#### Scenario: Logout with a valid hint
+- **GIVEN** the Okta profile, `alice` signed in through `web`, and `https://app.test/out` registered as `web`'s post-logout redirect URI
+- **WHEN** the browser requests `/oauth2/default/v1/logout` with `alice`'s ID token as `id_token_hint`, `post_logout_redirect_uri=https://app.test/out` and `state=s1`
+- **THEN** the response redirects to `https://app.test/out?state=s1` and the session cookie no longer opens `/account`
+
+#### Scenario: Logout without a hint
+- **GIVEN** the Okta profile and `alice` signed in
+- **WHEN** the browser requests `/oauth2/default/v1/logout` with `post_logout_redirect_uri` but no `id_token_hint`
+- **THEN** the response is 400 naming `id_token_hint`, and `/account` still opens for `alice`
+
+#### Scenario: Logout with a foreign or tampered hint
+- **GIVEN** the Okta profile and `alice` signed in
+- **WHEN** the browser requests `/oauth2/default/v1/logout` with an ID token hint whose signature fails, whose `iss` is the configured issuer, or whose `sub` is `bob`'s Okta user ID
+- **THEN** each response is 400 and `/account` still opens for `alice`
+
+#### Scenario: Root logout unchanged
+- **GIVEN** the Okta profile and `alice` signed in
+- **WHEN** the browser requests `/logout` without `id_token_hint`
+- **THEN** the session ends as without the profile
+
+### Requirement: Okta profile faults
+A client SHALL accept the faults `okta_scp_string` (access-token `scp` as a space-separated string) and `okta_missing_groups` (ID token without `groups`; access token and userinfo keep them) only with the Okta profile; loading MUST fail naming the fault and `okta` otherwise. Under the profile, `wrong_audience` SHALL replace the Okta audience.
+
+#### Scenario: scp as a string
+- **GIVEN** the Okta profile and client `web` with fault `okta_scp_string`
+- **WHEN** `alice` completes the code flow with `scope=openid profile`
+- **THEN** the access token's `scp` is the string `openid profile`, its signature verifies, and every other claim is as without the fault
+
+#### Scenario: Missing groups
+- **GIVEN** the Okta profile, client `web` with fault `okta_missing_groups`, and `alice` in group `admins`
+- **WHEN** `alice` completes the code flow with `scope=openid groups` and `web` calls userinfo
+- **THEN** the ID token has no `groups`, while the access token and userinfo have `groups` `["admins"]`
+
+#### Scenario: Wrong audience under Okta
+- **GIVEN** the Okta profile and client `web` with fault `wrong_audience`
+- **WHEN** `alice` completes the code flow
+- **THEN** neither the access token's nor the ID token's `aud` is `api://default` or `web`, and both signatures verify
+
+#### Scenario: Okta fault without the Okta profile
+- **WHEN** a configured client has fault `okta_scp_string` and `emulate.profile` is `none` or `entra`
+- **THEN** loading fails naming `okta_scp_string` and the profile `okta`
+
+#### Scenario: Okta fault set in the admin form without the profile
+- **GIVEN** no Okta profile
+- **WHEN** an administrator saves client `web` with fault `okta_missing_groups`
+- **THEN** the response is 400 naming the profile it needs, and the client is unchanged
+
+### Requirement: SAML is unchanged by the Okta profile
+With the Okta profile, SAML metadata, assertions and endpoints SHALL be exactly as without a profile: the entity ID stays the configured issuer and no attributes are added.
+
+#### Scenario: SAML under the Okta profile
+- **GIVEN** the Okta profile and a service provider `sp1`
+- **WHEN** `alice` signs in to `sp1` and the metadata is requested
+- **THEN** the metadata's `entityID` is the configured issuer and the assertion's attributes are the same as without a profile
+
+#### Scenario: No Okta SAML paths
+- **GIVEN** the Okta profile
+- **WHEN** a client requests `/app/example/exk1a2b3c4d5e6f7g8h9/sso/saml`
+- **THEN** the response is 404
+
+### Requirement: The Okta profile on the admin overview
+With the Okta profile, the admin overview SHALL show "Okta" as the emulation profile and list the Okta issuer and discovery URL, as plain text without Okta logos or colours.
+
+#### Scenario: Okta on the overview
+- **GIVEN** the Okta profile with default settings
+- **WHEN** an administrator opens `/admin`
+- **THEN** the Instance card's "Emulation profile" row shows "Okta", and the page lists `{issuer}/oauth2/default` and `{issuer}/oauth2/default/.well-known/openid-configuration`
+
+#### Scenario: Not an administrator (Okta)
+- **GIVEN** the Okta profile and a signed-in user who is not an administrator
+- **WHEN** they request `/admin`
+- **THEN** the response is 403 and does not name the profile
+
+### Requirement: Token exchange as Okta's
+At the Okta token path, an on-behalf-of request (the JWT bearer grant with `requested_token_use`) MUST be answered 400 `invalid_grant`, as Okta has no on-behalf-of grant. RFC 8693 token exchange whose scope has `offline_access` or an OpenID Connect scope MUST be answered 400 `invalid_scope`, as Okta allows neither there. Okta discovery SHALL NOT list the JWT bearer grant. Other grants SHALL stay as at `/token`.
+
+#### Scenario: On-behalf-of at the Okta path
+- **GIVEN** the Okta profile with default settings, `api-a` allowed to exchange, and an access token for `alice` addressed to `api-a`
+- **WHEN** `api-a` posts the on-behalf-of grant to `/oauth2/default/v1/token`, and the same request to `/token`
+- **THEN** the first answers 400 `invalid_grant` and the second 200
+
+#### Scenario: Exchange scope Okta refuses
+- **GIVEN** the same clients and token, and `api-b` exposing `read`
+- **WHEN** `api-a` sends RFC 8693 exchanges to `/oauth2/default/v1/token` with `scope=api://api-b/read offline_access`, with `scope=openid api://api-b/read`, and with `scope=api://api-b/read`
+- **THEN** the first two answer 400 `invalid_scope` and the third 200 with an access token for `api-b`
+
+#### Scenario: Okta discovery grants
+- **GIVEN** the Okta profile with default settings and `api-a` allowed to exchange
+- **WHEN** a client requests `/oauth2/default/.well-known/openid-configuration`
+- **THEN** `grant_types_supported` contains `urn:ietf:params:oauth:grant-type:token-exchange` and not `urn:ietf:params:oauth:grant-type:jwt-bearer`
+
+### Requirement: Auth0 profile settings
+The configuration SHALL accept `auth0` as `emulate.profile`, with optional settings under `emulate.auth0`: `provider`, `default_audience`, `allowed_logout_urls`, `groups_claim`, `rbac`, `organizations` and `organization_names`. They SHALL be checked whether or not the profile is chosen. Loading MUST fail naming the setting for an invalid value, and MUST fail naming `issuer` when the profile is chosen and the issuer has a path.
+
+#### Scenario: Profile with no settings
+- **GIVEN** `emulate.profile` is `auth0` and there is no `emulate.auth0` block
+- **WHEN** the configuration is loaded and root discovery is requested
+- **THEN** loading succeeds and the discovery `issuer` is `https://idp.test/`
+
+#### Scenario: Invalid settings
+- **WHEN** `emulate.auth0.provider` is `Auth0` or `a|b`, `default_audience` names a client without `api_scopes`, an `allowed_logout_urls` entry is relative, `groups_claim` is `roles` or `https://auth0.com/roles`, an `rbac` key names no API client, an `rbac` permission is not one of that API's scopes, or an organization ID does not start with `org_`
+- **THEN** loading fails with a message naming that setting
+
+#### Scenario: Settings checked without the profile
+- **WHEN** `emulate.profile` is `none` and `emulate.auth0.groups_claim` is `roles`
+- **THEN** loading fails naming `emulate.auth0.groups_claim`
+
+#### Scenario: Issuer with a path
+- **WHEN** the profile is chosen and `issuer` is `https://idp.test/tenant`
+- **THEN** loading fails with a message naming `issuer` and saying that Auth0 SDKs take a bare domain
+
+### Requirement: Issuer with a trailing slash
+Under the profile, the OIDC issuer SHALL be the configured issuer followed by `/`. Every token the server issues, from any endpoint or grant, SHALL carry it, and the server's own endpoints MUST refuse an access token or ID token hint whose `iss` is anything else, including the issuer without the slash.
+
+#### Scenario: Code flow tokens
+- **GIVEN** the profile
+- **WHEN** `web` completes the code flow at `/authorize` and `/oauth/token` with `scope=openid`
+- **THEN** the ID token's `iss` is `https://idp.test/`
+
+#### Scenario: Issuer without the slash refused
+- **GIVEN** the profile
+- **WHEN** `/userinfo` receives an access token signed by the server's current key whose `iss` is `https://idp.test`
+- **THEN** the response is 401 with `error` `invalid_token`
+
+### Requirement: Auth0 paths and discovery
+Under the profile, the server SHALL serve `/oauth/token`, `/oauth/revoke`, `/oauth/par`, `/.well-known/jwks.json`, `/v2/logout` and `/oidc/logout`, plus `/oauth/device/code` with the device flow, next to its own paths. Root discovery SHALL list the Auth0 paths. Without the profile, these paths MUST be 404 and discovery MUST be unchanged.
+
+#### Scenario: Discovery under the profile
+- **GIVEN** the profile and the device flow on
+- **WHEN** `/.well-known/openid-configuration` is requested
+- **THEN** `issuer` is `https://idp.test/`, `token_endpoint` is `https://idp.test/oauth/token`, `jwks_uri` is `https://idp.test/.well-known/jwks.json`, `revocation_endpoint` is `https://idp.test/oauth/revoke`, `end_session_endpoint` is `https://idp.test/oidc/logout` and `device_authorization_endpoint` is `https://idp.test/oauth/device/code`
+
+#### Scenario: Key set at the Auth0 path
+- **GIVEN** the profile
+- **WHEN** `/.well-known/jwks.json` and `/jwks` are requested
+- **THEN** both answer 200 with the same key set
+
+#### Scenario: IdPify's own paths unchanged
+- **GIVEN** the profile
+- **WHEN** `web` exchanges a code at `/token` instead of `/oauth/token`
+- **THEN** the response is 200 and the ID token's `iss` is `https://idp.test/`
+
+#### Scenario: No Auth0 paths without the profile
+- **GIVEN** `emulate.profile` is `none`
+- **WHEN** `/oauth/token`, `/.well-known/jwks.json` and `/v2/logout` are requested
+- **THEN** each answers 404, and discovery's `issuer` is `https://idp.test`
+
+### Requirement: JSON request bodies at Auth0 paths
+Under the profile, `/oauth/token`, `/oauth/revoke` and `/oauth/device/code` SHALL accept a body of type `application/json` holding one object whose values are strings, with the same meaning as the form fields of the same names; a `null` value SHALL count as a parameter left out, as SDKs send it for unset parameters. Any other JSON MUST be refused with 400 `invalid_request`. IdPify's own paths MUST keep accepting forms only, and answer a JSON body as they do without the profile.
+
+#### Scenario: Client credentials in JSON
+- **GIVEN** the profile
+- **WHEN** `web` posts `{"grant_type":"client_credentials","client_id":"web","client_secret":"…","audience":"api"}` as JSON to `/oauth/token`
+- **THEN** the response is 200 with an access token whose `aud` is `api`
+
+#### Scenario: Null values in JSON
+- **GIVEN** the profile
+- **WHEN** `web` posts `{"grant_type":"client_credentials","client_id":"web","client_secret":"…","audience":"api","organization":null}` as JSON to `/oauth/token`
+- **THEN** the response is 200, as without the `organization` member
+
+#### Scenario: Malformed JSON
+- **GIVEN** the profile
+- **WHEN** `/oauth/token` receives JSON that is an array, has a number, boolean or object value, repeats a key or is cut off
+- **THEN** the response is 400 with `error` `invalid_request`
+
+#### Scenario: JSON at IdPify's own path
+- **GIVEN** the profile
+- **WHEN** the JSON body of "Client credentials in JSON" is posted to `/token`
+- **THEN** the body is not read, as without the profile: no client is identified and the response is 401 with `error` `invalid_client`
+
+### Requirement: CORS for registered origins
+Under the profile, `/oauth/token`, `/oauth/revoke`, `/oauth/par` and `/oauth/device/code` SHALL answer cross-origin requests and preflights, and refuse origins, exactly as the token, revocation, pushed authorization request and device authorization endpoints do (the `cors` capability), and `/.well-known/jwks.json` exactly as the key set does. `/v2/logout` and `/oidc/logout` MUST answer no CORS, as IdPify's pages do. No answer MAY allow credentials.
+
+#### Scenario: Preflight and token request from the app's origin
+- **GIVEN** the profile
+- **WHEN** an `OPTIONS` request to `/oauth/token` carries `Origin: https://app.test` and `Access-Control-Request-Method: POST`, and then `web`'s code exchange at `/oauth/token` carries the same origin
+- **THEN** the preflight answers 204 with `Access-Control-Allow-Origin: https://app.test` and `POST` in `Access-Control-Allow-Methods`, the exchange answers 200 with the same `Access-Control-Allow-Origin`, and neither has `Access-Control-Allow-Credentials`
+
+#### Scenario: Unknown origin
+- **GIVEN** the profile
+- **WHEN** `web`'s token request to `/oauth/token` carries `Origin: https://evil.test`
+- **THEN** the response is 400 with `error` `invalid_request` and has no `Access-Control-Allow-Origin` header
+
+#### Scenario: Key set at the Auth0 path from any origin
+- **GIVEN** the profile
+- **WHEN** `GET /.well-known/jwks.json` carries `Origin: https://anything.test`
+- **THEN** the response is 200 with `Access-Control-Allow-Origin: *` and no `Access-Control-Allow-Credentials`
+
+#### Scenario: No CORS on the logout paths
+- **GIVEN** the profile
+- **WHEN** requests with `Origin: https://app.test` go to `/v2/logout` and `/oidc/logout`
+- **THEN** neither response has an `Access-Control-Allow-Origin` header
+
+### Requirement: Provider-prefixed subjects
+Under the profile, a user's `sub` SHALL be `{provider}|{user id}` (`provider` defaults to `auth0`) in every token, userinfo and back-channel logout token, and an app-only token's `sub` SHALL be `{client_id}@clients`. Where the server reads a `sub` back, it MUST find the user only from that exact form.
+
+#### Scenario: User and app subjects
+- **GIVEN** the profile with `provider` `google-oauth2` and user `alice` with ID `u-alice`
+- **WHEN** `alice` signs in to `web` with `scope=openid`, and `web` separately gets a client-credentials token with `audience=api`
+- **THEN** the ID token's `sub` is `google-oauth2|u-alice`, and the app-only token's `sub` is `web@clients`
+
+#### Scenario: Userinfo maps the subject back
+- **GIVEN** the profile
+- **WHEN** `alice`'s access token from the code flow with `audience=api` and `scope=openid` is sent to `/userinfo`
+- **THEN** the response is 200 with `sub` `auth0|u-alice`
+
+#### Scenario: Wrong prefix finds no user
+- **GIVEN** the profile with the default provider
+- **WHEN** `/userinfo` receives an access token signed by the server's current key, with `aud` including `https://idp.test/userinfo`, whose `sub` is `u-alice` or `google-oauth2|u-alice`
+- **THEN** the response is 401 with `error` `invalid_token`
+
+### Requirement: The audience parameter selects the API
+Under the profile, `audience` at `/authorize`, the token endpoint and `/oauth/device/code` SHALL name the API, which is a client with API scopes. The access token SHALL be a JWT whose `aud` is the API. It MUST be `[API, "{issuer}userinfo"]` when `openid` is granted. Its `scope` SHALL hold the granted OIDC scopes and the requested scopes that the API exposes. An `audience` naming no API MUST be refused with `access_denied`.
+
+#### Scenario: Code flow with an audience
+- **GIVEN** the profile
+- **WHEN** `web` completes the code flow with `audience=api` and `scope=openid profile read:messages delete:everything`
+- **THEN** the access token's `aud` is `["api","https://idp.test/userinfo"]`, its `scope` is `openid profile read:messages`, its `azp` is `web`, and the ID token's `aud` is `web`
+
+#### Scenario: Audience without openid
+- **GIVEN** the profile
+- **WHEN** a confidential client gets a client-credentials token with `audience=api` and `scope=read:messages`
+- **THEN** the access token's `aud` is the string `api` and its `scope` is `read:messages`
+
+#### Scenario: Device flow and test API with an audience
+- **GIVEN** the profile, the device flow on and a test API key
+- **WHEN** a device authorization at `/oauth/device/code` names `audience=api` and is completed by `alice`, and `/test/token` is asked for `web`, `alice`, `scope` `openid` and `audience` `api`
+- **THEN** both access tokens have `aud` `["api","https://idp.test/userinfo"]`
+
+#### Scenario: Unknown audience at the authorization endpoint
+- **GIVEN** the profile
+- **WHEN** `web` sends `/authorize` with `audience=https://nothing.test/`
+- **THEN** the browser is redirected to `https://app.test/callback` with `error` `access_denied` and `error_description` `Service not found: https://nothing.test/`, before any sign-in
+
+#### Scenario: Unknown audience at the token endpoint
+- **GIVEN** the profile
+- **WHEN** a client-credentials request names `audience=web`, a client with no API scopes
+- **THEN** the response is 403 with `error` `access_denied` and `error_description` `Service not found: web`
+
+#### Scenario: Audience and an IdPify API scope together
+- **GIVEN** the profile
+- **WHEN** `/authorize` has `audience=api` and `scope=openid api://api/read:messages`
+- **THEN** the browser is redirected with `error` `invalid_scope` naming both forms
+
+### Requirement: Opaque access tokens without an audience
+Under the profile, a user token request with no `audience`, no IdPify API scope and no `default_audience` SHALL return an opaque access token that is not a JWT. The token SHALL be accepted only by `/userinfo`, `/introspect` and `/revoke`, SHALL expire after the access-token lifetime, and SHALL be held in memory only. `/userinfo` MUST refuse a JWT access token whose `aud` lacks `{issuer}userinfo`.
+
+#### Scenario: Opaque token for userinfo
+- **GIVEN** the profile and no `default_audience`
+- **WHEN** `alice` completes the code flow for `web` with `scope=openid email` and no `audience`, and sends the access token to `/userinfo`
+- **THEN** the access token has no `.`, the ID token's `at_hash` matches it, and `/userinfo` answers 200 with `sub` `auth0|u-alice` and `alice`'s `email`
+
+#### Scenario: Opaque token after reset and revocation
+- **GIVEN** the profile and an opaque access token for `alice`
+- **WHEN** `/test/reset` is called, or `web` revokes the token at `/oauth/revoke`, and the token is then sent to `/userinfo`
+- **THEN** `/userinfo` answers 401 with `error` `invalid_token`
+
+#### Scenario: API token without openid at userinfo
+- **GIVEN** the profile
+- **WHEN** an access token from the code flow with `audience=api` and `scope=read:messages` is sent to `/userinfo`
+- **THEN** the response is 401 with `error` `invalid_token`
+
+### Requirement: Default audience
+Under the profile with `emulate.auth0.default_audience` set, a request that names no `audience` and no IdPify API scope SHALL be treated as naming the default audience, for every grant. An explicit `audience` SHALL take precedence.
+
+#### Scenario: Default audience applied
+- **GIVEN** the profile with `default_audience` `api`
+- **WHEN** `web` completes the code flow with `scope=openid` and no `audience`
+- **THEN** the access token is a JWT with `aud` `["api","https://idp.test/userinfo"]`
+
+#### Scenario: Explicit audience wins
+- **GIVEN** the profile with `default_audience` `api` and client `api2` exposing `read`
+- **WHEN** a client-credentials request names `audience=api2`
+- **THEN** the access token's `aud` is `api2`
+
+### Requirement: Client credentials need an audience
+Under the profile, a client-credentials request with no `audience`, no IdPify API scope and no `default_audience` MUST be refused with 403 `access_denied`. A request that names an API but no scopes SHALL get all of that API's scopes, and so SHALL a password-grant request that names no API scope.
+
+#### Scenario: No audience
+- **GIVEN** the profile without `default_audience`
+- **WHEN** a confidential client requests `client_credentials` with no `audience` and no `scope`
+- **THEN** the response is 403 with `error` `access_denied` and an `error_description` naming the `audience` parameter
+
+#### Scenario: All scopes when none are requested
+- **GIVEN** the profile
+- **WHEN** a confidential client requests `client_credentials` with `audience=api` and no `scope`
+- **THEN** the access token's `scope` is `read:messages write:messages` and its `gty` is `client-credentials`
+
+### Requirement: Access token claims under the profile
+Under the profile, every JWT access token SHALL carry `azp` (the requesting client). Tokens from the client-credentials, password and refresh-token grants SHALL also carry `gty` (`client-credentials`, `password` or `refresh_token`), and tokens from other grants MUST NOT. The API and the organization SHALL be kept on refresh.
+
+#### Scenario: Refresh keeps the API and sets gty
+- **GIVEN** the profile and a refresh token from `web`'s code flow with `audience=api` and `scope=openid offline_access read:messages`
+- **WHEN** `web` refreshes it at `/oauth/token`
+- **THEN** the new access token has `aud` `["api","https://idp.test/userinfo"]`, `scope` containing `read:messages`, and `gty` `refresh_token`, while the first access token had no `gty`
+
+#### Scenario: Refresh grant saved before this change
+- **GIVEN** the profile and a `sessions.json` refresh grant without an `audience` field
+- **WHEN** the server starts and the grant is refreshed
+- **THEN** the response is 200 with an opaque access token
+
+### Requirement: Role-based permissions
+Under the profile with `emulate.auth0.rbac` set for an API, a user's groups SHALL grant permissions as Auth0 roles do. A user token's `scope` SHALL keep only the requested API scopes that the user's groups grant. With `add_permissions`, the token SHALL carry `permissions`, listing every scope the groups grant for that API in the API's order. APIs without `rbac` MUST NOT be limited this way.
+
+#### Scenario: Permissions from groups
+- **GIVEN** the profile with `rbac` for `api` with `add_permissions` true and group `readers` granting `read:messages`, and `alice` in `readers`
+- **WHEN** `alice` completes the code flow for `web` with `audience=api` and `scope=openid read:messages write:messages`
+- **THEN** the access token's `scope` is `openid read:messages` and its `permissions` is `["read:messages"]`
+
+#### Scenario: User without roles
+- **GIVEN** the same `rbac` and user `bob` in no group
+- **WHEN** `bob` completes the same flow
+- **THEN** the access token's `scope` is `openid` and its `permissions` is `[]`
+
+#### Scenario: Permissions not added
+- **GIVEN** `rbac` for `api` with `add_permissions` false
+- **WHEN** `alice` completes the same flow
+- **THEN** the access token has no `permissions` claim and its `scope` is `openid read:messages`
+
+### Requirement: Profile claims in ID tokens and userinfo
+Under the profile, the `profile` scope SHALL add `nickname` (the username) and `updated_at` (the last sign-in, else the creation time, as an ISO 8601 UTC string) to the ID token and userinfo. `groups` MUST NOT be sent; with `groups_claim` set, the groups SHALL go under that name in ID tokens, JWT access tokens and userinfo. A custom claim named as an Auth0 restricted claim MUST be dropped.
+
+#### Scenario: Profile claims
+- **GIVEN** the profile with `groups_claim` `https://example.com/roles`, and `alice` in group `admins` with custom claims `https://example.com/tier` `gold` and `picture` `https://img.test/a.png`
+- **WHEN** `alice` completes the code flow with `scope=openid profile`
+- **THEN** the ID token has `nickname` `alice`, an `updated_at` string, `picture` `https://img.test/a.png`, `https://example.com/tier` `gold` and `https://example.com/roles` `["admins"]`, and has no `groups`
+
+#### Scenario: Restricted custom claims dropped
+- **GIVEN** the profile and `alice` with custom claims `roles` `["x"]` and `permissions` `["y"]`
+- **WHEN** `alice` completes the code flow with `scope=openid profile` and `audience=api`
+- **THEN** neither the ID token nor userinfo has `roles` or `permissions`, and the access token has no `roles`
+
+#### Scenario: Groups without a groups claim
+- **GIVEN** the profile without `groups_claim` and `alice` in group `admins`
+- **WHEN** `alice` completes the code flow with `scope=openid profile groups`
+- **THEN** neither the ID token nor userinfo has a claim holding `admins`
+
+### Requirement: Organizations
+Under the profile, `organization` at `/authorize` SHALL name a configured organization by ID, or also by name with `organization_names`. The signed-in user MUST be a member. The ID token and JWT access token SHALL carry `org_id`, plus `org_name` with `organization_names`. An unknown organization MUST be refused before sign-in, and a non-member after sign-in, without a code.
+
+#### Scenario: Sign-in through an organization
+- **GIVEN** the profile with `organization_names` true and organization `org_abc123` named `acme` with member `alice`
+- **WHEN** `alice` completes the code flow with `organization=acme` and `audience=api`
+- **THEN** the ID token and access token have `org_id` `org_abc123` and `org_name` `acme`
+
+#### Scenario: Names not enabled
+- **GIVEN** the same organization and `organization_names` false
+- **WHEN** `/authorize` has `organization=acme`
+- **THEN** the browser is redirected with `error` `invalid_request` naming the `organization` parameter
+
+#### Scenario: Not a member
+- **GIVEN** organization `org_abc123` without `bob`
+- **WHEN** `bob` signs in after `/authorize` with `organization=org_abc123`
+- **THEN** the browser is redirected to `https://app.test/callback` with `error` `access_denied` and no `code`
+
+#### Scenario: No organization requested
+- **GIVEN** the same organization
+- **WHEN** `alice` completes the code flow without `organization`
+- **THEN** the tokens have no `org_id`
+
+### Requirement: Auth0 logout endpoint
+Under the profile, `/v2/logout` SHALL end the session like `/logout`. With `client_id`, `returnTo` MUST be one of that client's post-logout redirect URIs, and without `returnTo` the browser SHALL go to the first of them. Without `client_id`, `returnTo` MUST be in `allowed_logout_urls`. A URL that is not allowed SHALL sign out with a 400 page and no redirect.
+
+#### Scenario: Return to the app
+- **GIVEN** the profile and a signed-in browser
+- **WHEN** it requests `/v2/logout?client_id=web&returnTo=https%3A%2F%2Fapp.test%2F`
+- **THEN** the session cookie is cleared and the response redirects to `https://app.test/`
+
+#### Scenario: Client without returnTo
+- **GIVEN** the profile and a signed-in browser
+- **WHEN** it requests `/v2/logout?client_id=web`
+- **THEN** the response redirects to `https://app.test/`
+
+#### Scenario: Tenant-level URL
+- **GIVEN** the profile with `allowed_logout_urls` `["https://portal.test/bye"]`
+- **WHEN** a browser requests `/v2/logout?returnTo=https%3A%2F%2Fportal.test%2Fbye`
+- **THEN** the response redirects to `https://portal.test/bye`
+
+#### Scenario: URL not allowed
+- **GIVEN** the profile and a signed-in browser
+- **WHEN** it requests `/v2/logout?client_id=web&returnTo=https%3A%2F%2Fevil.test%2F`, or `/v2/logout?returnTo=https%3A%2F%2Fapp.test%2F` without `client_id` while `allowed_logout_urls` is empty
+- **THEN** the session is ended and the response is 400 with no `Location` header
+
+### Requirement: OIDC logout endpoint
+Under the profile, `/oidc/logout` (GET or POST) SHALL behave as `/logout` with `post_logout_redirect_uri`, `id_token_hint`, `client_id` and `state`. A `client_id` that differs from the hint's `aud` MUST be refused with 400, leaving the session. With neither a hint nor `client_id`, the URI MUST be in `allowed_logout_urls`. `logout_hint` and `federated` SHALL be accepted.
+
+#### Scenario: Logout with an ID token hint
+- **GIVEN** the profile and `alice` signed in to `web` with ID token `T`
+- **WHEN** the browser requests `/oidc/logout?id_token_hint=T&post_logout_redirect_uri=https%3A%2F%2Fapp.test%2F&state=s1`
+- **THEN** the session is ended and the response redirects to `https://app.test/?state=s1`
+
+#### Scenario: client_id disagrees with the hint
+- **GIVEN** the profile, `alice` signed in, and an ID token `T` for `web`
+- **WHEN** the browser requests `/oidc/logout?id_token_hint=T&client_id=other&post_logout_redirect_uri=https%3A%2F%2Fapp.test%2F`
+- **THEN** the response is 400 naming `client_id`, and the session still works at `/account`
+
+#### Scenario: Tenant-level URL without a client
+- **GIVEN** the profile with empty `allowed_logout_urls`
+- **WHEN** the browser requests `/oidc/logout?post_logout_redirect_uri=https%3A%2F%2Fapp.test%2F`
+- **THEN** the session is ended and the response is 400 with no `Location` header
+
+### Requirement: Auth0 profile faults
+The client fault setting SHALL accept `auth0_missing_audience`, `auth0_missing_permission` and `auth0_wrong_org`, only with the profile chosen; otherwise loading MUST fail naming the fault and the `auth0` profile.
+- `auth0_missing_audience`: the access token is a JWT with `aud` `{issuer}userinfo` only.
+- `auth0_missing_permission`: `scope` loses the API scopes and `permissions` is empty.
+- `auth0_wrong_org`: `org_id` and `org_name` are another organization's.
+
+#### Scenario: Missing audience
+- **GIVEN** the profile and `web` with fault `auth0_missing_audience`
+- **WHEN** `web` completes the code flow with `audience=api` and `scope=openid read:messages`
+- **THEN** the access token is a JWT whose `aud` is `https://idp.test/userinfo`, and an API that requires the audience `api` refuses it
+
+#### Scenario: Missing permission
+- **GIVEN** the profile, `rbac` for `api` with `add_permissions`, `alice` granted `read:messages`, and `web` with fault `auth0_missing_permission`
+- **WHEN** `alice` completes the code flow with `audience=api` and `scope=openid read:messages`
+- **THEN** the access token's `scope` is `openid` and its `permissions` is `[]`
+
+#### Scenario: Wrong organization
+- **GIVEN** the profile with `organization_names` true, organization `org_abc123` named `acme` with member `alice`, and `web` with fault `auth0_wrong_org`
+- **WHEN** `alice` completes the code flow with `organization=org_abc123`
+- **THEN** the ID token's `org_id` is not `org_abc123` and starts with `org_`, and its `org_name` is not `acme`
+
+#### Scenario: Profile fault without the profile (Auth0)
+- **WHEN** a client in the configuration has fault `auth0_wrong_org` and `emulate.profile` is `none`
+- **THEN** loading fails with a message naming `auth0_wrong_org` and the `auth0` profile
+
+### Requirement: Existing faults under the profile
+Under the profile, every existing client fault SHALL keep working. `wrong_audience` SHALL replace the access token's whole `aud`, array included, with the fault's audience. `expired` SHALL make an opaque access token expired when issued. Faults that only apply to JWTs SHALL apply to the ID token when the access token is opaque.
+
+#### Scenario: Wrong audience replaces the array
+- **GIVEN** the profile and `web` with fault `wrong_audience`
+- **WHEN** `web` completes the code flow with `audience=api` and `scope=openid`
+- **THEN** the access token's `aud` is the string `urn:idpify:wrong-audience`, as is the ID token's
+
+#### Scenario: Expired opaque token
+- **GIVEN** the profile and `web` with fault `expired`
+- **WHEN** `web` completes the code flow with `scope=openid` and no audience, and sends the access token to `/userinfo`
+- **THEN** `/userinfo` answers 401 with `error` `invalid_token` and the ID token's `exp` is in the past
+
+#### Scenario: Bad signature with an opaque access token
+- **GIVEN** the profile and `web` with fault `bad_signature`
+- **WHEN** `web` completes the code flow with `scope=openid` and no audience
+- **THEN** the ID token's signature does not verify with the published key, and `/userinfo` accepts the opaque access token
+
+### Requirement: The Auth0 profile is shown to administrators
+Under the profile, the admin overview SHALL show "Auth0" as the emulation profile and, in the OpenID Connect card, the domain, the issuer with its slash, the discovery URL and the default audience. It SHALL use plain text with no logos or provider colours. The startup log SHALL carry `profile=auth0`. Non-administrators MUST NOT see the overview.
+
+#### Scenario: Overview rows (Auth0)
+- **GIVEN** the profile with `default_audience` `api`
+- **WHEN** an administrator opens `/admin`
+- **THEN** the page shows `Auth0`, `idp.test`, `https://idp.test/`, `https://idp.test/.well-known/openid-configuration` and `api`
+
+#### Scenario: Startup log
+- **GIVEN** the profile
+- **WHEN** the server starts
+- **THEN** the "idpify listening" log line has `profile=auth0`
+
+#### Scenario: Not an administrator (Auth0)
+- **GIVEN** the profile and `alice`, who is not an administrator, signed in
+- **WHEN** `alice` opens `/admin`
+- **THEN** the response is 403
+
+### Requirement: Web message response mode
+Under the profile, an authorization request SHALL accept `response_mode=web_message` for every supported response type, and discovery SHALL list `web_message` in `response_modes_supported`. The response, success or error, SHALL be a 200 page that posts `{"type": "authorization_response", "response": {…}}`, holding the parameters (`state` and `iss` included) as strings, to the window that opened or framed it. Without the profile the mode MUST stay `invalid_request`.
+
+#### Scenario: Code by web message
+- **GIVEN** the profile and public client `spa` with redirect URI `https://app.test/callback` and `allowed_origins` `https://app.test`
+- **WHEN** `alice` signs in after `/authorize` with `client_id=spa`, `response_type=code`, PKCE, `state=s1` and `response_mode=web_message`
+- **THEN** the final response is a 200 page with no inline script that loads `/static/app.js` and holds the fields `code`, `state` `s1` and `iss` `https://idp.test/` for the web message, and that `code` is redeemable once at `/oauth/token` with the verifier
+
+#### Scenario: Discovery lists the mode
+- **GIVEN** the profile
+- **WHEN** `/.well-known/openid-configuration` is requested
+- **THEN** `response_modes_supported` contains `query`, `fragment`, `form_post` and `web_message`
+
+#### Scenario: Without the profile (Auth0)
+- **GIVEN** `emulate.profile` is `none` and client `spa` with redirect URI `https://app.test/callback`
+- **WHEN** `/authorize` gets a valid request for `spa` with `response_mode=web_message`, and discovery is requested
+- **THEN** the browser is redirected to `https://app.test/callback` with `error=invalid_request` and no code, and `response_modes_supported` does not contain `web_message`
+
+#### Scenario: Message posted in a browser
+- **GIVEN** the profile, `spa` allowing origin `https://app.test`, a page on `https://app.test` that opens the request of "Code by web message" in a popup, and `alice` signed in
+- **WHEN** the popup reaches the web-message page
+- **THEN** the opener receives one message from IdPify's origin whose `data.type` is `authorization_response` and whose `data.response` has the `code` and `state` `s1`
+
+### Requirement: Web message target origin
+The page SHALL name as target origin exactly the origin of the request's redirect URI, never `*`, and only when the client lists that origin in `allowed_origins` or has `allow_any_origin`, as Auth0 requires it among the Allowed Web Origins; otherwise IdPify's 400 error page answers. A redirect URI that is not `http` or `https` MUST get `invalid_request` at it, by redirect. A message MUST NOT reach another origin.
+
+#### Scenario: Target is the redirect URI's origin
+- **GIVEN** the profile and client `spa` with redirect URIs `https://App.test:443/callback` and `http://localhost:5173/cb`, and `allowed_origins` `https://app.test` and `http://localhost:5173`
+- **WHEN** `alice`, signed in, sends web-message requests with each redirect URI
+- **THEN** the pages name the target origins `https://app.test` and `http://localhost:5173`
+
+#### Scenario: Origin not among the allowed origins
+- **GIVEN** the profile and client `spa` with redirect URI `https://app.test/callback` and no `allowed_origins`, and `alice` signed in
+- **WHEN** `/authorize` gets a web-message request for `spa` with `prompt=none`
+- **THEN** the response is IdPify's 400 error page naming the missing allowed origin, with `frame-ancestors 'none'` and `X-Frame-Options: DENY`, no code is issued, and no web-message page is served
+
+#### Scenario: Custom-scheme redirect URI
+- **GIVEN** the profile and client `native` with redirect URI `com.example.app:/cb`
+- **WHEN** `/authorize` gets a request for `native` with that redirect URI and `response_mode=web_message`
+- **THEN** the browser is redirected to `com.example.app:/cb` with `error=invalid_request`, and no web-message page is served
+
+#### Scenario: Opener on another origin
+- **GIVEN** the profile, client `spa` with redirect URI `https://app.test/callback` and `allowed_origins` `https://app.test`, and a page on `https://evil.test`
+- **WHEN** the page on `https://evil.test` opens a web-message request for `spa` in a popup while `alice` is signed in
+- **THEN** the page on `https://evil.test` receives no message
+
+### Requirement: Silent authentication in a frame
+Under the profile, the web-message page SHALL be the only response that may be framed: its `Content-Security-Policy` SHALL have `frame-ancestors` with exactly the target origin, and it SHALL have no `X-Frame-Options`. With `prompt=none` the request MUST be answered on that page, including `login_required`, `interaction_required` and `consent_required`. Errors with no known client or redirect URI MUST stay IdPify's unframable error page.
+
+#### Scenario: Silent success
+- **GIVEN** the profile, client `spa` with redirect URI `https://app.test/callback` and `allowed_origins` `https://app.test`, and a browser where `alice` is signed in
+- **WHEN** the browser requests `/authorize` for `spa` with `prompt=none`, `response_mode=web_message`, `response_type=code`, PKCE and `state=s2`
+- **THEN** the response is the web-message page with a redeemable `code` and `state` `s2`, its `Content-Security-Policy` has `frame-ancestors https://app.test` and still `script-src 'self'` and `style-src 'self'`, and it has no `X-Frame-Options`
+
+#### Scenario: Silent errors
+- **GIVEN** the profile and client `spa` with redirect URI `https://app.test/callback` and `allowed_origins` `https://app.test`
+- **WHEN** a browser without a session, a browser with a single-factor session for a request with `acr_values=mfa`, and a browser with a session for `spa` set to ask for consent without stored consent each send `prompt=none` web-message requests with `state=s3`
+- **THEN** each response is the web-message page with `error` `login_required`, `interaction_required` and `consent_required` respectively and `state` `s3`, no `code`, and no consent stored
+
+#### Scenario: Other responses stay unframable
+- **GIVEN** the profile and client `spa` with redirect URI `https://app.test/callback`
+- **WHEN** a browser without a session sends a web-message request without `prompt`, and follows it to the sign-in page, and a web-message request names client `unknown`
+- **THEN** the redirect, the sign-in page and the 400 error page each carry `frame-ancestors 'none'` and `X-Frame-Options: DENY`, and none is a web-message page
+
+#### Scenario: Silent authentication in a hidden frame
+- **GIVEN** the profile, `spa` allowing origin `https://app.test`, a page on `https://app.test` and `alice` signed in to IdPify in the same browser, IdPify and the page being on the same site
+- **WHEN** the page loads the request of "Silent success" in a hidden iframe
+- **THEN** the page receives one message from IdPify's origin with the `code` and `state` `s2`, and the browser reports no framing violation
+
+### Requirement: Session cookie for cross-site silent authentication
+Under the profile with an `https` issuer, the session cookie SHALL be `SameSite=None` and `Secure`, as Auth0's session cookie is, so a browser that allows third-party cookies sends it to a hidden frame on another site. With an `http` issuer it MUST stay `SameSite=Lax`, and the startup log and the admin overview SHALL say that silent authentication then works only between pages of the same site. Forms MUST still refuse a cross-site post without a valid CSRF token.
+
+#### Scenario: Cookie over https
+- **GIVEN** the profile and the issuer `https://idp.test/`
+- **WHEN** `alice` completes a sign-in
+- **THEN** the `idpify_session` cookie is `HttpOnly`, `Secure`, `SameSite=None` and path `/`, and the `idpify_flow` cookie is cleared
+
+#### Scenario: Cookie and note over http
+- **GIVEN** the profile and the issuer `http://localhost:8080/`
+- **WHEN** the server starts, `alice` completes a sign-in, and an administrator opens `/admin`
+- **THEN** a startup log line says cross-site silent authentication needs an `https` issuer, the session cookie is `SameSite=Lax` and not `Secure`, and the overview shows the session cookie as `SameSite=Lax` with the same note
+
+#### Scenario: Silent authentication from another site
+- **GIVEN** the profile over https, client `spa` with redirect URI `https://app.example/callback` and `allowed_origins` `https://app.example`, a page on `https://app.example`, and `alice` signed in to IdPify in the same Chromium browser with default cookie settings
+- **WHEN** the page loads the request of "Silent success" for that redirect URI in a hidden iframe
+- **THEN** the page receives one message from IdPify's origin with a `code` and the request's `state`
+
+#### Scenario: Cross-site form post refused
+- **GIVEN** the profile over https and `alice` signed in, so her browser sends the session cookie cross-site
+- **WHEN** a page on another site posts the account page's password form to IdPify without the CSRF token
+- **THEN** the response is 403 and nothing is changed
+
+### Requirement: Grants and discovery as Auth0's
+At `/oauth/token`, an on-behalf-of request and RFC 8693 token exchange with a `subject_token_type` under `urn:ietf:` MUST be answered 400 `invalid_request`, as Auth0 has no on-behalf-of and reserves `urn:ietf` for its own use. Root discovery SHALL list neither grant, nor `introspection_endpoint` (Auth0 has none) or `registration_endpoint` (Auth0's path is not served). Other grants SHALL stay as at `/token`.
+
+#### Scenario: Exchange grants at the Auth0 path
+- **GIVEN** the profile, `api-a` allowed to exchange and an access token for `alice` addressed to `api-a`
+- **WHEN** `api-a` sends an RFC 8693 exchange with `subject_token_type` `urn:ietf:params:oauth:token-type:access_token` and an on-behalf-of request to `/oauth/token`, and the same RFC 8693 exchange to `/token`
+- **THEN** the first two answer 400 `invalid_request` and the third 200
+
+#### Scenario: Auth0 discovery leaves out what Auth0 lacks
+- **GIVEN** the profile with registration and the device flow on and `api-a` allowed to exchange
+- **WHEN** `/.well-known/openid-configuration` is requested
+- **THEN** it has `device_authorization_endpoint` and `pushed_authorization_request_endpoint`, `grant_types_supported` has neither exchange grant, and there is no `introspection_endpoint` or `registration_endpoint`
+
+### Requirement: Role-based permissions for IdPify API scopes
+Under the profile with `emulate.auth0.rbac` set for an API, a user token for that API named with IdPify's API scopes (`api://<api>/<name>` or `api://<api>/.default`) instead of `audience` MUST carry in its `scope` only the API scopes the user's groups grant, as with `audience`. APIs without `rbac` and tokens without a user MUST NOT be limited this way.
+
+#### Scenario: API scope without a role
+- **GIVEN** the profile with `rbac` for `api`, group `readers` granting `read:messages`, and `bob` in no group
+- **WHEN** `bob` completes the code flow for `web` with `scope=openid api://api/.default` and no `audience`
+- **THEN** the access token's `aud` names `api` and its `scope` names no scope of `api`
+
+#### Scenario: API scope with a role
+- **GIVEN** the same `rbac` and `alice` in `readers`
+- **WHEN** `alice` completes the code flow for `web` with `scope=openid api://api/read:messages api://api/write:messages`
+- **THEN** the access token's `scope` is `read:messages`
+
+#### Scenario: API without rbac
+- **GIVEN** the profile with `rbac` for `api` only, and an API `api2` exposing `read`
+- **WHEN** `bob` completes the code flow for `web` with `scope=openid api://api2/.default`
+- **THEN** the access token's `scope` is `read`
+
+### Requirement: Google profile setting
+The configuration SHALL accept `google` as `emulate.profile`, with the optional settings `emulate.google.issuer` (`provider`, the default when empty, or `local`) and `emulate.google.hosted_domains` (a list of domain names, stored in lower case). Loading MUST fail naming the setting for any other issuer value or for an entry that is empty, holds `@`, `*`, `/` or a space, or repeats another, whether or not the profile is chosen.
+
+#### Scenario: Google profile chosen
+- **GIVEN** `emulate.profile` is `google` and `emulate.google` is missing
+- **WHEN** the configuration is loaded and `alice` completes the code flow with `scope=openid`
+- **THEN** loading succeeds and the ID token's `iss` is `https://accounts.google.com`
+
+#### Scenario: Hosted domains stored in lower case
+- **GIVEN** `emulate.google.hosted_domains` is `["Example.COM"]`
+- **WHEN** the configuration is loaded
+- **THEN** the hosted domains are `["example.com"]`
+
+#### Scenario: Invalid Google settings
+- **WHEN** `emulate.google.issuer` is `google` or `Local`, or `emulate.google.hosted_domains` holds `""`, `@example.com`, `*.example.com` or `example.com` twice, with `emulate.profile` `google` or `none`
+- **THEN** loading fails naming the setting
+
+#### Scenario: Profile name in the accepted values (Google)
+- **WHEN** `emulate.profile` is `Google`
+- **THEN** loading fails with a message naming `emulate.profile` whose accepted values include `google` and `firebase`
+
+### Requirement: Google issuer
+With the Google profile, the OIDC issuer SHALL be `https://accounts.google.com`, or the configured issuer with `emulate.google.issuer` `local`, in every token the server issues, in discovery and in the `iss` authorization response parameter. The server's own endpoints MUST refuse an ID token hint or JWT with any other issuer. The SAML entity ID SHALL stay the configured issuer.
+
+#### Scenario: Provider issuer
+- **GIVEN** the Google profile and a test API key
+- **WHEN** `/test/token` issues tokens for `alice` and `web` with `scope=openid`
+- **THEN** the ID token's `iss` is `https://accounts.google.com` and `/saml/metadata` has `entityID` equal to the configured issuer
+
+#### Scenario: Local issuer (Google)
+- **GIVEN** the Google profile with `emulate.google.issuer` `local`
+- **WHEN** `alice` completes the code flow with `scope=openid`
+- **THEN** the ID token's `iss` and the root discovery `issuer` are the configured issuer
+
+#### Scenario: ID token hint with another issuer
+- **GIVEN** the Google profile, and an ID token for `alice` and `web` signed by the server's current key whose `iss` is the configured issuer
+- **WHEN** it is sent as `id_token_hint` to `/logout` with a `post_logout_redirect_uri` registered for `web` and no `client_id`
+- **THEN** the response is 400 and does not redirect to that URI
+
+### Requirement: Google discovery
+With the Google profile, root discovery SHALL report the profile's issuer, `authorization_endpoint` `{issuer}/o/oauth2/v2/auth`, `token_endpoint` `{issuer}/token`, `userinfo_endpoint` `{issuer}/v1/userinfo`, `revocation_endpoint` `{issuer}/revoke` and `jwks_uri` `{issuer}/oauth2/v3/certs`, where `{issuer}` is the configured issuer, and `claims_supported` SHALL include `given_name`, `family_name`, `picture` and `hd`. Without the profile none of these values appear.
+
+#### Scenario: Discovery lists Google paths
+- **GIVEN** the Google profile and `issuer` `http://127.0.0.1:9000`
+- **WHEN** `/.well-known/openid-configuration` is requested
+- **THEN** the response is 200 with `issuer` `https://accounts.google.com`, `authorization_endpoint` `http://127.0.0.1:9000/o/oauth2/v2/auth` and `jwks_uri` `http://127.0.0.1:9000/oauth2/v3/certs`
+
+#### Scenario: Discovery without the profile
+- **GIVEN** no `emulate` block
+- **WHEN** `/.well-known/openid-configuration` is requested
+- **THEN** `authorization_endpoint` is `{issuer}/authorize` and `jwks_uri` is `{issuer}/jwks`
+
+### Requirement: Google endpoint paths
+With the Google profile, the server SHALL serve authorization at `/o/oauth2/v2/auth` and `/o/oauth2/auth`, userinfo at `/v1/userinfo` and `/oauth2/v3/userinfo`, the JWKS at `/oauth2/v3/certs`, and at `/oauth2/v1/certs` a JSON object mapping each published key ID to its PEM X.509 certificate. Without the profile these paths MUST be 404.
+
+#### Scenario: Code flow through Google paths
+- **GIVEN** the Google profile and a confidential client `web`
+- **WHEN** `alice` signs in through `/o/oauth2/v2/auth`, `web` redeems the code at `/token` and calls `/v1/userinfo` with the access token
+- **THEN** each step succeeds, and the ID token verifies with a key from `/oauth2/v3/certs`
+
+#### Scenario: PEM certificate map
+- **GIVEN** the Google profile after one key rotation
+- **WHEN** `/oauth2/v1/certs` is requested
+- **THEN** the response is 200 with one member per key in `/oauth2/v3/certs`, each a PEM certificate whose public key equals that JWK's
+
+#### Scenario: Paths without the profile
+- **GIVEN** no `emulate` block
+- **WHEN** `/o/oauth2/v2/auth`, `/v1/userinfo`, `/oauth2/v3/certs`, `/oauth2/v1/certs` and `/tokeninfo` are requested
+- **THEN** each response is 404
+
+### Requirement: Opaque access tokens
+With the Google profile, every access token the server issues SHALL be an opaque random string of at least 43 characters, not a JWT, remembered by the server until it expires or is revoked. Userinfo, introspection, token exchange and tokeninfo SHALL accept it while it is remembered and unexpired, and MUST refuse it otherwise. `/test/reset` SHALL forget every one.
+
+#### Scenario: Opaque token accepted
+- **GIVEN** the Google profile
+- **WHEN** `web` gets tokens for `alice` with `scope=openid email` and calls `/v1/userinfo` and `/introspect` with the access token
+- **THEN** the access token has no `.`, userinfo answers 200 with `alice`'s `email`, and introspection answers `active` `true` with `client_id` `web`
+
+#### Scenario: Unknown or expired opaque token
+- **GIVEN** the Google profile
+- **WHEN** `/v1/userinfo` receives a random string of the same length, or a token issued to a client with the `expired` fault
+- **THEN** the response is 401 with `WWW-Authenticate` naming `invalid_token`
+
+#### Scenario: Tokens forgotten on reset
+- **GIVEN** the Google profile, a test API key and an access token for `alice`
+- **WHEN** `/test/reset` is called and the token is sent to `/v1/userinfo`
+- **THEN** the response is 401
+
+#### Scenario: Opaque token survives a restart with persisted sessions
+- **GIVEN** the Google profile with `sessions.persist` and an access token for `alice`
+- **WHEN** the server is closed and started again on the same data directory and the token is sent to `/v1/userinfo`
+- **THEN** the response is 200
+
+### Requirement: Token info endpoint
+With the Google profile, `/tokeninfo` and `/oauth2/v3/tokeninfo` SHALL accept `access_token` or `id_token` by GET or POST, or without either an access token in an `Authorization: Bearer` header, and answer 200 with the token's details, every value a JSON string: for an access token `azp`, `aud`, `sub`, `scope`, `exp`, `expires_in`, and `email`, `email_verified` with the `email` scope; for an ID token its claims. An unknown, expired or badly signed token MUST get 400 with `error` `invalid_token`.
+
+#### Scenario: Access token info
+- **GIVEN** the Google profile and an access token for `alice` and `web` with `scope=openid email`
+- **WHEN** `/tokeninfo?access_token=…` is requested
+- **THEN** the response is 200 with `aud` `web`, `azp` `web`, `sub` equal to the ID token's `sub`, `scope` `openid email`, `email_verified` `"true"`, and `exp` and `expires_in` as strings of digits
+
+#### Scenario: ID token info
+- **GIVEN** the Google profile and an ID token for `alice` and `web`
+- **WHEN** it is POSTed to `/oauth2/v3/tokeninfo` as `id_token`
+- **THEN** the response is 200 with `iss` `https://accounts.google.com`, `aud` `web` and `iat` and `exp` as strings of digits
+
+#### Scenario: Invalid token info
+- **GIVEN** the Google profile
+- **WHEN** `/tokeninfo` receives an unknown access token, an ID token from a client with the `bad_signature` or `expired` fault, or neither parameter
+- **THEN** the response is 400 with `error` `invalid_token`, or `invalid_request` when neither parameter is given
+
+#### Scenario: Access token info from a bearer header
+- **GIVEN** the Google profile and an access token for `alice` and `web` with `scope=openid email`
+- **WHEN** it is sent to `/tokeninfo` or `/oauth2/v3/tokeninfo` by GET or POST in an `Authorization: Bearer` header, without `access_token` or `id_token`
+- **THEN** the response is the same 200 as for `?access_token=`; an ID token in the header gets 400 `invalid_token`, and an `access_token` parameter wins over the header
+
+### Requirement: Google token revocation
+With the Google profile, `/revoke` and `/o/oauth2/revoke` SHALL accept a `token` in the query or the form without client authentication, and answer 200 after revoking it. Revoking an access token SHALL also revoke the refresh token of the same grant. An unknown token MUST get 400 with `error` `invalid_token`. With client credentials, `/revoke` behaves as without the profile.
+
+#### Scenario: Revoke an access token by query parameter
+- **GIVEN** the Google profile and an access token and refresh token for `alice` and `web`
+- **WHEN** a POST to `/revoke?token={access token}` without client authentication is made
+- **THEN** the response is 200, `/v1/userinfo` refuses the access token with 401, and the refresh grant with the refresh token fails with `invalid_grant`
+
+#### Scenario: Revoke a refresh token by form
+- **GIVEN** the Google profile and a refresh token for `alice` and `web`
+- **WHEN** a POST to `/o/oauth2/revoke` with form `token={refresh token}` is made
+- **THEN** the response is 200 and the refresh grant with it fails with `invalid_grant`
+
+#### Scenario: Unknown token
+- **GIVEN** the Google profile
+- **WHEN** a POST to `/revoke` with `token=unknown` and no client authentication is made
+- **THEN** the response is 400 with `error` `invalid_token`
+
+#### Scenario: Revocation needs client authentication without the profile
+- **GIVEN** no `emulate` block and a refresh token for `web`
+- **WHEN** a POST to `/revoke` with that token and no client authentication is made
+- **THEN** the response is 401 and the refresh token still works
+
+### Requirement: Google subject
+With the Google profile, `sub` SHALL be the user ID when it is 1 to 21 ASCII digits, and otherwise a 21-digit string derived from the user ID that does not start with `0` and is the same on every start, in ID tokens, userinfo, tokeninfo, introspection and logout tokens. `login_hint` SHALL also match a user by this value or by email address. A `login_hint` matching no user MUST leave the username empty.
+
+#### Scenario: Derived numeric subject
+- **GIVEN** the Google profile and user `alice` with ID `alice`
+- **WHEN** `alice` gets tokens twice, with a restart between them
+- **THEN** both ID tokens and `/v1/userinfo` have the same `sub` of 21 digits not starting with `0`, and it is not `alice`
+
+#### Scenario: Numeric user ID kept
+- **GIVEN** the Google profile and a user with ID `109876543210987654321`
+- **WHEN** the user gets an ID token
+- **THEN** `sub` is `109876543210987654321`
+
+#### Scenario: Login hint by sub or email
+- **GIVEN** the Google profile and `alice` with email `alice@example.com` and Google `sub` `S`
+- **WHEN** `/o/oauth2/v2/auth` is opened with `login_hint=S`, then with `login_hint=alice@example.com`, then with `login_hint=nobody@example.com`
+- **THEN** the sign-in page's username field holds `alice`, then `alice`, then nothing
+
+### Requirement: Google claims
+With the Google profile, `email_verified` SHALL be the JSON boolean `true`; with the `profile` scope `given_name` and `family_name` SHALL come from the user's custom claims of those names, or else from the name split at its first space; `hd` SHALL be the user's email domain when it is listed in `emulate.google.hosted_domains`. A user whose domain is not listed MUST get no `hd` unless a custom claim sets one.
+
+#### Scenario: Workspace user
+- **GIVEN** the Google profile with `hosted_domains` `["example.com"]` and `alice` with email `Alice@Example.com` and name `Alice Liddell`
+- **WHEN** `alice` gets tokens with `scope=openid email profile`
+- **THEN** the ID token and userinfo have `hd` `example.com`, `email_verified` `true`, `given_name` `Alice` and `family_name` `Liddell`
+
+#### Scenario: Consumer user
+- **GIVEN** the Google profile with `hosted_domains` `["example.com"]` and `bob` with email `bob@gmail.test` and a one-word name `Bob`
+- **WHEN** `bob` gets tokens with `scope=openid email profile`
+- **THEN** the ID token has no `hd`, `given_name` `Bob` and no `family_name`
+
+#### Scenario: No claims from the profile without it
+- **GIVEN** no `emulate` block and `alice` as above
+- **WHEN** `alice` gets tokens with `scope=openid email profile`
+- **THEN** the ID token has no `hd`, `given_name` or `family_name`
+
+### Requirement: Google refresh tokens
+With the Google profile, the authorization code grant SHALL return a refresh token only when the authorization request had `access_type=offline`. A refresh grant SHALL return a new access token, and an ID token when `openid` is in scope, and no new refresh token, and the refresh token used SHALL stay valid. Other `access_type` values than `online` and `offline` MUST be refused with `invalid_request`.
+
+#### Scenario: Offline access
+- **GIVEN** the Google profile
+- **WHEN** `web` runs the code flow for `alice` with `access_type=offline` and then uses the refresh token twice
+- **THEN** the code exchange has a `refresh_token`, both refresh responses have an `access_token` and no `refresh_token`, and the second refresh succeeds
+
+#### Scenario: Online access
+- **GIVEN** the Google profile
+- **WHEN** `web` runs the code flow for `alice` without `access_type`, or with `access_type=online`
+- **THEN** the token response has no `refresh_token`
+
+#### Scenario: Invalid access type
+- **GIVEN** the Google profile
+- **WHEN** the authorization request has `access_type=always`
+- **THEN** the browser is redirected to the client's `redirect_uri` with `error` `invalid_request`
+
+#### Scenario: Google parameters accepted
+- **GIVEN** the Google profile
+- **WHEN** the authorization request has `include_granted_scopes=true` and `hd=example.com`
+- **THEN** the flow completes and the token response's `scope` is the requested scope
+
+### Requirement: Google profile faults
+A client SHALL accept the faults `google_wrong_hd` (`hd` is `wrong-hd.example`), `google_email_unverified` (`email_verified` is `false`), `google_issuer_without_scheme` (`iss` without `https://`) and `google_no_refresh_token` (no refresh token despite `access_type=offline`), in ID tokens, userinfo and tokeninfo where they apply. Loading and the admin form MUST refuse them, naming the fault and `google`, unless the Google profile is chosen.
+
+#### Scenario: Wrong hosted domain
+- **GIVEN** the Google profile and client `web` with fault `google_wrong_hd`
+- **WHEN** `alice` gets tokens with `scope=openid email`
+- **THEN** the ID token's `hd` is `wrong-hd.example` and its signature verifies
+
+#### Scenario: Unverified email
+- **GIVEN** the Google profile and client `web` with fault `google_email_unverified`
+- **WHEN** `alice` gets tokens with `scope=openid email` and the access token is sent to `/tokeninfo`
+- **THEN** the ID token has `email_verified` `false` and tokeninfo has `email_verified` `"false"`
+
+#### Scenario: Issuer without scheme
+- **GIVEN** the Google profile and client `web` with fault `google_issuer_without_scheme`
+- **WHEN** `alice` gets tokens with `scope=openid`
+- **THEN** the ID token's `iss` is `accounts.google.com`
+
+#### Scenario: No refresh token
+- **GIVEN** the Google profile and client `web` with fault `google_no_refresh_token`
+- **WHEN** `web` runs the code flow with `access_type=offline`
+- **THEN** the token response has no `refresh_token`
+
+#### Scenario: Google fault without the profile
+- **WHEN** a client in the configuration has fault `google_wrong_hd` and `emulate.profile` is `none` or `firebase`, or an administrator saves that fault on a client of such a server
+- **THEN** loading fails, or the form answers 400, with a message naming `google_wrong_hd` and `google`
+
+### Requirement: Google profile on the overview
+With the Google profile, the admin overview SHALL show "Google" as the emulation profile and list the issuer, the discovery URL, the JWKS URL, the PEM certificate URL and the tokeninfo URL as plain text without logos or branding.
+
+#### Scenario: Overview rows (Google)
+- **GIVEN** the Google profile
+- **WHEN** an administrator opens `/admin`
+- **THEN** the Instance card shows "Emulation profile" "Google" and the OpenID Connect card lists `https://accounts.google.com` and `{issuer}/tokeninfo`
+
+#### Scenario: Not an administrator (Google)
+- **GIVEN** the Google profile and a signed-in user who is not an administrator
+- **WHEN** they request `/admin`
+- **THEN** the response is 403 and does not name the profile
+
+### Requirement: Grants and discovery as Google's
+With the Google profile, `/token` is Google's token endpoint: client credentials, the password grant, CIBA, RFC 8693 token exchange and on-behalf-of MUST be answered 400 `unsupported_grant_type`, and a DPoP proof SHALL be ignored. Root discovery SHALL list as grant types only `authorization_code`, `refresh_token` and, with the device flow, the device code grant, and no introspection, registration, PAR, CIBA or DPoP members.
+
+#### Scenario: Grants Google lacks
+- **GIVEN** the Google profile with the password grant on, and confidential client `worker`
+- **WHEN** `worker` sends `grant_type=client_credentials` and the password grant for `alice` to `/token`
+- **THEN** both answer 400 `unsupported_grant_type` and no token is issued
+
+#### Scenario: Grants Google has
+- **GIVEN** the Google profile, the device flow on and client `web`
+- **WHEN** `web` redeems a code and refreshes at `/token`, and a device code is approved and polled
+- **THEN** each answers 200
+
+#### Scenario: Google discovery leaves out what Google lacks
+- **GIVEN** the Google profile with registration, CIBA and the device flow on
+- **WHEN** `/.well-known/openid-configuration` is requested
+- **THEN** `grant_types_supported` is `["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:device_code"]` and there is no `introspection_endpoint`, `registration_endpoint`, `pushed_authorization_request_endpoint`, `backchannel_authentication_endpoint` or `dpop_signing_alg_values_supported`
+
+### Requirement: Grant revocation is not undone by a refresh in flight
+With the Google profile, revoking a token at `/revoke` or `/o/oauth2/revoke` MUST also revoke the opaque access token of a refresh of the same grant that is being answered at that moment.
+
+#### Scenario: Refresh while the grant is revoked
+- **GIVEN** the Google profile and a refresh token of `web` for `alice`
+- **WHEN** `web` uses it at `/token`, and the refresh token is revoked at `/revoke` without client authentication after the refresh read the grant but before it stored the new access token
+- **THEN** the refresh answers 200 with an access token, `/v1/userinfo` refuses that access token with 401, and the refresh token is refused with 400 `invalid_grant`
+
+#### Scenario: Refresh after the grant was revoked
+- **GIVEN** the Google profile and a refresh token of `web` for `alice` that was revoked at `/revoke`
+- **WHEN** `web` uses it at `/token`
+- **THEN** the response is 400 `invalid_grant`
+
+### Requirement: Firebase profile setting
+The configuration SHALL accept `firebase` as `emulate.profile`, with the settings `emulate.firebase.project_id` (required with the profile) and `emulate.firebase.issuer` (`provider`, the default when empty, or `local`). The project ID MUST be 6 to 30 characters of lower-case letters, digits and hyphens, start with a letter, not end with a hyphen, and not be one of IdPify's own path segments. Loading MUST fail naming the setting otherwise, whether or not the profile is chosen.
+
+#### Scenario: Firebase profile chosen
+- **GIVEN** `emulate.profile` is `firebase` and `emulate.firebase.project_id` is `demo-idpify`
+- **WHEN** the configuration is loaded and `/test/token` issues tokens for `alice` and `web`
+- **THEN** loading succeeds and the ID token's `iss` is `https://securetoken.google.com/demo-idpify`
+
+#### Scenario: Missing project ID
+- **WHEN** `emulate.profile` is `firebase` and `emulate.firebase.project_id` is missing or empty
+- **THEN** loading fails naming `emulate.firebase.project_id`
+
+#### Scenario: Malformed project ID
+- **WHEN** `emulate.firebase.project_id` is `demo`, `Demo-idpify`, `1demo-idpify`, `demo-idpify-`, `demo_idpify`, `static` or `account`, with `emulate.profile` `firebase` or `none`
+- **THEN** loading fails naming `emulate.firebase.project_id`
+
+#### Scenario: Invalid issuer setting
+- **WHEN** `emulate.firebase.issuer` is `firebase`
+- **THEN** loading fails naming `emulate.firebase.issuer`
+
+### Requirement: Firebase issuer and audience
+With the Firebase profile, the OIDC issuer SHALL be `https://securetoken.google.com/{project_id}`, or `{issuer}/{project_id}` with `emulate.firebase.issuer` `local`, in every token the server issues, and every ID token's `aud` SHALL be the project ID, whichever client asked for it. Access tokens keep the client as audience. The server's own endpoints MUST refuse an access token with any other issuer.
+
+#### Scenario: Project as audience
+- **GIVEN** the Firebase profile with project `demo-idpify` and two clients `web` and `spa`
+- **WHEN** `alice` completes the code flow with each client with `scope=openid`
+- **THEN** both ID tokens have `aud` `demo-idpify` and `iss` `https://securetoken.google.com/demo-idpify`, and the access tokens have `aud` `web` and `spa`
+
+#### Scenario: Local issuer (Firebase)
+- **GIVEN** the Firebase profile with project `demo-idpify` and `emulate.firebase.issuer` `local`
+- **WHEN** `/test/token` issues tokens for `alice` and `web`
+- **THEN** the ID token's `iss` is `{issuer}/demo-idpify`
+
+#### Scenario: Access token with another issuer
+- **GIVEN** the Firebase profile with project `demo-idpify`
+- **WHEN** `/userinfo` receives an access token signed by the server's current key whose `iss` is the configured issuer
+- **THEN** the response is 401 with `WWW-Authenticate` naming `invalid_token`
+
+#### Scenario: Wrong audience fault still applies
+- **GIVEN** the Firebase profile and client `web` with fault `wrong_audience`
+- **WHEN** `/test/token` issues tokens for `alice` and `web`
+- **THEN** the ID token's `aud` is not `demo-idpify`
+
+### Requirement: Firebase claims
+With the Firebase profile, ID tokens SHALL carry `sub` and `user_id` equal to the user ID, `auth_time`, `email` and `email_verified` `true` when the user has an email, `name` when the user has one, whatever the scope, and a `firebase` object with `identities` (`{"email": [email]}`, or empty without an email), `sign_in_provider` `password`, and `sign_in_second_factor` `totp` after a TOTP sign-in. Members of a custom claim `firebase` MUST replace these defaults.
+
+#### Scenario: Claims after a password sign-in
+- **GIVEN** the Firebase profile and `alice` with ID `alice`, email `alice@example.com` and name `Alice Liddell`
+- **WHEN** `/test/token` issues tokens for `alice` and `web` with `scope=openid`
+- **THEN** the ID token has `sub` `alice`, `user_id` `alice`, `email` `alice@example.com`, `email_verified` `true`, `name` `Alice Liddell`, `firebase.identities.email` `["alice@example.com"]` and `firebase.sign_in_provider` `password`, and no `firebase.sign_in_second_factor`
+
+#### Scenario: TOTP second factor
+- **GIVEN** the Firebase profile and `alice` with TOTP enrolled
+- **WHEN** `alice` signs in with password and TOTP in the code flow
+- **THEN** the ID token's `firebase.sign_in_second_factor` is `totp`
+
+#### Scenario: Custom firebase claim
+- **GIVEN** the Firebase profile and `alice` with the custom claim `firebase` `{"sign_in_provider": "google.com", "identities": {"google.com": ["1234567890"]}}`
+- **WHEN** `alice` gets an ID token
+- **THEN** `firebase.sign_in_provider` is `google.com` and `firebase.identities` is `{"google.com": ["1234567890"]}`
+
+#### Scenario: User without email
+- **GIVEN** the Firebase profile and a user without an email address
+- **WHEN** the user gets an ID token
+- **THEN** it has no `email` or `email_verified` and `firebase.identities` is `{}`
+
+### Requirement: Firebase key and discovery paths
+With the Firebase profile, the server SHALL serve at `/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com` a JSON object mapping each published key ID to its PEM X.509 certificate, at `/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com` the JWKS, and at `/{project_id}/.well-known/openid-configuration` a discovery document with the profile's issuer and that JWKS URL. Without the profile these paths MUST be 404.
+
+#### Scenario: Keys verify the ID token
+- **GIVEN** the Firebase profile with project `demo-idpify`
+- **WHEN** an ID token for `alice` is checked against the key whose ID is its `kid` in the certificate map, and in the JWKS
+- **THEN** both verify the signature
+
+#### Scenario: Discovery for the project
+- **GIVEN** the Firebase profile with project `demo-idpify`
+- **WHEN** `/demo-idpify/.well-known/openid-configuration` is requested
+- **THEN** the response is 200 with `issuer` `https://securetoken.google.com/demo-idpify` and `jwks_uri` `{issuer}/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`
+
+#### Scenario: Other project or no profile
+- **GIVEN** the Firebase profile with project `demo-idpify`, and a second server without an `emulate` block
+- **WHEN** `/other-project/.well-known/openid-configuration` is requested from the first, and the certificate map from the second
+- **THEN** both responses are 404
+
+### Requirement: Firebase tokens from IdPify's flows
+With the Firebase profile, the test API, the code flow, the password grant and the refresh grant SHALL issue Firebase-shaped ID tokens. A refresh SHALL keep `auth_time` from the original sign-in. A sign-in that fails (wrong password, missing second factor, disabled user) MUST NOT yield a token.
+
+#### Scenario: Refresh keeps auth_time
+- **GIVEN** the Firebase profile and tokens for `alice` from the code flow
+- **WHEN** `web` uses the refresh token a minute later
+- **THEN** the new ID token has the same `auth_time` and `sub` as the first, a later `iat`, and `aud` the project ID
+
+#### Scenario: Password grant
+- **GIVEN** the Firebase profile with the password grant enabled for `web`
+- **WHEN** `web` requests tokens for `alice` with her password, and then with a wrong password
+- **THEN** the first response has an ID token with `firebase.sign_in_provider` `password`, and the second is 400 with `invalid_grant` and no token
+
+### Requirement: Firebase profile fault
+A client SHALL accept the fault `firebase_wrong_project`, which makes its ID tokens' `aud` and `iss` name the project `wrong-project-id` instead of the configured one, still signed by the server's key. Loading and the admin form MUST refuse it, naming the fault and `firebase`, unless the Firebase profile is chosen.
+
+#### Scenario: Token from another project
+- **GIVEN** the Firebase profile with project `demo-idpify` and client `web` with fault `firebase_wrong_project`
+- **WHEN** `/test/token` issues tokens for `alice` and `web`
+- **THEN** the ID token's `aud` is `wrong-project-id`, its `iss` is `https://securetoken.google.com/wrong-project-id`, and its signature verifies
+
+#### Scenario: Firebase fault without the profile
+- **WHEN** a client in the configuration has fault `firebase_wrong_project` and `emulate.profile` is `google`
+- **THEN** loading fails with a message naming `firebase_wrong_project` and `firebase`
+
+### Requirement: Firebase profile on the overview
+With the Firebase profile, the admin overview SHALL show "Firebase Authentication" as the emulation profile and list the project ID, the issuer, the certificate map URL and the JWKS URL as plain text without logos or branding.
+
+#### Scenario: Overview rows (Firebase)
+- **GIVEN** the Firebase profile with project `demo-idpify`
+- **WHEN** an administrator opens `/admin`
+- **THEN** the Instance card shows "Emulation profile" "Firebase Authentication" and the OpenID Connect card lists `demo-idpify` and `https://securetoken.google.com/demo-idpify`
+
+#### Scenario: Not an administrator (Firebase)
+- **GIVEN** the Firebase profile and a signed-in user who is not an administrator
+- **WHEN** they request `/admin`
+- **THEN** the response is 403 and does not name the profile
+
+### Requirement: Identity Toolkit settings
+The configuration SHALL accept the optional settings `emulate.firebase.toolkit_client`, naming a client in the configuration's `clients`, and `emulate.firebase.api_key`, one or more letters, digits, `-` or `_`. A client named there MUST NOT ask for consent. Loading MUST fail naming the setting otherwise, whether or not the Firebase profile is chosen.
+
+#### Scenario: Toolkit settings accepted
+- **GIVEN** `emulate.profile` is `firebase`, project `demo-idpify`, client `web` in `clients`, `emulate.firebase.toolkit_client` `web` and `emulate.firebase.api_key` `test-key`
+- **WHEN** the configuration is loaded
+- **THEN** loading succeeds
+
+#### Scenario: Invalid toolkit settings
+- **WHEN** `emulate.firebase.toolkit_client` names no client in `clients`, names a client that asks for consent, or `emulate.firebase.api_key` is `bad key`, with `emulate.profile` `firebase` or `none`
+- **THEN** loading fails naming that setting
+
+### Requirement: Identity Toolkit paths
+With the Firebase profile and a toolkit client, the server SHALL answer `POST` at `/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword`, `…/v1/accounts:lookup`, `…/v2/accounts/mfaSignIn:finalize` and `/securetoken.googleapis.com/v1/token`. Without the profile, or without a toolkit client, these paths MUST answer 404. A toolkit client deleted after loading MUST make them answer 400 `CONFIGURATION_NOT_FOUND`.
+
+#### Scenario: Paths without a toolkit client
+- **GIVEN** the Firebase profile with project `demo-idpify` and no `emulate.firebase.toolkit_client`, and a second server without an `emulate` block
+- **WHEN** a valid sign-in is posted to `/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword` on each, and any body to `/identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:finalize`
+- **THEN** all four answer 404
+
+#### Scenario: Toolkit client deleted
+- **GIVEN** the Firebase profile with toolkit client `web`, which an administrator then deletes
+- **WHEN** a valid sign-in for `alice` is posted to the sign-in path
+- **THEN** the response is 400 with `error.message` `CONFIGURATION_NOT_FOUND` and no token
+
+### Requirement: Identity Toolkit API key
+With `emulate.firebase.api_key` set, a toolkit request whose `key` query parameter is missing or different MUST be answered 400 with `error.message` `API key not valid. Please pass a valid API key.` and `error.status` `INVALID_ARGUMENT`, before its body is read. Without the setting, any `key`, or none, SHALL be accepted.
+
+#### Scenario: Wrong or missing key
+- **GIVEN** the Firebase profile with toolkit client `web` and `api_key` `test-key`
+- **WHEN** `alice`'s correct email and password are posted to the sign-in path with `?key=other`, and again without `key`
+- **THEN** both answer 400 with `error.message` `API key not valid. Please pass a valid API key.` and no `idToken`
+
+#### Scenario: Any key without the setting
+- **GIVEN** the Firebase profile with toolkit client `web` and no `api_key`
+- **WHEN** `alice`'s correct email and password are posted to the sign-in path with `?key=anything`
+- **THEN** the response is 200 with an `idToken`
+
+### Requirement: Sign-in with email and password
+The sign-in path SHALL take a JSON `email` (compared without case) and `password` of an enabled user and answer 200 with `idToken`, `refreshToken`, `expiresIn` (seconds, a string), `localId`, `email`, `displayName` and `registered` `true`. The ID token SHALL be issued to the toolkit client with `amr` `["pwd"]` and its fault applied. An unknown email or wrong password MUST give `INVALID_LOGIN_CREDENTIALS`, a disabled user `USER_DISABLED`.
+
+#### Scenario: Sign-in
+- **GIVEN** the Firebase profile with project `demo-idpify` and toolkit client `web`, and `alice` with email `alice@example.com` and name `Alice Liddell`
+- **WHEN** `{"email":"Alice@Example.com","password":"<alice's password>","returnSecureToken":true}` is posted to the sign-in path
+- **THEN** the response is 200 with `localId` `alice`, `email` `alice@example.com`, `displayName` `Alice Liddell`, `registered` `true`, a `refreshToken`, and an `idToken` with `aud` `demo-idpify`, `iss` `https://securetoken.google.com/demo-idpify`, `firebase.sign_in_provider` `password` and `amr` `["pwd"]`, signed by a key of the certificate map
+
+#### Scenario: Wrong credentials
+- **GIVEN** the Firebase profile with toolkit client `web`
+- **WHEN** `alice`'s email is posted with a wrong password, an unknown email is posted, and a user without a password is posted with any password
+- **THEN** each answers 400 with `error.message` `INVALID_LOGIN_CREDENTIALS` and no `idToken`
+
+#### Scenario: Disabled user
+- **GIVEN** the Firebase profile with toolkit client `web`, and `alice` disabled
+- **WHEN** her correct email and password are posted to the sign-in path
+- **THEN** the response is 400 with `error.message` `USER_DISABLED` and no `idToken`
+
+#### Scenario: Toolkit client's fault applies
+- **GIVEN** the Firebase profile with toolkit client `web` whose fault is `firebase_wrong_project`
+- **WHEN** `alice` signs in at the sign-in path
+- **THEN** the `idToken` has `aud` `wrong-project-id` and its signature verifies
+
+#### Scenario: Tenant or malformed request
+- **GIVEN** the Firebase profile with toolkit client `web`
+- **WHEN** the sign-in path gets a body with `tenantId`, a body without `email`, and a body that is not a JSON object
+- **THEN** they answer 400 with `error.message` `UNSUPPORTED_TENANT_OPERATION`, `INVALID_EMAIL` and `INVALID_ARGUMENT` respectively, and no token
+
+### Requirement: Second factor at sign-in
+A correct password for a sign-in that would need a second factor (as for the password grant) MUST NOT yield tokens. When the user has TOTP, the answer SHALL be 200 with `localId`, `email`, a `mfaPendingCredential` and `mfaInfo` holding one entry with a stable `mfaEnrollmentId`, `displayName`, `enrolledAt` (RFC 3339) when known and an empty `totpInfo`, and no `factorId`; otherwise 400 `OPERATION_NOT_ALLOWED` saying a second factor is needed.
+
+#### Scenario: User with TOTP under an optional policy
+- **GIVEN** the Firebase profile with toolkit client `web`, whose MFA is optional, and `alice` with TOTP enrolled
+- **WHEN** her correct email and password are posted to the sign-in path twice
+- **THEN** both responses are 200 with a `mfaPendingCredential`, `mfaInfo[0].totpInfo` equal to `{}`, the same `mfaInfo[0].mfaEnrollmentId` both times, an `enrolledAt` that parses as RFC 3339, no `factorId`, no `idToken` or `refreshToken`, and `alice`'s last sign-in time unchanged
+
+#### Scenario: Second factor required without TOTP
+- **GIVEN** the Firebase profile with toolkit client `web`, whose MFA is required, and `bob` without TOTP
+- **WHEN** his correct email and password are posted to the sign-in path
+- **THEN** the response is 400 with `error.message` starting `OPERATION_NOT_ALLOWED : ` and no token
+
+### Requirement: Completing a TOTP second factor
+The finalize path SHALL take a JSON `mfaPendingCredential` from the sign-in path, the `mfaEnrollmentId` of its `mfaInfo` and `totpVerificationInfo.verificationCode`, and answer 200 with only `idToken` and `refreshToken`. The ID token SHALL have `amr` `["pwd","otp","mfa"]` and `firebase.sign_in_second_factor` `totp`. A pending credential MUST complete at most one sign-in, within 10 minutes, and a TOTP code MUST NOT be accepted twice.
+
+#### Scenario: Sign-in finished with TOTP
+- **GIVEN** the Firebase profile with toolkit client `web`, `alice` with TOTP seed `JBSWY3DPEHPK3PXP`, and the `mfaPendingCredential` and `mfaInfo[0].mfaEnrollmentId` from her sign-in at the sign-in path
+- **WHEN** they are posted to the finalize path with `totpVerificationInfo.verificationCode` the current code, and the `refreshToken` received is then posted to the Secure Token path
+- **THEN** the finalize answer is 200 with exactly `idToken` and `refreshToken`; the ID token has `aud` `demo-idpify`, `amr` `["pwd","otp","mfa"]`, `firebase.sign_in_provider` `password`, `firebase.sign_in_second_factor` `totp` and `firebase.second_factor_identifier` the enrollment ID; `alice`'s last sign-in time is set; the refreshed ID token keeps `amr` and both second-factor claims
+
+#### Scenario: Wrong or reused code
+- **GIVEN** a pending credential from `alice`'s sign-in, and a code already accepted for `alice` in the current time step
+- **WHEN** the finalize path gets a wrong code, then the already accepted code, then a code of the next time step, each with that pending credential
+- **THEN** the first two answer 400 with `error.message` `INVALID_CODE` and no token, and the third answers 200 with an `idToken`
+
+#### Scenario: Invalid pending credential
+- **GIVEN** the Firebase profile with toolkit client `web` and `alice` with TOTP
+- **WHEN** the finalize path gets a valid code with no `mfaPendingCredential`, with an unknown one, with one that already completed a sign-in, and with one issued 11 minutes earlier
+- **THEN** they answer 400 with `error.message` `MISSING_MFA_PENDING_CREDENTIAL`, then `INVALID_MFA_PENDING_CREDENTIAL` for the other three, and no token
+
+#### Scenario: Enrollment ID missing or wrong
+- **GIVEN** a pending credential from `alice`'s sign-in
+- **WHEN** the finalize path gets it with a valid code and no `mfaEnrollmentId`, and with the enrollment ID of `bob`'s TOTP
+- **THEN** they answer 400 with `error.message` `MISSING_MFA_ENROLLMENT_ID` and `MFA_ENROLLMENT_NOT_FOUND` respectively, and the pending credential still completes a sign-in with the right ID
+
+#### Scenario: User disabled before the second factor
+- **GIVEN** a pending credential from `alice`'s sign-in, after which `alice` is disabled
+- **WHEN** it is posted to the finalize path with a valid code
+- **THEN** the response is 400 with `error.message` `USER_DISABLED` and no token
+
+### Requirement: Account lookup
+The lookup path SHALL take a JSON `idToken` issued by this server under the profile, verified with its published keys, issuer and project and unexpired, and answer 200 with `users` holding that user's `localId`, `email`, `emailVerified`, `displayName`, `providerUserInfo` (one `password` entry) and, when known, `createdAt` and `lastLoginAt`. Any other token MUST give `INVALID_ID_TOKEN`, a deleted user `USER_NOT_FOUND`, a disabled one `USER_DISABLED`.
+
+#### Scenario: Lookup after sign-in
+- **GIVEN** the Firebase profile with toolkit client `web`, and an `idToken` from `alice`'s sign-in at the sign-in path
+- **WHEN** `{"idToken":"<that token>"}` is posted to the lookup path
+- **THEN** the response is 200 with `users[0].localId` `alice`, `users[0].email` `alice@example.com`, `users[0].emailVerified` `true`, `users[0].providerUserInfo[0].providerId` `password` and a `lastLoginAt` no earlier than the sign-in
+
+#### Scenario: Invalid ID tokens
+- **GIVEN** the Firebase profile with toolkit client `web`
+- **WHEN** the lookup path gets an ID token with a broken signature, an expired one, one from the `firebase_wrong_project` fault, an access token, and a garbage string
+- **THEN** each answers 400 with `error.message` `INVALID_ID_TOKEN`
+
+#### Scenario: User deleted or disabled
+- **GIVEN** `idToken`s from sign-ins of `alice` and `bob`, after which `alice` is deleted and `bob` disabled
+- **WHEN** each is posted to the lookup path
+- **THEN** they answer 400 with `error.message` `USER_NOT_FOUND` and `USER_DISABLED` respectively
+
+### Requirement: Secure Token refresh
+The Secure Token path SHALL take `grant_type` `refresh_token` and a `refresh_token` from the sign-in path, as a form or JSON, and answer 200 with a new ID token in `id_token` and `access_token`, `expires_in`, `token_type` `Bearer`, the same `refresh_token`, `user_id` and `project_id`. The ID token SHALL keep `auth_time`. Other refresh tokens MUST give `INVALID_REFRESH_TOKEN`, and toolkit refresh tokens MUST NOT work at the token endpoint.
+
+#### Scenario: Refresh
+- **GIVEN** the Firebase profile with project `demo-idpify` and toolkit client `web`, and a `refreshToken` from `alice`'s sign-in a minute ago
+- **WHEN** `grant_type=refresh_token&refresh_token=<it>` is posted as a form to the Secure Token path, and the same refresh token again as JSON
+- **THEN** both answer 200 with `user_id` `alice`, `project_id` `demo-idpify`, `token_type` `Bearer`, `refresh_token` equal to the one sent, and an `id_token` equal to `access_token` with the first sign-in's `auth_time`, a later `iat` and `aud` `demo-idpify`
+
+#### Scenario: Refresh refused
+- **GIVEN** the Firebase profile with toolkit client `web`
+- **WHEN** the Secure Token path gets an unknown refresh token, a refresh token issued at the token endpoint to `web`, no `refresh_token`, and `grant_type=authorization_code`
+- **THEN** they answer 400 with `error.message` `INVALID_REFRESH_TOKEN`, `INVALID_REFRESH_TOKEN`, `MISSING_REFRESH_TOKEN` and `INVALID_GRANT_TYPE` respectively
+
+#### Scenario: User disabled or deleted after sign-in
+- **GIVEN** refresh tokens from sign-ins of `alice` and `bob`, after which `alice` is disabled and `bob` deleted
+- **WHEN** each is posted to the Secure Token path
+- **THEN** they answer 400 with `error.message` `USER_DISABLED` and `USER_NOT_FOUND` respectively
+
+#### Scenario: Toolkit refresh token at the token endpoint
+- **GIVEN** a `refreshToken` from `alice`'s sign-in at the sign-in path, with `web` a confidential client
+- **WHEN** `web` posts it to `/token` with `grant_type=refresh_token` and its secret
+- **THEN** the response is 400 `invalid_grant`, and the refresh token still works at the Secure Token path
+
+### Requirement: Identity Toolkit error shape
+Every toolkit error SHALL be JSON `{"error": {"code": <status>, "message": <message>, "errors": [{"message": <message>, "domain": "global", "reason": "invalid"}]}}`, where the message is a Firebase error code, optionally followed by ` : ` and a description. A request with another method than `POST` MUST be answered 405.
+
+#### Scenario: Error body (Firebase)
+- **GIVEN** the Firebase profile with toolkit client `web`
+- **WHEN** `alice`'s email is posted to the sign-in path with a wrong password, and a `GET` is sent to the lookup path
+- **THEN** the first answers 400 with JSON whose `error.code` is 400, `error.message` and `error.errors[0].message` are `INVALID_LOGIN_CREDENTIALS` and `error.errors[0].domain` is `global`; the second answers 405
+
+### Requirement: Identity Toolkit from browser apps
+The toolkit paths SHALL answer cross-origin requests and preflights from an allowed origin of the toolkit client with `Access-Control-Allow-Origin` set to it, the requested headers allowed in preflights, and never `Access-Control-Allow-Credentials`. A request whose `Origin` the toolkit client does not allow MUST be answered 403 without CORS headers before its body is read; one without `Origin` SHALL be processed as usual.
+
+#### Scenario: Sign-in from the app's origin
+- **GIVEN** the Firebase profile with toolkit client `spa`, whose redirect URI is `https://app.test/callback`
+- **WHEN** `OPTIONS` on the sign-in path carries `Origin: https://app.test`, `Access-Control-Request-Method: POST` and `Access-Control-Request-Headers: content-type, x-client-version, x-firebase-gmpid`, and `alice` then signs in there with the same `Origin`
+- **THEN** the preflight answers 204 and the sign-in 200, both with `Access-Control-Allow-Origin: https://app.test`; the preflight allows the three headers, and neither has `Access-Control-Allow-Credentials`
+
+#### Scenario: Origin not allowed
+- **GIVEN** the Firebase profile with toolkit client `spa`, whose redirect URI is `https://app.test/callback`
+- **WHEN** `alice`'s correct email and password are posted to the sign-in path with `Origin: https://evil.test`, and the preflight is sent with that origin
+- **THEN** both answer 403 with no `Access-Control-Allow-Origin`, the sign-in has no `idToken`, and `alice`'s last sign-in time is unchanged
+
+### Requirement: Toolkit refresh tokens end with their user
+A refresh token from the sign-in path of a user who was disabled or deleted MUST NOT work again at the Secure Token path when the user is enabled again: it SHALL answer 400 with `error.message` `TOKEN_EXPIRED`. While the user is disabled or deleted the answers `USER_DISABLED` and `USER_NOT_FOUND` stay.
+
+#### Scenario: Disabled, then enabled again (Firebase)
+- **GIVEN** the Firebase profile with toolkit client `web` and a `refreshToken` from `alice`'s sign-in
+- **WHEN** an administrator disables `alice`, the refresh token is posted to the Secure Token path, `alice` is enabled again, and it is posted again
+- **THEN** the first answer is 400 `USER_DISABLED` and the second 400 `TOKEN_EXPIRED`
+
+#### Scenario: Another user's token keeps working
+- **GIVEN** the Firebase profile with toolkit client `web` and `refreshToken`s from sign-ins of `alice` and `bob`
+- **WHEN** an administrator disables and enables `alice`, and `bob`'s refresh token is posted to the Secure Token path
+- **THEN** the response is 200
+
+### Requirement: A finalize code is used once also under concurrency
+The finalize path MUST accept a TOTP code only when recording its time period succeeds and that period is later than the last one recorded for the user at that moment, so two finalize requests with the same code at the same time SHALL NOT both complete a sign-in.
+
+#### Scenario: Same code at the finalize path twice at once
+- **GIVEN** the Firebase profile with toolkit client `web`, and two pending credentials from two sign-ins of `alice`, who has TOTP
+- **WHEN** both are posted to the finalize path with the same current code, the second arriving after the first has checked the code but before it recorded it
+- **THEN** exactly one answers 200 with an `idToken`, and the other answers 400 with `error.message` `INVALID_CODE` and no token
+
+#### Scenario: Next code after a concurrent refusal
+- **GIVEN** the pending credential refused in the previous scenario
+- **WHEN** it is posted with the code of the next time step
+- **THEN** the answer is 200 with an `idToken`

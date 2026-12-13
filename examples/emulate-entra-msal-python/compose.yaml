@@ -1,0 +1,43 @@
+# IdPify with the Entra ID profile on https://idp (port 443, as MSAL's
+# password flow needs), and the app: MSAL for Python in a Python container
+# that trusts IdPify's certificate. run.sh makes the certificate and sets
+# CERTS_DIR; start with: sh run.sh
+services:
+  idp:
+    # run.sh sets IDPIFY_IMAGE to test another build.
+    image: ${IDPIFY_IMAGE:-ghcr.io/mortenskou/idpify:1.0.0}
+    volumes:
+      - ./config.json:/idp/config.json:ro
+      - ${CERTS_DIR:?run.sh sets CERTS_DIR}:/certs:ro
+    environment:
+      IDP_ADMIN_PASSWORD: ${IDP_ADMIN_PASSWORD}
+      IDP_CLIENT_SECRET: ${IDP_CLIENT_SECRET}
+      IDP_API_A_SECRET: ${IDP_API_A_SECRET}
+      IDP_API_B_SECRET: ${IDP_API_B_SECRET}
+      IDP_TEST_API_KEY: ${IDP_TEST_API_KEY}
+      IDP_TLS_CERT: /certs/tls.crt
+      IDP_TLS_KEY: /certs/tls.key
+    # Only the host reaches the test IdP.
+    ports:
+      - 127.0.0.1:8443:443
+
+  app:
+    image: python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+    profiles:
+      - test
+    depends_on:
+      - idp
+    volumes:
+      - ./requirements.txt:/app/requirements.txt:ro
+      - ./app.py:/app/app.py:ro
+      - ${CERTS_DIR:?run.sh sets CERTS_DIR}:/certs:ro
+    environment:
+      IDP_URL: https://idp
+      IDP_CLIENT_SECRET: ${IDP_CLIENT_SECRET}
+      IDP_API_A_SECRET: ${IDP_API_A_SECRET}
+      # MSAL uses requests, which trusts this certificate.
+      REQUESTS_CA_BUNDLE: /certs/tls.crt
+    entrypoint:
+      - /bin/sh
+      - -c
+      - python -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet --require-hashes -r /app/requirements.txt && /tmp/venv/bin/python /app/app.py

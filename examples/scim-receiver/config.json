@@ -1,0 +1,18 @@
+{
+  "issuer": "http://localhost:${IDP_PORT:-8080}",
+  "listen": "127.0.0.1:${IDP_PORT:-8080}",
+  "in_memory": true,
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "test_mode": {"api_key": "${IDP_TEST_API_KEY}"},
+  "users": [
+    {"id": "alice-1", "username": "alice", "password": "alice-pass", "email": "alice@example.test", "name": "Alice Example",
+     "groups": ["app-users"], "claims": {"department": "Sales"}},
+    {"id": "bob-1", "username": "bob", "password": "bob-pass", "email": "bob@example.test"}
+  ],
+  "provisioning": [
+    {"id": "app", "name": "Example app", "base_url": "http://localhost:${APP_PORT:-3000}/scim/v2", "token": "${SCIM_TOKEN}",
+     "scope_groups": ["app-users"], "provision_groups": true},
+    {"id": "app-wrong-token", "name": "Example app, wrong token", "base_url": "http://localhost:${APP_PORT:-3000}/scim/v2",
+     "token": "${SCIM_TOKEN}", "scope_groups": ["app-users"], "fault": "wrong_token"}
+  ]
+}

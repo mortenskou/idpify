@@ -1,0 +1,50 @@
+schema: spec-driven
+
+# Constraints that should guide every OpenSpec artifact. The full project
+# rules and internals are in CLAUDE.md; this is only what a proposal, spec,
+# design or task list must not get wrong.
+context: |
+  IdPify is a test identity provider (OIDC/OAuth 2.0 + SAML 2.0), not a production IdP.
+  Hard rules (see CLAUDE.md): Go standard library only, no third-party modules; one binary,
+  one config.json, state in one JSON file or in memory; strict CSP with no inline scripts
+  or styles; the config-file admin is authoritative.
+  All work is test-driven: a failing test is written and seen to fail before the code that
+  makes it pass. Security-relevant behaviour (CSRF, redirects, signature checks, XML parsing)
+  always gets a negative test.
+  Hand-written crypto and formats are checked against an independent implementation or
+  published vectors, never only round-tripped against our own code.
+  Fault injection (Client.Fault, ServiceProvider.Fault) must keep working when token or
+  response code changes.
+
+rules:
+  proposal:
+    - State what is out of scope.
+    - Say whether config.json, the stored JSON format, an endpoint or a cookie changes, and whether existing data keeps working.
+    - Call out any security-relevant surface the change touches.
+  specs:
+    - Put requirements in the existing capability that covers the topic (sign-in, sessions-and-logout, oidc, oauth-clients, decoupled-flows, saml, emulation-profiles, signing-keys, fault-injection, provisioning, web-ui, operation, release); add a capability only for a topic none of them covers.
+    - Give a new scenario a name that is unique in its capability.
+    - Write every scenario as GIVEN / WHEN / THEN with observable outcomes (HTTP status, redirect target, claim or attribute value, stored state), so each scenario maps to one test.
+    - Give every requirement at least one failure scenario (invalid input, missing CSRF token, wrong key, replay, unauthorised caller) next to the success scenario.
+    - Describe behaviour, not implementation; no function or file names in requirements.
+  design:
+    - Include a "Test strategy" section that names the test level for each requirement (unit in the package, end-to-end in internal/server, independent vector or cross-check) and the first failing test to write.
+    - Do not introduce a dependency; if something is missing from the standard library, design the small piece.
+  tasks:
+    - Order tasks test-first. For each behaviour, one task writes the failing test and names the scenario it covers, and the next task makes it pass. Never put implementation before its test.
+    - Keep each red/green pair small enough to finish in one sitting.
+    - End with a verification task that runs go vet ./..., gofmt -l ., go test -race -count=1 ./... and, when SAML, QR or crypto code changed, sh tools/crosscheck/run.sh.
+    - Add a task to update the user docs (README.md and the page under docs/ that covers the topic) or CLAUDE.md when behaviour, configuration or endpoints change.
+
+operations:
+  apply:
+    guidance:
+      - "Red: write the test for the task, run it, and confirm it fails for the expected reason before touching production code. A test that passes immediately is a finding, not progress: report it."
+      - "Green: write the least code that makes the test pass. Run the package's tests, then go vet."
+      - "Refactor only with the tests green, and rerun them afterwards."
+      - Do not weaken or delete an existing test to get to green; if a test is wrong, say so and fix the test as its own step.
+      - If a bug turns up that the change did not set out to fix, write a failing test that reproduces it and report it rather than fixing it silently.
+      - Mark a task done only after its tests pass.
+  archive:
+    guidance:
+      - Before archiving, confirm go test -race -count=1 ./... passes and that every scenario in the change's specs has a test.

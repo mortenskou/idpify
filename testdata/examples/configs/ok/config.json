@@ -1,0 +1,5 @@
+{
+  "issuer": "http://localhost:${IDP_PORT:-8080}",
+  "in_memory": true,
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"}
+}

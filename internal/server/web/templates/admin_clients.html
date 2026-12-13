@@ -1,0 +1,27 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <h1 class="ma-page-title">OIDC clients</h1>
+  <p class="ma-page-desc">Applications that sign users in with OpenID Connect.</p>
+</div><div class="ma-page-actions"><a class="ma-btn ma-btn--primary" href="/admin/clients/new">{{icon "plus" 18}}New client</a></div></div>
+{{end}}
+{{define "content"}}
+<div class="ma-table-wrap">
+{{if .D}}
+<div class="ma-table-scroll"><table class="ma-table">
+<thead><tr><th scope="col">Client</th><th scope="col">Type</th><th scope="col">Redirect URIs</th><th scope="col">Second factor</th><th scope="col">Fault</th></tr></thead>
+<tbody>
+{{range .D}}
+<tr>
+  <td><div class="ma-cell-primary"><a href="/admin/clients/{{.ID}}">{{or .Name .ID}}</a></div><div class="ma-cell-mono">{{.ID}}</div></td>
+  <td><div class="app-inline">{{if .Public}}Public (PKCE){{else}}Confidential{{end}}{{if .Registration}}<span class="ma-badge">Registered</span>{{end}}</div></td>
+  <td class="ma-cell-secondary">{{range .RedirectURIs}}<div>{{.}}</div>{{end}}</td>
+  <td>{{.MFA}}</td>
+  <td>{{if .Fault}}<span class="ma-badge ma-badge--warning"><span class="ma-badge-dot"></span>{{.Fault}}</span>{{else}}<span class="app-muted">—</span>{{end}}</td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{else}}
+<div class="ma-empty"><span class="ma-empty-icon">{{icon "inbox" 24}}</span><h2 class="ma-empty-title">No clients yet</h2><p class="ma-empty-desc">Applications that use OpenID Connect appear here. Create the first one to get its client ID and secret.</p><div class="ma-empty-action"><a class="ma-btn ma-btn--secondary" href="/admin/clients/new">Create client</a></div></div>
+{{end}}
+</div>
+{{end}}

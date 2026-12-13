@@ -1,0 +1,100 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <nav class="ma-crumbs" aria-label="Breadcrumb"><a href="/admin/clients">OIDC clients</a>{{icon "chevronRight" 14}}<span aria-current="page">{{.Title}}</span></nav>
+  <h1 class="ma-page-title">{{.Title}}</h1>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="app-grid app-grid--form">
+<form method="post" class="ma-card" action="{{if .D.IsNew}}/admin/clients/new{{else}}/admin/clients/{{.D.C.ID}}{{end}}">
+  <div class="ma-card-body app-stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="app-two">
+      <div class="ma-field"><label class="ma-label" for="client_id">Client ID</label><input class="ma-input" id="client_id" name="client_id" value="{{.D.C.ID}}" {{if not .D.IsNew}}readonly{{end}} required spellcheck="false" autocapitalize="none"></div>
+      <div class="ma-field"><label class="ma-label" for="name">Display name</label><input class="ma-input" id="name" name="name" value="{{.D.C.Name}}"></div>
+    </div>
+    <div class="ma-field"><label class="ma-label" for="redirect_uris">Redirect URIs</label><textarea class="ma-input app-textarea" id="redirect_uris" name="redirect_uris" rows="3" required spellcheck="false" placeholder="http://localhost:3000/callback">{{lines .D.C.RedirectURIs}}</textarea><span class="ma-hint">One per line. Matched exactly.</span></div>
+    <div class="ma-field"><label class="ma-label" for="post_logout_redirect_uris">Post-logout redirect URIs</label><textarea class="ma-input app-textarea" id="post_logout_redirect_uris" name="post_logout_redirect_uris" rows="2" spellcheck="false">{{lines .D.C.PostLogoutRedirectURIs}}</textarea><span class="ma-hint">One per line.</span></div>
+    <div class="ma-field"><label class="ma-label" for="allowed_origins">Allowed origins</label><textarea class="ma-input app-textarea" id="allowed_origins" name="allowed_origins" rows="2" spellcheck="false" autocapitalize="none" placeholder="http://localhost:5173">{{lines .D.C.AllowedOrigins}}</textarea><span class="ma-hint">Origins whose JavaScript may call the token endpoint and userinfo, besides the origins of the redirect URIs. One per line. Example: http://localhost:5173</span></div>
+    {{template "check" dict "Name" "allow_any_origin" "Checked" .D.C.AllowAnyOrigin "Label" "Allow any origin" "Desc" "For quick local tests. Any web page can then call this client's token endpoint and userinfo."}}
+    <div class="ma-field"><label class="ma-label" for="backchannel_logout_uri">Back-channel logout URI</label><input class="ma-input" type="url" id="backchannel_logout_uri" name="backchannel_logout_uri" value="{{.D.C.BackchannelLogoutURI}}" spellcheck="false" autocapitalize="none" placeholder="http://localhost:3000/backchannel-logout"><span class="ma-hint">Receives a signed logout token when a session that used this client ends. Leave empty for none.</span></div>
+    {{template "check" dict "Name" "backchannel_logout_session_required" "Checked" .D.C.BackchannelLogoutSessionRequired "Label" "Logout token must include sid" "Desc" "Stored and returned for the app. Logout tokens always carry sid."}}
+    <div class="ma-field"><label class="ma-label" for="frontchannel_logout_uri">Front-channel logout URI</label><input class="ma-input" type="url" id="frontchannel_logout_uri" name="frontchannel_logout_uri" value="{{.D.C.FrontchannelLogoutURI}}" spellcheck="false" autocapitalize="none" placeholder="http://localhost:3000/frontchannel-logout"><span class="ma-hint">Loaded in a hidden frame on the signed-out page when a session that used this client ends. Plain host name or IP address only. Leave empty for none.</span></div>
+    {{template "check" dict "Name" "frontchannel_logout_session_required" "Checked" .D.C.FrontchannelLogoutSessionRequired "Label" "Send iss and sid to the front-channel URI" "Desc" "Adds the issuer and the session ID to the frame's URL, so the app can tell which session ended."}}
+    <div class="ma-field"><label class="ma-label" for="type">Client type</label>
+      <div class="ma-input-wrap ma-select"><select class="ma-input" id="type" name="type">{{range .D.ClientTypes}}<option value="{{.Value}}" {{if eq .Value $.D.Type}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+      <span class="ma-hint">Public clients have no secret and must use PKCE (SPAs, mobile and CLI apps). Private key JWT clients have no secret either: they sign a <code>client_assertion</code> with a key from Public keys.</span></div>
+    <div class="ma-field"><label class="ma-label" for="jwks">Public keys (JWK set)</label><textarea class="ma-input app-textarea" id="jwks" name="jwks" rows="4" spellcheck="false" autocapitalize="none" placeholder='{"keys": [{"kty": "RSA", "kid": "key-1", "n": "…", "e": "AQAB"}]}'>{{.D.JWKS}}</textarea><span class="ma-hint">The app's public signing keys: RSA of at least 2048 bits or EC P-256, each with a <code>kid</code>. Used for private key JWT and signed request objects. Never paste a private key.</span></div>
+    {{template "check" dict "Name" "require_signed_request_object" "Checked" .D.C.RequireSignedRequestObject "Label" "Require signed request objects" "Desc" "Authorization requests must come as a request object signed with one of the public keys."}}
+    {{template "check" dict "Name" "require_pushed_authorization_requests" "Checked" .D.C.RequirePushedAuthorizationRequests "Label" "Require pushed authorization requests" "Desc" "Authorization requests must be posted to the PAR endpoint first; the browser then brings only the request_uri."}}
+    {{template "check" dict "Name" "dpop_bound_access_tokens" "Checked" .D.C.DPoPBoundAccessTokens "Label" "Require DPoP" "Desc" "Token requests must carry a DPoP proof, so every access token is bound to the app's key. The authorization endpoint then issues no access tokens."}}
+    {{template "check" dict "Name" "dpop_nonce" "Checked" .D.C.DPoPNonce "Label" "Require DPoP nonces" "Desc" "DPoP proofs must carry a nonce from the DPoP-Nonce header; a proof without one gets use_dpop_nonce, to test the app's retry."}}
+    {{template "check" dict "Name" "consent" "Checked" .D.C.Consent "Label" "Ask users for consent" "Desc" "Users agree on a consent page before the app gets their data. They can withdraw it on their account page."}}
+    <div class="ma-field"><label class="ma-label" for="api_scopes">API scopes</label><input class="ma-input" id="api_scopes" name="api_scopes" value="{{join .D.C.APIScopes ", "}}" spellcheck="false" autocapitalize="none" placeholder="access_as_user"><span class="ma-hint">Makes this client an API. Other clients ask for <code>api://{{or .D.C.ID "client-id"}}/name</code> or <code>.default</code>. Separate with commas. Leave empty for none.</span></div>
+    {{template "check" dict "Name" "token_exchange" "Checked" .D.C.TokenExchange "Label" "May exchange tokens (on-behalf-of)" "Desc" "Swaps a user's access token for this client for one addressed to an API. Confidential clients only."}}
+    <fieldset class="app-fieldset">
+      <legend>Implicit grant and hybrid flows (deprecated)</legend>
+      <div class="ma-alert ma-alert--warning" role="note">{{icon "alert" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-text">Tokens in the browser's address bar can leak. Turn these on only to test apps that still use these flows; use the code flow with PKCE otherwise.</div></div></div>
+      {{template "check" dict "Name" "implicit_id_token" "Checked" .D.C.ImplicitIDToken "Label" "Allow ID tokens" "Desc" "Response types id_token, code id_token and code id_token token."}}
+      {{template "check" dict "Name" "implicit_access_token" "Checked" .D.C.ImplicitAccessToken "Label" "Allow access tokens" "Desc" "Response types id_token token, code token and code id_token token."}}
+    </fieldset>
+    <fieldset class="app-fieldset">
+      <legend>Backchannel authentication (CIBA)</legend>
+      <div class="ma-field"><label class="ma-label" for="backchannel_token_delivery_mode">Delivery mode</label>
+        <div class="ma-input-wrap ma-select"><select class="ma-input" id="backchannel_token_delivery_mode" name="backchannel_token_delivery_mode">{{range .D.DeliveryModes}}<option value="{{.Value}}" {{if eq .Value $.D.C.BackchannelTokenDeliveryMode}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+        <span class="ma-hint">How a confidential client learns that the user answered a sign-in request. Used when CIBA is turned on (<code>ciba.enabled</code>).</span></div>
+      <div class="ma-field"><label class="ma-label" for="backchannel_client_notification_endpoint">Notification endpoint</label><input class="ma-input" type="url" id="backchannel_client_notification_endpoint" name="backchannel_client_notification_endpoint" value="{{.D.C.BackchannelClientNotificationEndpoint}}" spellcheck="false" autocapitalize="none" placeholder="http://localhost:3000/ciba-callback"><span class="ma-hint">Required for ping: receives the <code>auth_req_id</code> with the app's notification token. Kept and ignored for poll.</span></div>
+    </fieldset>
+    <div class="ma-field"><label class="ma-label" for="mfa">Second factor</label>
+      <div class="ma-input-wrap ma-select"><select class="ma-input" id="mfa" name="mfa">{{range .D.MFAOptions}}<option value="{{.Value}}" {{if eq .Value $.D.C.MFA}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+      <span class="ma-hint">Clients can also request MFA per login with <code>acr_values=mfa</code>.</span></div>
+    <div class="app-two">
+      <div class="ma-field"><label class="ma-label" for="id_token_signed_response_alg">ID token algorithm</label>
+        <div class="ma-input-wrap ma-select"><select class="ma-input" id="id_token_signed_response_alg" name="id_token_signed_response_alg">{{range .D.Algs}}<option value="{{.Value}}" {{if eq .Value (or $.D.C.IDTokenAlg "RS256")}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+        <span class="ma-hint">Signs this client's ID tokens and logout tokens.</span></div>
+      <div class="ma-field"><label class="ma-label" for="access_token_signed_response_alg">Access token algorithm</label>
+        <div class="ma-input-wrap ma-select"><select class="ma-input" id="access_token_signed_response_alg" name="access_token_signed_response_alg">{{range .D.Algs}}<option value="{{.Value}}" {{if eq .Value (or $.D.C.AccessTokenAlg "RS256")}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+        <span class="ma-hint">Signs access tokens addressed to this client: its own, or as an API.</span></div>
+    </div>
+    <div class="ma-field"><label class="ma-label" for="fault">Fault injection</label>
+      <div class="ma-input-wrap ma-select"><select class="ma-input" id="fault" name="fault">{{range .D.Faults}}<option value="{{.Value}}" {{if eq .Value $.D.C.Fault}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+      <span class="ma-hint">Makes token responses deliberately wrong so you can test the client's validation.</span>
+      {{with .D.FaultProfile}}<div class="ma-alert ma-alert--warning" role="note">{{icon "alert" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-text">This fault needs the <code>{{.}}</code> emulation profile and has no effect now. Choose another fault, or start the server with that profile.</div></div></div>{{end}}</div>
+  </div>
+  <div class="ma-card-footer"><a class="ma-btn ma-btn--ghost" href="/admin/clients">Cancel</a><button class="ma-btn ma-btn--primary">{{if .D.IsNew}}Create client{{else}}Save client{{end}}</button></div>
+</form>
+{{if not .D.IsNew}}
+<div class="app-stack">
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Credentials</h2></div></div>
+  <div class="ma-card-body app-stack">
+    <dl class="app-kv app-kv--stacked">
+      <dt>Client ID</dt><dd class="app-inline"><code>{{.D.C.ID}}</code>{{template "copy" .D.C.ID}}</dd>
+      {{if .D.C.Secret}}<dt>Client secret</dt><dd class="app-inline"><code class="secretval">{{.D.C.Secret}}</code>{{template "copy" .D.C.Secret}}</dd>{{end}}
+      <dt>Issuer</dt><dd><code>{{.Issuer}}</code></dd>
+      {{if .D.C.Registration}}<dt>Origin</dt><dd class="app-inline"><span class="ma-badge">Registered</span><span class="ma-cell-secondary">by the app itself, {{fmtTime .D.C.CreatedAt}}</span></dd>{{end}}
+    </dl>
+    {{if .D.C.Secret}}
+    <form method="post" action="/admin/clients/{{.D.C.ID}}/rotate" data-confirm="Rotate the client secret?" data-confirm-text="A new secret is generated and the old one stops working immediately." data-confirm-action="Rotate secret">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">Rotate secret</button>
+    </form>{{end}}
+  </div>
+</section>
+{{if .D.TryURL}}
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Try it</h2><p class="ma-card-desc">Starts an authorization request to the first redirect URI.</p></div></div>
+  <div class="ma-card-body app-inline"><a class="ma-btn ma-btn--secondary ma-btn--sm" href="{{.D.TryURL}}" target="_blank" rel="noopener">Open authorize URL</a>{{template "copy" .D.TryURL}}</div>
+</section>
+{{end}}
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Delete client</h2><p class="ma-card-desc">Requests that name this client are refused afterwards.</p></div></div>
+  <div class="ma-card-body">
+    <form method="post" action="/admin/clients/{{.D.C.ID}}/delete" data-confirm="Delete {{or .D.C.Name .D.C.ID}}?" data-confirm-text="The client is permanently deleted and applications using it can no longer sign users in." data-confirm-action="Delete client">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">Delete client</button>
+    </form>
+  </div>
+</section>
+</div>
+{{end}}
+</div>
+{{end}}

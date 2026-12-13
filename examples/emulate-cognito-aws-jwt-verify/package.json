@@ -1,0 +1,8 @@
+{
+  "name": "idpify-example-cognito-aws-jwt-verify",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "aws-jwt-verify": "5.2.1"
+  }
+}

@@ -1,0 +1,926 @@
+// Package config loads the IdP configuration file (JSON, since the standard
+// library has no YAML parser).
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/mortenskou/idpify/internal/jose"
+)
+
+// Duration accepts Go duration strings like "8h" or "15m" in JSON.
+type Duration struct{ time.Duration }
+
+func (d *Duration) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return fmt.Errorf("duration must be a string like \"1h\": %w", err)
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		return err
+	}
+	d.Duration = v
+	return nil
+}
+
+func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(d.String()) }
+
+type Config struct {
+	// Issuer is the public base URL of the IdP, e.g. "http://localhost:8080".
+	// It is the OIDC issuer and the SAML entity ID.
+	Issuer  string `json:"issuer"`
+	Listen  string `json:"listen"`
+	DataDir string `json:"data_dir"`
+	// InMemory keeps all state in memory (nothing written to disk). Signing
+	// keys are regenerated on every start.
+	InMemory bool `json:"in_memory"`
+	// TrustProxy says the server sits behind a reverse proxy whose
+	// X-Forwarded-For header can be believed. Off by default, because
+	// without such a proxy the header is whatever the client sends.
+	TrustProxy bool `json:"trust_proxy"`
+	// SeedMode is "create" (default): users, clients and service providers
+	// from this file are created only when missing, so edits made in the UI
+	// survive restarts. "overwrite" sets them to this file's values on every
+	// start.
+	SeedMode string `json:"seed_mode"`
+
+	// Signing names PEM files with the RSA signing key and its certificate.
+	// When set they are used instead of a generated key, also in memory.
+	// Algorithms turns on PS256 and ES256 besides RS256, which is always on;
+	// Keys gives a PEM file for an enabled PS256 or ES256 key instead of a
+	// generated one.
+	Signing struct {
+		Key         string            `json:"key"`
+		Certificate string            `json:"certificate"`
+		Algorithms  []string          `json:"algorithms"`
+		Keys        map[string]string `json:"keys"`
+	} `json:"signing"`
+
+	TLS struct {
+		Cert string `json:"cert"`
+		Key  string `json:"key"`
+		// SelfSigned generates and persists a self-signed certificate for
+		// the issuer host (handy for WebAuthn on non-localhost hostnames).
+		SelfSigned bool `json:"self_signed"`
+	} `json:"tls"`
+
+	Admin Admin `json:"admin"`
+
+	// Emulate chooses an emulation profile: the protocol surface of a
+	// hosted identity provider (issuer, endpoint paths, claims, SAML
+	// attribute names). Read it through Profile and the resolver methods,
+	// which fold in the earlier Entra setting.
+	Emulate Emulate `json:"emulate"`
+
+	// Entra is the earlier form of emulate.profile "entra" with
+	// emulate.entra.tenant_id; deprecated, kept until the next major
+	// version. Server code reads EntraTenantID instead.
+	Entra struct {
+		TenantID string `json:"tenant_id"`
+	} `json:"entra"`
+
+	// SAML holds identity-provider-wide SAML settings.
+	SAML struct {
+		// PublishEncryptionKey adds a KeyDescriptor use="encryption" with
+		// the IdP certificate to the metadata, so service providers can
+		// encrypt NameIDs in their LogoutRequests to it. Off by default:
+		// some SPs start encrypting as soon as the metadata offers a key.
+		PublishEncryptionKey bool `json:"publish_encryption_key"`
+	} `json:"saml"`
+
+	WebAuthn struct {
+		RPID    string   `json:"rp_id"`
+		RPName  string   `json:"rp_name"`
+		Origins []string `json:"origins"`
+	} `json:"webauthn"`
+
+	Tokens struct {
+		AccessTokenTTL  Duration `json:"access_token_ttl"`
+		IDTokenTTL      Duration `json:"id_token_ttl"`
+		RefreshTokenTTL Duration `json:"refresh_token_ttl"`
+		SessionTTL      Duration `json:"session_ttl"`
+	} `json:"tokens"`
+
+	// Registration turns on dynamic client registration (RFC 7591/7592) at
+	// /register. With InitialAccessToken set, registering needs it as a
+	// bearer token.
+	Registration struct {
+		Enabled            bool   `json:"enabled"`
+		InitialAccessToken string `json:"initial_access_token"`
+	} `json:"registration"`
+
+	// DeviceFlow turns on the OAuth 2.0 Device Authorization Grant
+	// (RFC 8628) for every client.
+	DeviceFlow struct {
+		Enabled bool `json:"enabled"`
+		// Interval is the least time between two polls (default 5s).
+		Interval Duration `json:"interval"`
+		// CodeLifetime is how long a device code can be used (default 15m).
+		CodeLifetime Duration `json:"code_lifetime"`
+	} `json:"device_flow"`
+
+	// CORS holds the server-wide settings for cross-origin requests.
+	CORS struct {
+		// MaxAge is how long a browser may cache a preflight answer
+		// (Access-Control-Max-Age); nil means the default of 600 seconds,
+		// zero sends no Access-Control-Max-Age. Read it through CORSMaxAge.
+		MaxAge *Duration `json:"max_age"`
+	} `json:"cors"`
+	// CIBA turns on OpenID Connect Client-Initiated Backchannel
+	// Authentication for every confidential client.
+	CIBA struct {
+		Enabled bool `json:"enabled"`
+		// Interval is the least time between two polls (default 5s).
+		Interval Duration `json:"interval"`
+		// RequestLifetime is how long a request waits for the user's answer
+		// (default 5m).
+		RequestLifetime Duration `json:"request_lifetime"`
+	} `json:"ciba"`
+
+	Sessions struct {
+		// Persist keeps sessions and refresh tokens in data_dir/sessions.json
+		// so they survive a restart. Needs a data directory.
+		Persist bool `json:"persist"`
+	} `json:"sessions"`
+
+	TestMode struct {
+		// MagicOTP, when set, is accepted as a valid TOTP code for every user.
+		MagicOTP string `json:"magic_otp"`
+		// ShowTOTPCodes renders the current code on the MFA page.
+		ShowTOTPCodes bool `json:"show_totp_codes"`
+		// PasswordGrant enables grant_type=password at the token endpoint.
+		PasswordGrant bool `json:"password_grant"`
+		// APIKey enables the test API under /test/ for requests that carry
+		// it as a bearer token. At least 16 characters.
+		APIKey string `json:"api_key"`
+	} `json:"test_mode"`
+
+	Users            []UserSeed   `json:"users"`
+	Clients          []ClientSeed `json:"clients"`
+	ServiceProviders []SPSeed     `json:"service_providers"`
+	// Provisioning lists the SCIM 2.0 servers of apps that IdPify pushes its
+	// users and groups to.
+	Provisioning []ProvisioningSeed `json:"provisioning"`
+}
+
+// ProvisioningSeed is a SCIM provisioning target: an app's SCIM server that
+// IdPify creates, updates and deprovisions users (and groups) at.
+type ProvisioningSeed struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Enabled is true when left out; a switched-off target receives nothing.
+	Enabled *bool `json:"enabled"`
+	// BaseURL is the app's SCIM base URL, such as
+	// https://app.example/scim/v2; requests go to /Users and /Groups below it.
+	BaseURL string `json:"base_url"`
+	// Token is sent as a bearer token; empty sends no Authorization header.
+	Token string `json:"token"`
+	// ScopeGroups limits provisioning to members of these groups; empty
+	// means every user.
+	ScopeGroups     []string `json:"scope_groups"`
+	ProvisionGroups bool     `json:"provision_groups"`
+	// Deprovision is "disable" (default: active false) or "delete".
+	Deprovision string `json:"deprovision"`
+	// PatchStyle is "standard" (default) or "entra".
+	PatchStyle string `json:"patch_style"`
+	// Fault is "wrong_token" or "no_token".
+	Fault string `json:"fault"`
+}
+
+// IsEnabled reports whether the target receives requests (true when
+// enabled is left out).
+func (p ProvisioningSeed) IsEnabled() bool { return p.Enabled == nil || *p.Enabled }
+
+// Provisioning choices.
+const (
+	DeprovisionDisable = "disable"
+	DeprovisionDelete  = "delete"
+	PatchStandard      = "standard"
+	PatchEntra         = "entra"
+	SCIMWrongToken     = "wrong_token"
+	SCIMNoToken        = "no_token"
+)
+
+// ValidSCIMBaseURL is the rule for a provisioning target's base URL, in the
+// configuration and the admin UI: an absolute http or https URL with a host
+// and without user info, query or fragment.
+func ValidSCIMBaseURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.Opaque == "" &&
+		u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && !strings.ContainsAny(s, "?#")
+}
+
+// checkProvisioning checks the provisioning targets and fills in their
+// defaults.
+func (c *Config) checkProvisioning() error {
+	seen := map[string]bool{}
+	for i := range c.Provisioning {
+		p := &c.Provisioning[i]
+		p.ID = strings.TrimSpace(p.ID)
+		if p.ID == "" {
+			return fmt.Errorf("provisioning: every target needs an id")
+		}
+		if seen[p.ID] {
+			return fmt.Errorf("provisioning: duplicate target id %q", p.ID)
+		}
+		seen[p.ID] = true
+		entry := fmt.Sprintf("provisioning target %q", p.ID)
+		if !ValidSCIMBaseURL(p.BaseURL) {
+			return fmt.Errorf("%s: base_url %q must be an absolute http or https URL without user info, query or fragment", entry, p.BaseURL)
+		}
+		p.BaseURL = strings.TrimRight(p.BaseURL, "/")
+		for _, err := range []error{scimDeprovision.check(entry, p.Deprovision), scimPatchStyles.check(entry, p.PatchStyle), scimFaults.check(entry, p.Fault)} {
+			if err != nil {
+				return err
+			}
+		}
+		if p.Deprovision == "" {
+			p.Deprovision = DeprovisionDisable
+		}
+		if p.PatchStyle == "" {
+			p.PatchStyle = PatchStandard
+		}
+	}
+	return nil
+}
+
+// Admin is the bootstrap administrator. It is (re)created on every start
+// with the password from this file and cannot be deleted from the UI.
+type Admin struct {
+	// ID fixes the admin's user ID (the OIDC sub). Generated when empty.
+	ID       string `json:"id"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	Email    string `json:"email"`
+	Name     string `json:"name"`
+	// MFA "required" forces a second factor for the admin account.
+	MFA string `json:"mfa"`
+}
+
+// UserSeed creates a user on first start if the username does not exist.
+type UserSeed struct {
+	// ID fixes the user ID, which is the OIDC sub and the persistent SAML
+	// NameID. Generated when empty.
+	ID       string         `json:"id"`
+	Disabled bool           `json:"disabled"`
+	Username string         `json:"username"`
+	Password string         `json:"password"`
+	Email    string         `json:"email"`
+	Name     string         `json:"name"`
+	Groups   []string       `json:"groups"`
+	Claims   map[string]any `json:"claims"`
+	Admin    bool           `json:"admin"`
+	MFA      string         `json:"mfa"`
+	// TOTPSecret pre-enrolls TOTP with a fixed base32 seed so tests can
+	// compute codes themselves.
+	TOTPSecret string `json:"totp_secret"`
+}
+
+// ClientSeed creates an OIDC/OAuth client on first start.
+type ClientSeed struct {
+	ClientID               string   `json:"client_id"`
+	ClientSecret           string   `json:"client_secret"`
+	Name                   string   `json:"name"`
+	RedirectURIs           []string `json:"redirect_uris"`
+	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris"`
+	Public                 bool     `json:"public"`
+	MFA                    string   `json:"mfa"`
+	Fault                  string   `json:"fault"`
+	// Consent makes users agree on a consent page before the client gets
+	// their data.
+	Consent bool `json:"consent"`
+	// BackchannelLogoutURI receives a logout token when a session in which
+	// the client got a code ends (OpenID Connect Back-Channel Logout).
+	BackchannelLogoutURI             string `json:"backchannel_logout_uri"`
+	BackchannelLogoutSessionRequired bool   `json:"backchannel_logout_session_required"`
+	// FrontchannelLogoutURI is loaded in a hidden frame on the signed-out
+	// page when a session in which the client got a code ends (OpenID
+	// Connect Front-Channel Logout); with the session setting it gets iss
+	// and sid.
+	FrontchannelLogoutURI             string `json:"frontchannel_logout_uri"`
+	FrontchannelLogoutSessionRequired bool   `json:"frontchannel_logout_session_required"`
+	// APIScopes makes the client an API that other clients may get access
+	// tokens for, with these scope names.
+	APIScopes []string `json:"api_scopes"`
+	// TokenExchange lets a confidential client exchange a user's access
+	// token for one addressed to an API (RFC 8693, on-behalf-of).
+	TokenExchange bool `json:"token_exchange"`
+	// ImplicitIDToken and ImplicitAccessToken allow the implicit and hybrid
+	// response types that return an ID token or an access token from the
+	// authorization endpoint (Entra ID's two switches).
+	ImplicitIDToken     bool `json:"implicit_id_token"`
+	ImplicitAccessToken bool `json:"implicit_access_token"`
+	// JWKS is the client's public signing keys, a JWK set object, for
+	// private_key_jwt and signed request objects.
+	JWKS json.RawMessage `json:"jwks,omitempty"`
+	// TokenEndpointAuthMethod is "private_key_jwt" for a client that
+	// authenticates with a signed assertion; empty means a secret (or none
+	// for a public client).
+	TokenEndpointAuthMethod string `json:"token_endpoint_auth_method"`
+	// RequireSignedRequestObject refuses authorization requests without a
+	// signed request object.
+	RequireSignedRequestObject bool `json:"require_signed_request_object"`
+	// RequirePushedAuthorizationRequests refuses authorization requests
+	// that were not pushed to /par first (RFC 9126).
+	RequirePushedAuthorizationRequests bool `json:"require_pushed_authorization_requests"`
+	// DPoPBoundAccessTokens refuses token requests without a DPoP proof
+	// (RFC 9449 client metadata); DPoPNonce makes the client's proofs
+	// carry a nonce the server issued.
+	DPoPBoundAccessTokens bool `json:"dpop_bound_access_tokens"`
+	DPoPNonce             bool `json:"dpop_nonce"`
+	// IDTokenAlg signs the client's ID tokens and logout tokens;
+	// AccessTokenAlg signs access tokens addressed to it (its own, or as
+	// an API). Empty means RS256; either must be an enabled algorithm.
+	IDTokenAlg     string `json:"id_token_signed_response_alg"`
+	AccessTokenAlg string `json:"access_token_signed_response_alg"`
+	// AllowedOrigins are origins whose JavaScript may call the token
+	// endpoint, userinfo and the other CORS endpoints for this client,
+	// besides the origins of its redirect URIs. "*" needs AllowAnyOrigin.
+	AllowedOrigins []string `json:"allowed_origins"`
+	// AllowAnyOrigin lets every origin except "null" call this client's
+	// CORS endpoints; for quick local tests.
+	AllowAnyOrigin bool `json:"allow_any_origin"`
+	// BackchannelTokenDeliveryMode is the client's CIBA delivery mode:
+	// "poll" (the default) or "ping", which needs
+	// BackchannelClientNotificationEndpoint. BackchannelUserCodeParameter
+	// may only be false: user codes are not supported.
+	BackchannelTokenDeliveryMode          string `json:"backchannel_token_delivery_mode"`
+	BackchannelClientNotificationEndpoint string `json:"backchannel_client_notification_endpoint"`
+	BackchannelUserCodeParameter          bool   `json:"backchannel_user_code_parameter"`
+}
+
+// CIBA token delivery modes.
+const (
+	CIBAPoll = "poll"
+	CIBAPing = "ping"
+)
+
+// CheckCIBADelivery is the rule for a client's CIBA settings, in the
+// configuration, the admin UI and registration: the mode is empty, poll or
+// ping; a ping client has an absolute http or https notification endpoint
+// without a fragment (a poll client may keep one, which is checked the same
+// way); user codes are not supported. The error names the field.
+func CheckCIBADelivery(mode, endpoint string, userCode bool) error {
+	switch mode {
+	case "", CIBAPoll, CIBAPing:
+	case "push":
+		return errors.New(`backchannel_token_delivery_mode "push" is not supported; use poll or ping`)
+	default:
+		return fmt.Errorf("backchannel_token_delivery_mode %q is not one of: poll, ping", mode)
+	}
+	if mode == CIBAPing && endpoint == "" {
+		return errors.New("backchannel_client_notification_endpoint is required for ping mode")
+	}
+	if !ValidBackchannelLogoutURI(endpoint) {
+		return fmt.Errorf("backchannel_client_notification_endpoint %q must be an absolute http or https URI without a fragment", endpoint)
+	}
+	if userCode {
+		return errors.New("backchannel_user_code_parameter must be false: user codes are not supported")
+	}
+	return nil
+}
+
+// AuthPrivateKeyJWT is the client authentication method with a signed
+// assertion (RFC 7523).
+const AuthPrivateKeyJWT = "private_key_jwt"
+
+// checkClientKeys checks a client's key set and authentication method.
+func checkClientKeys(cl *ClientSeed) error {
+	if string(bytes.TrimSpace(cl.JWKS)) == "null" {
+		cl.JWKS = nil
+	}
+	if len(cl.JWKS) > 0 {
+		if _, err := jose.ParseClientKeys(cl.JWKS); err != nil {
+			return fmt.Errorf("client %q: jwks: %w", cl.ClientID, err)
+		}
+	}
+	switch cl.TokenEndpointAuthMethod {
+	case "":
+	case AuthPrivateKeyJWT:
+		switch {
+		case cl.Public:
+			return fmt.Errorf("client %q: token_endpoint_auth_method private_key_jwt is for confidential clients; remove public", cl.ClientID)
+		case cl.ClientSecret != "":
+			return fmt.Errorf("client %q: token_endpoint_auth_method private_key_jwt authenticates with a key; remove client_secret", cl.ClientID)
+		case len(cl.JWKS) == 0:
+			return fmt.Errorf("client %q: token_endpoint_auth_method private_key_jwt needs the client's public keys in jwks", cl.ClientID)
+		}
+	default:
+		return fmt.Errorf("client %q: token_endpoint_auth_method %q is not supported; use private_key_jwt or leave it out for a client secret", cl.ClientID, cl.TokenEndpointAuthMethod)
+	}
+	return nil
+}
+
+// SPSeed creates a SAML service provider on first start.
+type SPSeed struct {
+	EntityID              string   `json:"entity_id"`
+	Name                  string   `json:"name"`
+	ACSURLs               []string `json:"acs_urls"`
+	NameIDFormat          string   `json:"nameid_format"`
+	MFA                   string   `json:"mfa"`
+	SignResponse          bool     `json:"sign_response"`
+	Certificate           string   `json:"certificate"`
+	RequireSignedRequests bool     `json:"require_signed_requests"`
+	Fault                 string   `json:"fault"`
+	// Single Logout: the SP's SLO endpoint and binding ("redirect" or "post").
+	SLOURL     string `json:"slo_url"`
+	SLOBinding string `json:"slo_binding"`
+	// SLOSOAPURL, when set, is where the IdP sends this SP's LogoutRequests
+	// directly, by the SOAP binding, instead of through the browser.
+	SLOSOAPURL string `json:"slo_soap_url"`
+	// Encrypted assertions. encryption_certificate defaults to certificate.
+	EncryptAssertions     bool   `json:"encrypt_assertions"`
+	EncryptionCertificate string `json:"encryption_certificate"`
+	// "aes256-gcm" (default), "aes128-gcm", "aes256-cbc" or "aes128-cbc".
+	EncryptionMethod string `json:"encryption_method"`
+	// "rsa-oaep-mgf1p" (default) or "rsa-oaep".
+	KeyTransport string `json:"key_transport"`
+	// Encrypted identifiers: the NameID as EncryptedID and each attribute as
+	// EncryptedAttribute, with the same certificate and algorithms.
+	EncryptNameID     bool `json:"encrypt_nameid"`
+	EncryptAttributes bool `json:"encrypt_attributes"`
+}
+
+// Load reads, defaults and validates the configuration file at path.
+func Load(path string) (*Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(path, b)
+}
+
+// Parse defaults and validates the configuration in b. source names where
+// it came from (a file path, or the environment variable) and prefixes every
+// error. Errors name settings and quote at most a fragment, never the
+// document.
+func Parse(source string, b []byte) (*Config, error) {
+	// The document is decoded twice: first as a plain tree, so environment
+	// variables can be substituted in its string values without being able
+	// to change its structure, then into Config.
+	var tree any
+	raw := json.NewDecoder(bytes.NewReader(b))
+	raw.UseNumber()
+	if err := raw.Decode(&tree); err != nil {
+		return nil, fmt.Errorf("%s: %w", source, err)
+	}
+	// The document is one object. Anything after it would be ignored, so it is
+	// an error (the decoder skips whitespace on its own).
+	if _, err := raw.Token(); err != io.EOF {
+		return nil, fmt.Errorf("%s: unexpected content after the configuration object", source)
+	}
+	tree, err := substituteEnv(tree, "")
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", source, err)
+	}
+	if b, err = json.Marshal(tree); err != nil {
+		return nil, fmt.Errorf("%s: %w", source, err)
+	}
+	var c Config
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("%s: %w", source, err)
+	}
+	if err := checkLifetimes(b); err != nil {
+		return nil, fmt.Errorf("%s: %w", source, err)
+	}
+	if err := c.applyDefaults(); err != nil {
+		return nil, fmt.Errorf("%s: %w", source, err)
+	}
+	return &c, nil
+}
+
+// checkLifetimes refuses a lifetime that is written in the file with a value
+// of zero or less. Once decoded, a lifetime of zero means "not set" and gets
+// its default, so the file is read again here to see which ones were written:
+// "0s" must be an error, a lifetime that is left out must not.
+func checkLifetimes(file []byte) error {
+	var raw struct {
+		Tokens     map[string]Duration `json:"tokens"`
+		DeviceFlow map[string]any      `json:"device_flow"`
+		CIBA       map[string]any      `json:"ciba"`
+	}
+	// The file has already been decoded once, so this cannot fail.
+	_ = json.Unmarshal(file, &raw)
+	for _, name := range []string{"access_token_ttl", "id_token_ttl", "refresh_token_ttl", "session_ttl"} {
+		if d, written := raw.Tokens[name]; written && d.Duration <= 0 {
+			return fmt.Errorf("tokens.%s must be greater than zero, got %q", name, d.String())
+		}
+	}
+	// A device flow timing written as zero would otherwise get its default.
+	for _, name := range []string{"interval", "code_lifetime"} {
+		if v, written := raw.DeviceFlow[name]; written {
+			if s, ok := v.(string); ok {
+				if d, err := time.ParseDuration(s); err == nil && d <= 0 {
+					return fmt.Errorf("device_flow.%s must be greater than zero, got %q", name, s)
+				}
+			}
+		}
+	}
+	for _, name := range []string{"interval", "request_lifetime"} {
+		if v, written := raw.CIBA[name]; written {
+			if s, ok := v.(string); ok {
+				if d, err := time.ParseDuration(s); err == nil && d <= 0 {
+					return fmt.Errorf("ciba.%s must be greater than zero, got %q", name, s)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (c *Config) applyDefaults() error {
+	if c.Issuer == "" {
+		c.Issuer = "http://localhost:8080"
+	}
+	c.Issuer = strings.TrimRight(c.Issuer, "/")
+	u, err := url.Parse(c.Issuer)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("issuer must be an absolute http(s) URL, got %q", c.Issuer)
+	}
+	if c.Listen == "" {
+		c.Listen = ":8080"
+	}
+	if c.DataDir == "" {
+		c.DataDir = "./data"
+	}
+	if c.Admin.Username == "" || c.Admin.Password == "" {
+		return errors.New("admin.username and admin.password are required")
+	}
+	if c.Admin.Name == "" {
+		c.Admin.Name = "Administrator"
+	}
+	if c.WebAuthn.RPID == "" {
+		c.WebAuthn.RPID = u.Hostname()
+	}
+	if c.WebAuthn.RPName == "" {
+		c.WebAuthn.RPName = "IdPify"
+	}
+	if len(c.WebAuthn.Origins) == 0 {
+		c.WebAuthn.Origins = []string{u.Scheme + "://" + u.Host}
+	}
+	def := func(d *Duration, v time.Duration) {
+		if d.Duration == 0 {
+			d.Duration = v
+		}
+	}
+	def(&c.Tokens.AccessTokenTTL, time.Hour)
+	def(&c.Tokens.IDTokenTTL, time.Hour)
+	// Entra's refresh tokens last 90 days (from each one's issue).
+	refreshTTL := 24 * time.Hour
+	if c.Profile() == ProfileEntra {
+		refreshTTL = 90 * 24 * time.Hour
+	}
+	def(&c.Tokens.RefreshTokenTTL, refreshTTL)
+	def(&c.Tokens.SessionTTL, 8*time.Hour)
+	def(&c.DeviceFlow.Interval, 5*time.Second)
+	def(&c.DeviceFlow.CodeLifetime, 15*time.Minute)
+	if c.DeviceFlow.Interval.Duration < time.Second {
+		return fmt.Errorf("device_flow.interval must be at least 1s, got %q", c.DeviceFlow.Interval.String())
+	}
+	if c.DeviceFlow.CodeLifetime.Duration <= c.DeviceFlow.Interval.Duration {
+		return fmt.Errorf("device_flow.code_lifetime (%s) must be longer than device_flow.interval (%s)", c.DeviceFlow.CodeLifetime.String(), c.DeviceFlow.Interval.String())
+	}
+	def(&c.CIBA.Interval, 5*time.Second)
+	def(&c.CIBA.RequestLifetime, 5*time.Minute)
+	if c.CIBA.Interval.Duration < time.Second {
+		return fmt.Errorf("ciba.interval must be at least 1s, got %q", c.CIBA.Interval.String())
+	}
+	if c.CIBA.RequestLifetime.Duration <= c.CIBA.Interval.Duration {
+		return fmt.Errorf("ciba.request_lifetime (%s) must be longer than ciba.interval (%s)", c.CIBA.RequestLifetime.String(), c.CIBA.Interval.String())
+	}
+	for i := range c.Clients {
+		cl := &c.Clients[i]
+		if cl.ClientID == "" {
+			return errors.New("every client needs a client_id")
+		}
+		if err := checkClientKeys(cl); err != nil {
+			return err
+		}
+		if !cl.Public && cl.ClientSecret == "" && cl.TokenEndpointAuthMethod != AuthPrivateKeyJWT {
+			return fmt.Errorf("client %q: client_secret required for confidential clients", cl.ClientID)
+		}
+		if !ValidBackchannelLogoutURI(cl.BackchannelLogoutURI) {
+			return fmt.Errorf("client %q: backchannel_logout_uri %q must be an absolute http or https URI without a fragment", cl.ClientID, cl.BackchannelLogoutURI)
+		}
+		if !ValidFrontchannelLogoutURI(cl.FrontchannelLogoutURI) {
+			return fmt.Errorf("client %q: frontchannel_logout_uri %q must be an absolute http or https URI with a plain host name or IP address, without user info or a fragment", cl.ClientID, cl.FrontchannelLogoutURI)
+		}
+		if err := CheckAPIScopes(cl.APIScopes); err != nil {
+			return fmt.Errorf("client %q: api_scopes: %w", cl.ClientID, err)
+		}
+		origins, err := CheckAllowedOrigins(cl.AllowedOrigins, cl.AllowAnyOrigin)
+		if err != nil {
+			return fmt.Errorf("client %q: %w", cl.ClientID, err)
+		}
+		cl.AllowedOrigins = origins
+		if err := CheckCIBADelivery(cl.BackchannelTokenDeliveryMode, cl.BackchannelClientNotificationEndpoint, cl.BackchannelUserCodeParameter); err != nil {
+			return fmt.Errorf("client %q: %w", cl.ClientID, err)
+		}
+		if cl.TokenExchange && cl.Public {
+			return fmt.Errorf("client %q: token_exchange needs a confidential client (one with a client_secret)", cl.ClientID)
+		}
+	}
+	for _, sp := range c.ServiceProviders {
+		if sp.EntityID == "" || len(sp.ACSURLs) == 0 {
+			return errors.New("every service provider needs entity_id and acs_urls")
+		}
+		if !ValidSOAPURL(sp.SLOSOAPURL) {
+			return fmt.Errorf("service provider %q: slo_soap_url %q must be an absolute http or https URL", sp.EntityID, sp.SLOSOAPURL)
+		}
+	}
+	if d := c.CORS.MaxAge; d != nil && (d.Duration < 0 || d.Duration > MaxCORSMaxAge || d.Duration%time.Second != 0) {
+		return fmt.Errorf("cors.max_age %q must be a whole number of seconds in the range 0 to 24h", d.String())
+	}
+	switch c.SeedMode {
+	case "":
+		c.SeedMode = SeedCreate
+	case SeedCreate, SeedOverwrite:
+	default:
+		return fmt.Errorf("seed_mode %q is not one of: %s, %s", c.SeedMode, SeedCreate, SeedOverwrite)
+	}
+	if k := c.Registration.InitialAccessToken; k != "" {
+		if !c.Registration.Enabled {
+			return errors.New("registration.initial_access_token is set but registration.enabled is false")
+		}
+		if len(k) < 16 {
+			return fmt.Errorf("registration.initial_access_token must be at least 16 characters, got %d", len(k))
+		}
+	}
+	if c.Sessions.Persist && c.InMemory {
+		return errors.New("sessions.persist needs a data directory; remove in_memory or turn persistence off")
+	}
+	if k := c.TestMode.APIKey; k != "" && len(k) < 16 {
+		return fmt.Errorf("test_mode.api_key must be at least 16 characters, got %d", len(k))
+	}
+	if c.Entra.TenantID != "" {
+		if !guidPattern.MatchString(c.Entra.TenantID) {
+			return fmt.Errorf("entra.tenant_id %q must be a GUID such as 6f1c2e4a-0b9d-4c3e-8a7f-123456789abc", c.Entra.TenantID)
+		}
+		c.Entra.TenantID = strings.ToLower(c.Entra.TenantID)
+	}
+	if err := c.checkEmulate(); err != nil {
+		return err
+	}
+	if (c.Signing.Key == "") != (c.Signing.Certificate == "") {
+		return errors.New("signing.key and signing.certificate must be set together")
+	}
+	if err := c.checkSigning(); err != nil {
+		return err
+	}
+	for _, cl := range c.Clients {
+		for _, s := range [][2]string{{"id_token_signed_response_alg", cl.IDTokenAlg}, {"access_token_signed_response_alg", cl.AccessTokenAlg}} {
+			if err := c.CheckClientAlg(s[0], s[1]); err != nil {
+				return fmt.Errorf("client %q: %w", cl.ClientID, err)
+			}
+		}
+	}
+	if err := c.checkChoices(); err != nil {
+		return err
+	}
+	if err := c.checkIDs(); err != nil {
+		return err
+	}
+	if err := c.checkProvisioning(); err != nil {
+		return err
+	}
+	return c.checkUnique()
+}
+
+// checkUnique refuses a configuration that names the same user, client or
+// service provider twice. Seeding creates an entry only when none with that
+// name exists, so the second one would be dropped without a word. The rules
+// match the store: usernames regardless of letter case, IDs exactly.
+func (c *Config) checkUnique() error {
+	users := map[string]bool{}
+	for _, u := range c.Users {
+		name := strings.ToLower(u.Username)
+		if name == strings.ToLower(c.Admin.Username) {
+			return fmt.Errorf("user %q has the admin's username", u.Username)
+		}
+		if users[name] {
+			return fmt.Errorf("duplicate user %q", u.Username)
+		}
+		users[name] = true
+	}
+	clients := map[string]bool{}
+	for _, cl := range c.Clients {
+		if clients[cl.ClientID] {
+			return fmt.Errorf("duplicate client %q", cl.ClientID)
+		}
+		clients[cl.ClientID] = true
+	}
+	sps := map[string]bool{}
+	for _, sp := range c.ServiceProviders {
+		if sps[sp.EntityID] {
+			return fmt.Errorf("duplicate service provider %q", sp.EntityID)
+		}
+		sps[sp.EntityID] = true
+	}
+	return nil
+}
+
+var guidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// Seed modes.
+const (
+	SeedCreate    = "create"
+	SeedOverwrite = "overwrite"
+)
+
+// checkIDs refuses a fixed user ID that could not be used safely in a URL
+// path or as a sub, and two users with the same ID.
+func (c *Config) checkIDs() error {
+	seen := map[string]bool{}
+	check := func(entry, id string) error {
+		if id == "" {
+			return nil
+		}
+		if !validID(id) {
+			return fmt.Errorf("%s: id %q must be 1 to 64 letters, digits, '.', '_', '~' or '-'", entry, id)
+		}
+		if seen[id] {
+			return fmt.Errorf("duplicate user id %q", id)
+		}
+		seen[id] = true
+		return nil
+	}
+	if err := check("admin", c.Admin.ID); err != nil {
+		return err
+	}
+	for _, u := range c.Users {
+		if err := check(fmt.Sprintf("user %q", u.Username), u.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validID(id string) bool {
+	if len(id) > 64 {
+		return false
+	}
+	for _, r := range id {
+		switch {
+		case 'a' <= r && r <= 'z', 'A' <= r && r <= 'Z', '0' <= r && r <= '9', strings.ContainsRune("._~-", r):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ValidBackchannelLogoutURI is the rule for a client's back-channel logout
+// URI, in the configuration, the admin UI and registration: empty, or an
+// absolute http or https URI with a host and without a fragment.
+func ValidBackchannelLogoutURI(s string) bool {
+	if s == "" {
+		return true
+	}
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.Fragment == "" && !strings.HasSuffix(s, "#")
+}
+
+// ValidFrontchannelLogoutURI is the rule for a client's front-channel
+// logout URI, in the configuration, the admin UI and registration: empty, or
+// an absolute http or https URI without user info or a fragment whose host
+// is a name of letters, digits, dots and hyphens, an IPv4 address or a
+// bracketed IPv6 address, with an optional port. Go's URL parser accepts
+// characters such as ";" and "," in a host; they would end or split the
+// frame-src directive the URI's origin is written into, so they are refused
+// here.
+func ValidFrontchannelLogoutURI(s string) bool {
+	if s == "" {
+		return true
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Opaque != "" || u.User != nil ||
+		u.Fragment != "" || strings.Contains(s, "#") || u.Host == "" {
+		return false
+	}
+	host, port := u.Hostname(), u.Port()
+	want := host
+	if strings.Contains(host, ":") {
+		want = "[" + host + "]"
+		if ip := net.ParseIP(host); ip == nil || ip.To4() != nil {
+			return false
+		}
+	} else if !plainHost.MatchString(host) {
+		return false
+	}
+	if port != "" {
+		for _, r := range port {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+		want += ":" + port
+	}
+	return u.Host == want
+}
+
+// plainHost is a host name of letters, digits, dots and hyphens that starts
+// and ends with a letter or digit (an IPv4 address matches too).
+var plainHost = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+
+// ValidSOAPURL is the rule for a service provider's SOAP logout URL, in the
+// configuration, the admin UI and metadata import: empty, or an absolute
+// http or https URL with a host.
+func ValidSOAPURL(s string) bool {
+	if s == "" {
+		return true
+	}
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// CheckAPIScopes is the rule for a client's API scope names, in the
+// configuration and the admin UI: each non-empty, without whitespace or
+// "/", not ".default", and no name twice.
+func CheckAPIScopes(names []string) error {
+	for i, n := range names {
+		switch {
+		case n == "":
+			return errors.New("a scope name is empty")
+		case strings.ContainsFunc(n, unicode.IsSpace):
+			return fmt.Errorf("scope name %q contains a space", n)
+		case strings.Contains(n, "/"):
+			return fmt.Errorf("scope name %q contains a /", n)
+		case n == ".default":
+			return errors.New(`".default" is reserved for all of an API's scopes`)
+		case slices.Contains(names[:i], n):
+			return fmt.Errorf("scope name %q is listed twice", n)
+		}
+	}
+	return nil
+}
+
+// Secure reports whether the issuer uses https (controls cookie Secure flag).
+func (c *Config) Secure() bool { return strings.HasPrefix(c.Issuer, "https://") }
+
+// checkSigning refuses an unknown algorithm in signing.algorithms and a
+// key in signing.keys that is not for an enabled PS256 or ES256.
+func (c *Config) checkSigning() error {
+	for _, a := range c.Signing.Algorithms {
+		if !slices.Contains(jose.Algs, a) {
+			return fmt.Errorf("signing.algorithms: %q is not one of: %s", a, strings.Join(jose.Algs, ", "))
+		}
+	}
+	for _, alg := range slices.Sorted(maps.Keys(c.Signing.Keys)) {
+		path := c.Signing.Keys[alg]
+		switch {
+		case alg == jose.RS256:
+			return fmt.Errorf("signing.keys: RS256 key %q is not accepted here; configure the RS256 key with signing.key and signing.certificate", path)
+		case !slices.Contains(jose.Algs, alg):
+			return fmt.Errorf("signing.keys: %q is not one of: %s, %s", alg, jose.PS256, jose.ES256)
+		case !c.AlgorithmEnabled(alg):
+			return fmt.Errorf("signing.keys: key %q for %s, but %s is not in signing.algorithms; add it there or remove the key", path, alg, alg)
+		case path == "":
+			return fmt.Errorf("signing.keys: the %s key needs the path of a PEM file", alg)
+		}
+	}
+	return nil
+}
+
+// CheckClientAlg refuses a client's algorithm setting that is not enabled,
+// naming the setting and the enabled algorithms.
+func (c *Config) CheckClientAlg(setting, alg string) error {
+	if c.AlgorithmEnabled(alg) {
+		return nil
+	}
+	return fmt.Errorf("%s %q is not an enabled signing algorithm; use one of: %s (enable more in signing.algorithms)",
+		setting, alg, strings.Join(c.SigningAlgorithms(), ", "))
+}
+
+// SigningAlgorithms returns the enabled signing algorithms in the order
+// RS256, PS256, ES256. RS256 is always enabled.
+func (c *Config) SigningAlgorithms() []string {
+	var out []string
+	for _, a := range jose.Algs {
+		if c.AlgorithmEnabled(a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// AlgorithmEnabled reports whether tokens can be signed with alg; empty
+// means RS256.
+func (c *Config) AlgorithmEnabled(alg string) bool {
+	return alg == "" || alg == jose.RS256 || slices.Contains(c.Signing.Algorithms, alg)
+}

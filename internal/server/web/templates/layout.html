@@ -1,0 +1,116 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · IdPify</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+{{if .CSRF}}<meta name="csrf-token" content="{{.CSRF}}">{{end}}
+<script src="/static/theme.js"></script>
+<link rel="stylesheet" href="/static/ds/tokens.css">
+<link rel="stylesheet" href="/static/ds/components.css">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+{{if .Section}}
+<body>
+<div class="app">
+<aside class="ma-sidebar">
+  <a class="ma-sidebar-brand" href="/account"><span class="ma-sidebar-mark" aria-hidden="true">I</span><span class="ma-sidebar-name">IdPify</span></a>
+  <nav class="ma-sidebar-nav" aria-label="Main">
+    <div class="ma-nav-section">
+      {{template "nav" dict "Href" "/account" "Icon" "user" "Label" "Your account" "On" (eq .Section "account")}}
+      {{if .CIBA}}{{template "nav" dict "Href" "/account/sign-in-requests" "Icon" "inbox" "Label" "Sign-in requests" "On" (eq .Section "sign-in-requests")}}{{end}}
+    </div>
+    {{if and .User .User.Admin}}
+    <div class="ma-nav-section">
+      <div class="ma-nav-label">Administration</div>
+      {{template "nav" dict "Href" "/admin" "Icon" "home" "Label" "Overview" "On" (eq .Section "dashboard")}}
+      {{template "nav" dict "Href" "/admin/users" "Icon" "users" "Label" "Users" "On" (eq .Section "users")}}
+      {{template "nav" dict "Href" "/admin/clients" "Icon" "app" "Label" "OIDC clients" "On" (eq .Section "clients")}}
+      {{template "nav" dict "Href" "/admin/sps" "Icon" "shield" "Label" "SAML providers" "On" (eq .Section "sps")}}
+      {{template "nav" dict "Href" "/admin/provisioning" "Icon" "sync" "Label" "Provisioning" "On" (eq .Section "provisioning")}}
+      {{template "nav" dict "Href" "/admin/sessions" "Icon" "clock" "Label" "Sessions" "On" (eq .Section "sessions")}}
+    </div>
+    {{end}}
+  </nav>
+  <div class="ma-sidebar-footer">
+    <form method="post" action="/logout" class="app-user">
+      {{if .User}}<span class="ma-avatar" aria-hidden="true">{{initial .User.Username}}</span><span class="app-user-name">{{.User.Username}}</span>{{end}}
+      <button class="ma-btn ma-btn--ghost ma-btn--sm" title="Sign out">{{icon "logout" 16}}<span class="app-collapse-hide">Sign out</span><span class="ma-sr app-collapse-show">Sign out</span></button>
+    </form>
+  </div>
+</aside>
+<div class="app-main">
+  <header class="app-topbar">
+    <span class="app-issuer" title="Issuer">{{.Issuer}}</span>
+    <span class="app-spacer"></span>
+    <button type="button" class="ma-btn ma-btn--ghost ma-btn--icon" data-theme-toggle aria-label="Switch between light and dark theme" title="Switch theme">{{icon "moon" 18 "app-when-light"}}{{icon "sun" 18 "app-when-dark"}}</button>
+  </header>
+  <main class="app-page">
+    {{template "header" .}}
+    {{template "alerts" .}}
+    {{template "content" .}}
+  </main>
+</div>
+</div>
+<div class="ma-modal-overlay" data-modal hidden>
+  <div class="ma-modal ma-modal--sm" role="alertdialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-desc">
+    <div class="ma-modal-header">
+      <div><h2 class="ma-modal-title" id="modal-title"></h2><p class="ma-modal-desc" id="modal-desc"></p></div>
+      <button type="button" class="ma-btn ma-btn--ghost ma-btn--sm ma-btn--icon" data-modal-close aria-label="Close">{{icon "x" 16}}</button>
+    </div>
+    <div class="ma-modal-footer">
+      <button type="button" class="ma-btn ma-btn--ghost" data-modal-close data-modal-cancel>Cancel</button>
+      <button type="button" class="ma-btn" data-modal-confirm></button>
+    </div>
+  </div>
+</div>
+</body>
+{{else}}
+<body>
+<div class="app-auth">
+  <div class="app-auth-brand"><span class="ma-sidebar-mark" aria-hidden="true">I</span><span class="ma-sidebar-name">IdPify</span></div>
+  <main class="ma-card app-auth-card">
+    <div class="ma-card-body">
+      {{template "header" .}}
+      {{template "alerts" .}}
+      {{template "content" .}}
+    </div>
+  </main>
+  <p class="app-auth-foot">{{.Issuer}}</p>
+</div>
+</body>
+{{end}}
+</html>{{end}}
+
+{{define "nav"}}<a class="ma-nav-item{{if .On}} is-active{{end}}" href="{{.Href}}"{{if .On}} aria-current="page"{{end}} title="{{.Label}}">{{icon .Icon}}<span class="ma-nav-text">{{.Label}}</span></a>{{end}}
+
+{{define "alerts"}}
+{{if .Flash}}<div class="ma-alert ma-alert--success" role="status">{{icon "checkCircle" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-title">{{.Flash}}</div></div></div>{{end}}
+{{if .Warning}}<div class="ma-alert ma-alert--warning" role="status">{{icon "alert" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-title">{{.Warning}}</div>{{if .ProvFailed}}<div class="ma-alert-text">Failed at: {{range $i, $t := .ProvFailed}}{{if $i}}, {{end}}<a href="/admin/provisioning/{{$t.Value}}#log">{{$t.Label}}</a>{{end}}</div>{{end}}</div></div>{{end}}
+{{if .Error}}<div class="ma-alert ma-alert--danger" role="alert">{{icon "xCircle" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-title">{{.Error}}</div></div></div>{{end}}
+{{end}}
+
+{{define "jserror"}}<div class="ma-alert ma-alert--danger js-error" role="alert" hidden>{{icon "xCircle" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-title js-error-text"></div></div></div>{{end}}
+
+{{define "testcode"}}<div class="ma-alert ma-alert--info" role="status">{{icon "info" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-text">Test mode — current code: <code>{{.}}</code></div></div></div>{{end}}
+
+{{define "check"}}<label class="ma-check"><span class="ma-check-box"><input type="checkbox" name="{{.Name}}"{{with .Value}} value="{{.}}"{{end}}{{if .Checked}} checked{{end}}>{{icon "check" 14 "ma-check-mark"}}</span><span class="ma-check-text"><span class="ma-check-label">{{.Label}}</span>{{if .Desc}}<span class="ma-check-desc">{{.Desc}}</span>{{end}}</span></label>{{end}}
+
+{{/* scopes lists the scopes a consent asks for: "Sign you in" (openid) is fixed, every other scope is a checked checkbox named scope. */}}
+{{define "scopes"}}<ul class="app-list">
+  {{range .}}{{if eq .Name "openid"}}<li class="app-scope">{{icon "check" 18}}<span>{{.Description}}</span></li>{{else}}<li>{{template "check" dict "Name" "scope" "Value" .Name "Checked" true "Label" .Description "Desc" .Detail}}</li>{{end}}{{end}}
+</ul>{{end}}
+
+{{define "frames"}}{{range .}}<iframe src="{{.URL}}" class="app-frontchannel" title="Signing out of {{.Client}}" sandbox="allow-scripts allow-same-origin" data-frontchannel tabindex="-1" aria-hidden="true"></iframe>{{end}}{{end}}
+
+{{define "logoutapps"}}{{if or .Done .Failed .Notified}}
+<ul class="app-list app-small">
+  {{range .Done}}<li class="app-inline"><span class="ma-badge ma-badge--success"><span class="ma-badge-dot"></span>Signed out</span> <code>{{.}}</code></li>{{end}}
+  {{range .Failed}}<li class="app-inline"><span class="ma-badge ma-badge--danger"><span class="ma-badge-dot"></span>Not confirmed</span> <code>{{.}}</code></li>{{end}}
+  {{range .Notified}}<li class="app-inline"><span class="ma-badge ma-badge--info"><span class="ma-badge-dot"></span>Notified</span> <code>{{.}}</code></li>{{end}}
+</ul>
+{{end}}{{end}}
+
+{{define "copy"}}<button class="ma-btn ma-btn--ghost ma-btn--sm" type="button" data-copy="{{.}}">{{icon "copy" 16}}Copy</button>{{end}}

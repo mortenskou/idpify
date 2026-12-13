@@ -1,0 +1,14 @@
+# Local configuration, state and keys
+config.json
+data
+
+# Build output
+idpify
+idpify.exe
+dist
+
+# Not needed to build
+.git
+.agents
+.claude
+openspec

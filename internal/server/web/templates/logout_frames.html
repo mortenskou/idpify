@@ -1,0 +1,11 @@
+{{define "header"}}
+<div>
+  <h1>Signing you out</h1>
+  <p class="app-lead">Your session on this identity provider has ended. Your apps are being told; you'll be sent on in a moment.</p>
+</div>
+{{end}}
+{{define "content"}}
+{{template "logoutapps" .D}}
+{{template "frames" .Frames}}
+<a class="ma-btn ma-btn--lg ma-btn--primary app-block" href="/logout/continue?state={{.D.ID}}" data-logout-continue>Continue</a>
+{{end}}

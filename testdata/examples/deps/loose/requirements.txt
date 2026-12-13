@@ -1,0 +1,3 @@
+# A fixture: not pinned.
+msal>=1.0
+requests==2.32.0

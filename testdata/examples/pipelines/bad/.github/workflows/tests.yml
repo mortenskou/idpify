@@ -1,0 +1,12 @@
+name: Tests
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@0123456789abcdef0123456789abcdef01234567 # v1.0.0
+      - run: sh tests.sh

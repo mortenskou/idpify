@@ -1,0 +1,21 @@
+{
+  "issuer": "https://localhost:${IDP_PORT:-8080}",
+  "listen": "127.0.0.1:${IDP_PORT:-8080}",
+  "tls": {"self_signed": true},
+  "emulate": {"profile": "auth0", "auth0": {"provider": "auth0"}},
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "test_mode": {"password_grant": true},
+  "users": [
+    {"id": "alice-1", "username": "alice", "password": "alice-pass", "email": "alice@example.test", "name": "Alice Example"}
+  ],
+  "clients": [
+    {"client_id": "https://api.example.com/", "client_secret": "${IDP_API_SECRET}", "name": "Messages API",
+     "redirect_uris": ["https://api.example.com/unused"], "api_scopes": ["read:messages", "write:messages"]},
+    {"client_id": "web", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["https://localhost:3000/callback"]},
+    {"client_id": "reporting", "client_secret": "${IDP_CLIENT_SECRET}", "name": "Reporting service"},
+    {"client_id": "web-bad-signature", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["https://localhost:3000/callback"], "fault": "bad_signature"},
+    {"client_id": "web-expired", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["https://localhost:3000/callback"], "fault": "expired"},
+    {"client_id": "web-wrong-audience", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["https://localhost:3000/callback"], "fault": "wrong_audience"},
+    {"client_id": "web-wrong-issuer", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["https://localhost:3000/callback"], "fault": "wrong_issuer"}
+  ]
+}

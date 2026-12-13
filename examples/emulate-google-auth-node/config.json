@@ -1,0 +1,20 @@
+{
+  "issuer": "http://localhost:${IDP_PORT:-8080}",
+  "listen": "127.0.0.1:${IDP_PORT:-8080}",
+  "in_memory": true,
+  "emulate": {"profile": "google", "google": {"issuer": "provider", "hosted_domains": ["example.test"]}},
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "test_mode": {"api_key": "${IDP_TEST_API_KEY}"},
+  "users": [
+    {"id": "109876543210987654321", "username": "alice", "password": "alice-pass", "email": "alice@example.test", "name": "Alice Example"}
+  ],
+  "clients": [
+    {"client_id": "web.apps.example.test", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["http://localhost:3000/callback"]},
+    {"client_id": "web-expired", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["http://localhost:3000/callback"], "fault": "expired"},
+    {"client_id": "web-wrong-audience", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["http://localhost:3000/callback"], "fault": "wrong_audience"},
+    {"client_id": "web-bad-signature", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["http://localhost:3000/callback"], "fault": "bad_signature"},
+    {"client_id": "web-issuer-without-scheme", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["http://localhost:3000/callback"], "fault": "google_issuer_without_scheme"},
+    {"client_id": "web-wrong-hd", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["http://localhost:3000/callback"], "fault": "google_wrong_hd"},
+    {"client_id": "web-email-unverified", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["http://localhost:3000/callback"], "fault": "google_email_unverified"}
+  ]
+}

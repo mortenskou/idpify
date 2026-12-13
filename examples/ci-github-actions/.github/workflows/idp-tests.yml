@@ -1,0 +1,97 @@
+# End-to-end tests against IdPify, in two ways: IdPify as a service
+# container configured by IDPIFY_CONFIG, and the release binary checked
+# against SHA256SUMS. Repository secrets: IDP_ADMIN_PASSWORD, IDP_CLIENT_SECRET.
+name: IdP tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  service:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      idp:
+        image: ghcr.io/mortenskou/idpify:1.0.0
+        ports:
+          - 8080:8080
+        env:
+          # Secrets in their own variables, so GitHub masks them in the log;
+          # IdPify substitutes ${IDP_ADMIN_PASSWORD} after parsing the JSON.
+          IDP_ADMIN_PASSWORD: ${{ secrets.IDP_ADMIN_PASSWORD }}
+          IDP_CLIENT_SECRET: ${{ secrets.IDP_CLIENT_SECRET }}
+          IDPIFY_CONFIG: |
+            {
+              "issuer": "http://localhost:8080",
+              "in_memory": true,
+              "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+              "test_mode": {"password_grant": true},
+              "users": [
+                {"id": "alice-1", "username": "alice", "password": "alice-pass", "email": "alice@example.test"}
+              ],
+              "clients": [
+                {"client_id": "app", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["http://localhost:3000/callback"]}
+              ]
+            }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The image has no shell for a health check of its own: poll from here.
+      - name: Wait for IdPify
+        run: |
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8080/healthz && exit 0
+            sleep 1
+          done
+          echo "IdPify did not answer /healthz" >&2
+          exit 1
+      - name: Tests
+        env:
+          IDP_CLIENT_SECRET: ${{ secrets.IDP_CLIENT_SECRET }}
+        run: sh tests.sh
+      - name: IdPify log
+        if: failure()
+        run: docker logs "${{ job.services.idp.id }}"
+
+  binary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      IDPIFY_VERSION: 1.0.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download IdPify and check it
+        run: |
+          base="https://github.com/mortenskou/idpify/releases/download/v${IDPIFY_VERSION}"
+          curl -fsSLO "$base/idpify_${IDPIFY_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLO "$base/SHA256SUMS"
+          sha256sum -c --ignore-missing SHA256SUMS
+          tar -xzf "idpify_${IDPIFY_VERSION}_linux_amd64.tar.gz"
+          echo "$PWD/idpify_${IDPIFY_VERSION}_linux_amd64" >> "$GITHUB_PATH"
+      - name: Start IdPify
+        env:
+          IDP_ADMIN_PASSWORD: ${{ secrets.IDP_ADMIN_PASSWORD }}
+          IDP_CLIENT_SECRET: ${{ secrets.IDP_CLIENT_SECRET }}
+        run: |
+          idpify -config config.json > "$RUNNER_TEMP/idpify.log" 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8080/healthz && exit 0
+            sleep 1
+          done
+          echo "IdPify did not answer /healthz" >&2
+          exit 1
+      - name: Tests
+        env:
+          IDP_CLIENT_SECRET: ${{ secrets.IDP_CLIENT_SECRET }}
+        run: sh tests.sh
+      - name: IdPify log
+        if: failure()
+        run: cat "$RUNNER_TEMP/idpify.log"

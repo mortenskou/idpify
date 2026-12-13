@@ -1,0 +1,7 @@
+{{define "header"}}
+{{if .Section}}<div class="ma-page-header"><div class="ma-page-header-main"><h1 class="ma-page-title">{{.Title}}</h1></div></div>{{else}}<div><h1>{{.Title}}</h1></div>{{end}}
+{{end}}
+{{define "content"}}
+{{with .Frames}}<ul class="app-list app-small">{{range .}}<li class="app-inline"><span class="ma-badge ma-badge--info"><span class="ma-badge-dot"></span>Notified</span> <code>{{.Client}}</code></li>{{end}}</ul>{{template "frames" .}}{{end}}
+{{if .D}}<p><a class="ma-btn ma-btn--secondary" href="{{index .D "Link"}}">{{index .D "LinkText"}}</a></p>{{else}}<p><a class="ma-btn ma-btn--secondary" href="/account">Go to your account</a></p>{{end}}
+{{end}}

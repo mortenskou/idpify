@@ -1,0 +1,7 @@
+{
+  "name": "fixture-good",
+  "private": true,
+  "type": "module",
+  "dependencies": {"example-pkg": "1.2.3"},
+  "devDependencies": {"@example/tool": "0.4.0-beta.1"}
+}

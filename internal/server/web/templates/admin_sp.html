@@ -1,0 +1,88 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <nav class="ma-crumbs" aria-label="Breadcrumb"><a href="/admin/sps">SAML providers</a>{{icon "chevronRight" 14}}<span aria-current="page">{{.Title}}</span></nav>
+  <h1 class="ma-page-title">{{.Title}}</h1>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="app-grid app-grid--form">
+<form method="post" class="ma-card" action="{{if .D.IsNew}}/admin/sps/new{{else}}/admin/sps/{{.D.Key}}{{end}}">
+  <div class="ma-card-body app-stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{if .D.IsNew}}
+    <details class="app-import" {{if .D.Metadata}}open{{end}}>
+      <summary>Import from SP metadata XML</summary>
+      <div class="ma-field">
+        <label class="ma-label" for="metadata">Metadata XML</label>
+        <textarea class="ma-input app-textarea" id="metadata" name="metadata" rows="6" spellcheck="false" placeholder="<md:EntityDescriptor …>">{{.D.Metadata}}</textarea>
+        <span class="ma-hint">Fills in entity ID, ACS URLs, Single Logout URL (the SOAP one only when the SP has no other), NameID format and the signing and encryption certificates. Fields below are ignored where the metadata provides them.</span>
+      </div>
+    </details>
+    {{end}}
+    <div class="app-two">
+      <div class="ma-field"><label class="ma-label" for="entity_id">Entity ID</label><input class="ma-input" id="entity_id" name="entity_id" value="{{.D.SP.EntityID}}" spellcheck="false" {{if not .D.IsNew}}required{{end}}></div>
+      <div class="ma-field"><label class="ma-label" for="name">Display name</label><input class="ma-input" id="name" name="name" value="{{.D.SP.Name}}"></div>
+    </div>
+    <div class="ma-field"><label class="ma-label" for="acs_urls">Assertion Consumer Service URLs</label><textarea class="ma-input app-textarea" id="acs_urls" name="acs_urls" rows="2" spellcheck="false" placeholder="https://sp.example.test/saml/acs">{{.D.ACS}}</textarea><span class="ma-hint">One per line, HTTP-POST binding. The first is the default.</span></div>
+    <div class="app-two">
+      <div class="ma-field"><label class="ma-label" for="nameid_format">NameID format</label>
+        <div class="ma-input-wrap ma-select"><select class="ma-input" id="nameid_format" name="nameid_format">{{range .D.NameIDs}}<option value="{{.Value}}" {{if eq .Value $.D.SP.NameIDFormat}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div></div>
+      <div class="ma-field"><label class="ma-label" for="mfa">Second factor</label>
+        <div class="ma-input-wrap ma-select"><select class="ma-input" id="mfa" name="mfa">{{range .D.MFAOptions}}<option value="{{.Value}}" {{if eq .Value $.D.SP.MFA}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div></div>
+    </div>
+    {{template "check" dict "Name" "sign_response" "Checked" .D.SP.SignResponse "Label" "Sign the Response too" "Desc" "The Assertion is always signed."}}
+    <fieldset class="app-fieldset">
+      <legend>Single Logout</legend>
+      <div class="app-two">
+        <div class="ma-field"><label class="ma-label" for="slo_url">SLO URL</label><input class="ma-input" id="slo_url" name="slo_url" value="{{.D.SP.SLOURL}}" spellcheck="false" placeholder="https://sp.example.test/saml/slo"><span class="ma-hint">Leave empty if the SP doesn't support SLO; it's then skipped during logout.</span></div>
+        <div class="ma-field"><label class="ma-label" for="slo_binding">Binding</label>
+          <div class="ma-input-wrap ma-select"><select class="ma-input" id="slo_binding" name="slo_binding">
+            <option value="redirect" {{if ne .D.SP.SLOBinding "post"}}selected{{end}}>HTTP-Redirect</option>
+            <option value="post" {{if eq .D.SP.SLOBinding "post"}}selected{{end}}>HTTP-POST</option>
+          </select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div></div>
+      </div>
+      <div class="ma-field"><label class="ma-label" for="slo_soap_url">SOAP logout URL</label><input class="ma-input" id="slo_soap_url" name="slo_soap_url" value="{{.D.SP.SLOSOAPURL}}" spellcheck="false" placeholder="https://sp.example.test/saml/slo/soap"><span class="ma-hint">Optional, http or https. When set, the IdP sends this SP's logout requests here directly instead of through the browser.</span></div>
+    </fieldset>
+    <fieldset class="app-fieldset">
+      <legend>Encryption</legend>
+      {{template "check" dict "Name" "encrypt_assertions" "Checked" .D.SP.EncryptAssertions "Label" "Encrypt assertions" "Desc" "Sent as EncryptedAssertion."}}
+      {{template "check" dict "Name" "encrypt_nameid" "Checked" .D.SP.EncryptNameID "Label" "Encrypt NameID" "Desc" "Sent as EncryptedID, also in logout requests."}}
+      {{template "check" dict "Name" "encrypt_attributes" "Checked" .D.SP.EncryptAttributes "Label" "Encrypt attributes" "Desc" "Each attribute sent as EncryptedAttribute."}}
+      <div class="app-two">
+        <div class="ma-field"><label class="ma-label" for="encryption_method">Data encryption</label>
+          <div class="ma-input-wrap ma-select"><select class="ma-input" id="encryption_method" name="encryption_method">{{range .D.EncMethods}}<option value="{{.Value}}" {{if eq .Value $.D.SP.EncryptionMethod}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div></div>
+        <div class="ma-field"><label class="ma-label" for="key_transport">Key transport</label>
+          <div class="ma-input-wrap ma-select"><select class="ma-input" id="key_transport" name="key_transport">{{range .D.KeyTransports}}<option value="{{.Value}}" {{if eq .Value $.D.SP.KeyTransport}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div></div>
+      </div>
+      <div class="ma-field"><label class="ma-label" for="encryption_certificate">SP encryption certificate (PEM)</label><textarea class="ma-input app-textarea" id="encryption_certificate" name="encryption_certificate" rows="4" spellcheck="false">{{.D.SP.EncryptionCertificate}}</textarea><span class="ma-hint">Leave empty to use the signing certificate below. Must contain an RSA key.</span></div>
+    </fieldset>
+    <div class="ma-field"><label class="ma-label" for="certificate">SP signing certificate (PEM, optional)</label><textarea class="ma-input app-textarea" id="certificate" name="certificate" rows="4" spellcheck="false">{{.D.SP.Certificate}}</textarea><span class="ma-hint">Verifies signed AuthnRequests and logout messages on both bindings (query signatures on HTTP-Redirect, XML signatures on HTTP-POST). RSA or ECDSA.</span></div>
+    {{template "check" dict "Name" "require_signed_requests" "Checked" .D.SP.RequireSignedRequests "Label" "Require signed requests" "Desc" "Applies to AuthnRequest, LogoutRequest and LogoutResponse."}}
+    <div class="ma-field"><label class="ma-label" for="fault">Fault injection</label>
+      <div class="ma-input-wrap ma-select"><select class="ma-input" id="fault" name="fault">{{range .D.Faults}}<option value="{{.Value}}" {{if eq .Value $.D.SP.Fault}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+      <span class="ma-hint">Makes responses deliberately wrong so you can test the service provider's validation.</span></div>
+  </div>
+  <div class="ma-card-footer"><a class="ma-btn ma-btn--ghost" href="/admin/sps">Cancel</a><button class="ma-btn ma-btn--primary">{{if .D.IsNew}}Create service provider{{else}}Save service provider{{end}}</button></div>
+</form>
+{{if not .D.IsNew}}
+<div class="app-stack">
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Test</h2><p class="ma-card-desc">Sends an unsolicited response to the default ACS URL.</p></div></div>
+  <div class="ma-card-body"><a class="ma-btn ma-btn--secondary ma-btn--sm" href="/saml/idp-init?sp={{.D.SP.EntityID}}" target="_blank" rel="noopener">Start IdP-initiated login</a></div>
+</section>
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Attributes sent</h2></div></div>
+  <div class="ma-card-body"><p class="app-small"><code>username</code>, <code>uid</code>, <code>email</code>, <code>name</code>, <code>groups</code>, <code>amr</code> and each user's custom claims. Authentication context is <code>PasswordProtectedTransport</code> or <code>https://refeds.org/profile/mfa</code>.</p></div>
+</section>
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Delete service provider</h2><p class="ma-card-desc">Requests from it are refused afterwards.</p></div></div>
+  <div class="ma-card-body">
+    <form method="post" action="/admin/sps/{{.D.Key}}/delete" data-confirm="Delete {{or .D.SP.Name .D.SP.EntityID}}?" data-confirm-text="The service provider is permanently deleted and can no longer sign users in." data-confirm-action="Delete service provider">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">Delete service provider</button>
+    </form>
+  </div>
+</section>
+</div>
+{{end}}
+</div>
+{{end}}

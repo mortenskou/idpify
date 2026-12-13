@@ -1,0 +1,52 @@
+{{define "header"}}
+<div>
+  {{if eq .D.State "confirm"}}
+  <h1>Sign in on a device?</h1>
+  <p class="app-lead"><strong>{{.D.AppName}}</strong> is asking to sign you in on a device.</p>
+  {{else if eq .D.State "allowed"}}
+  <h1>You're signed in</h1>
+  {{else if eq .D.State "denied"}}
+  <h1>Sign-in cancelled</h1>
+  {{else}}
+  <h1>Sign in on a device</h1>
+  <p class="app-lead">Enter the code shown on your device or in the app.</p>
+  {{end}}
+</div>
+{{end}}
+{{define "content"}}
+{{if eq .D.State "confirm"}}
+<form method="post" action="/device/confirm" class="app-stack">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="req" value="{{.D.Req}}">
+  <div class="app-stack app-stack--tight">
+    <p class="app-small app-muted">Code on the device</p>
+    <p class="app-user-code">{{.D.UserCode}}</p>
+  </div>
+  <div class="ma-alert ma-alert--warning" role="note">{{icon "info" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-text">Only continue if you started this sign-in on a device you have with you, and the code matches.</div></div></div>
+  {{if .D.Scopes}}
+  <div class="app-stack app-stack--tight">
+    <p><strong>{{.D.AppName}}</strong> would like to:</p>
+    <input type="hidden" name="scope_choice" value="1">
+    {{template "scopes" .D.Scopes}}
+  </div>
+  {{end}}
+  <p class="app-small app-muted">{{if .D.Scopes}}Uncheck anything you don't want to share. {{end}}Signed in as {{.User.Username}}.{{if .D.Scopes}} You can withdraw this later on your account page.{{end}}</p>
+  <div class="app-stack app-stack--tight">
+    <button class="ma-btn ma-btn--lg ma-btn--primary app-block" name="decision" value="allow">Allow</button>
+    <button class="ma-btn ma-btn--lg ma-btn--secondary app-block" name="decision" value="deny">Deny</button>
+  </div>
+</form>
+{{else if eq .D.State "allowed"}}
+<div class="ma-alert ma-alert--success" role="status">{{icon "checkCircle" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-title">The device is signed in.</div><div class="ma-alert-text">You can return to your device. You can close this window.</div></div></div>
+{{else if eq .D.State "denied"}}
+<div class="ma-alert ma-alert--info" role="status">{{icon "info" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-title">The sign-in was cancelled.</div><div class="ma-alert-text">The device was not signed in. You can close this window.</div></div></div>
+{{else}}
+<form method="post" action="/device" class="app-stack">
+  <div class="ma-field">
+    <label class="ma-label" for="user_code">Code</label>
+    <input class="ma-input app-code-input" id="user_code" name="user_code" value="{{.D.UserCode}}" placeholder="XXXX-XXXX" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="20" required autofocus>
+  </div>
+  <button class="ma-btn ma-btn--lg ma-btn--primary app-block">Continue</button>
+</form>
+{{end}}
+{{end}}

@@ -1,0 +1,8 @@
+.idp: &idp
+  name: ghcr.io/mortenskou/idpify:1.0.0
+  alias: idp
+e2e:
+  services:
+    - *idp
+  script:
+    - sh tests.sh

@@ -1,0 +1,114 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <h1 class="ma-page-title">Your account</h1>
+  <p class="ma-page-desc">Your profile, sign-in methods and active sessions on this identity provider.</p>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="app-grid">
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Profile</h2></div>
+    {{if .User.Admin}}<div class="ma-card-actions"><a class="ma-btn ma-btn--secondary ma-btn--sm" href="/admin">Open admin</a></div>{{end}}</div>
+  <div class="ma-card-body">
+    <dl class="app-kv">
+      <dt>Username</dt><dd>{{.User.Username}}</dd>
+      <dt>Name</dt><dd>{{or .User.Name "—"}}</dd>
+      <dt>Email</dt><dd>{{or .User.Email "—"}}</dd>
+      <dt>Groups</dt><dd class="app-inline">{{if .User.Groups}}{{range .User.Groups}}<span class="ma-badge">{{.}}</span>{{end}}{{else}}—{{end}}</dd>
+      <dt>Subject (sub)</dt><dd><code>{{.User.ID}}</code></dd>
+      <dt>This session</dt><dd class="app-inline">{{range .Session.AMR}}<span class="ma-badge">{{.}}</span>{{end}}</dd>
+    </dl>
+  </div>
+</section>
+
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Two-step verification</h2>
+    {{if eq .User.MFA "required"}}<p class="ma-card-desc">Required for your account.</p>{{end}}</div></div>
+  <div class="ma-card-body app-stack">
+    <div class="app-row">
+      <div><div class="ma-cell-primary">Authenticator app</div>
+        <div class="app-inline">{{if .User.TOTPEnabled}}<span class="ma-badge ma-badge--success"><span class="ma-badge-dot"></span>On</span>{{else}}<span class="ma-badge">Not set up</span>{{end}}</div></div>
+      {{if .User.TOTPEnabled}}
+      <form method="post" action="/account/totp/disable" data-confirm="Remove the authenticator app?" data-confirm-text="Codes from the app stop working for sign-in right away." data-confirm-action="Remove authenticator app">
+        <input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">Remove</button>
+      </form>
+      {{else}}<a class="ma-btn ma-btn--secondary ma-btn--sm" href="/account/totp">Set up</a>{{end}}
+    </div>
+    <div>
+      <h3>Passkeys</h3>
+      {{if .User.Passkeys}}
+      <ul class="app-list">
+        {{range .User.Passkeys}}
+        <li class="app-row">
+          <div><div class="ma-cell-primary">{{.Name}}</div><div class="ma-cell-secondary">Added {{fmtTime .CreatedAt}} · last used {{ago .LastUsed}}{{if .Backup}} · synced{{end}}</div></div>
+          <form method="post" action="/account/passkeys/{{.ID}}/delete" data-confirm="Remove this passkey?" data-confirm-text="{{.Name}} can no longer be used to sign in." data-confirm-action="Remove passkey">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">Remove</button>
+          </form>
+        </li>
+        {{end}}
+      </ul>
+      {{else}}<p class="app-small app-muted">No passkeys yet. Add one to sign in without a password.</p>{{end}}
+    </div>
+    <div class="ma-field">
+      <label class="ma-label" for="passkey-name">Name for a new passkey</label>
+      <div class="app-inline app-inline--fill">
+        <input class="ma-input" id="passkey-name" placeholder="MacBook Touch ID">
+        <button class="ma-btn ma-btn--secondary" type="button" data-passkey-register>{{icon "plus" 18}}Add passkey</button>
+      </div>
+      {{template "jserror"}}
+    </div>
+  </div>
+</section>
+
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Password</h2></div></div>
+  {{if not .User.Managed}}
+  <form method="post" action="/account/password">
+    <div class="ma-card-body app-stack">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="text" name="username" value="{{.User.Username}}" autocomplete="username" hidden>
+      <div class="ma-field"><label class="ma-label" for="current">Current password</label><input class="ma-input" id="current" type="password" name="current" autocomplete="current-password"></div>
+      <div class="ma-field"><label class="ma-label" for="new">New password</label><input class="ma-input" id="new" type="password" name="new" autocomplete="new-password" minlength="8" required><span class="ma-hint">At least 8 characters.</span></div>
+      <div class="ma-field"><label class="ma-label" for="confirm">Confirm new password</label><input class="ma-input" id="confirm" type="password" name="confirm" autocomplete="new-password" minlength="8" required></div>
+    </div>
+    <div class="ma-card-footer"><button class="ma-btn ma-btn--secondary">Change password</button></div>
+  </form>
+  {{else}}<div class="ma-card-body"><p class="app-small app-muted">This admin account's password is set in the config file.</p></div>{{end}}
+</section>
+
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Apps</h2><p class="ma-card-desc">Apps you allowed to access your account.</p></div></div>
+  <div class="ma-card-body">
+    {{if .D.Apps}}
+    <ul class="app-list">
+      {{range .D.Apps}}
+      <li class="app-row">
+        <div><div class="ma-cell-primary">{{.Name}}</div><div class="ma-cell-secondary">{{join .Scopes ", "}} · allowed {{fmtTime .GrantedAt}}</div></div>
+        <form method="post" action="/account/consents/delete" data-confirm="Remove access for {{.Name}}?" data-confirm-text="The app loses its refresh tokens for your account and has to ask you again next time." data-confirm-action="Remove access">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="client_id" value="{{.ClientID}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">Remove</button>
+        </form>
+      </li>
+      {{end}}
+    </ul>
+    {{else}}<p class="app-small app-muted">No apps yet. Apps that ask for your consent appear here once you allow them.</p>{{end}}
+  </div>
+</section>
+
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Your sessions</h2></div></div>
+  <div class="ma-card-body">
+    <ul class="app-list">
+    {{range .D.Sessions}}
+      <li><div class="app-inline"><span class="ma-cell-primary">{{.IP}}</span>{{if eq .ID $.Session.ID}}<span class="ma-badge ma-badge--success"><span class="ma-badge-dot"></span>This browser</span>{{end}}</div>
+      <div class="ma-cell-secondary">Signed in {{ago .AuthTime}} · {{range .AMR}}{{.}} {{end}}</div></li>
+    {{end}}
+    </ul>
+  </div>
+  <div class="ma-card-footer">
+    <form method="post" action="/account/sign-out-everywhere" data-confirm="Sign out everywhere?" data-confirm-text="You are signed out on every device, this one included, and apps must ask you to sign in again." data-confirm-action="Sign out everywhere">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">Sign out everywhere</button>
+    </form>
+  </div>
+</section>
+</div>
+{{end}}

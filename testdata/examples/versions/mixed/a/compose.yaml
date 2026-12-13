@@ -1,0 +1,3 @@
+services:
+  idp:
+    image: ghcr.io/mortenskou/idpify:latest

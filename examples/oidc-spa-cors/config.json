@@ -1,0 +1,16 @@
+{
+  "issuer": "http://localhost:${IDP_PORT:-8080}",
+  "listen": "127.0.0.1:${IDP_PORT:-8080}",
+  "in_memory": true,
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "test_mode": {"api_key": "${IDP_TEST_API_KEY}"},
+  "users": [
+    {"id": "alice-1", "username": "alice", "password": "alice-pass", "email": "alice@example.test"}
+  ],
+  "clients": [
+    {"client_id": "spa", "public": true, "name": "Example single-page app",
+     "redirect_uris": ["http://localhost:5173/callback"],
+     "post_logout_redirect_uris": ["http://localhost:5173/"],
+     "allowed_origins": ["http://localhost:4173"]}
+  ]
+}

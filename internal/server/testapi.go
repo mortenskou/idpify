@@ -1,0 +1,150 @@
+package server
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+)
+
+// The test API (test_mode.api_key): endpoints under /test/ that let
+// automated tests reset the server and get tokens without a browser. They
+// exist only when a key is configured, and every request must carry it as
+// a bearer token. Cookies are ignored, so a signed-in browser never
+// authorizes a call and CSRF does not apply.
+
+func (s *Server) testAPIRoutes(mux *http.ServeMux) {
+	if s.cfg.TestMode.APIKey == "" {
+		return
+	}
+	s.log.Warn("the test API is enabled: /test/ issues tokens for any user without a sign-in; use it only in test environments")
+	mux.HandleFunc("POST /test/reset", s.requireAPIKey(s.handleTestReset))
+	mux.HandleFunc("POST /test/token", s.requireAPIKey(s.handleTestToken))
+	mux.HandleFunc("POST /test/keys/rotate", s.requireAPIKey(s.handleTestKeys(s.rotateKeys)))
+	mux.HandleFunc("POST /test/keys/retire", s.requireAPIKey(s.handleTestKeys(s.retireKey)))
+	if s.cfg.CIBA.Enabled {
+		mux.HandleFunc("GET /test/ciba", s.requireAPIKey(s.handleTestCIBAList))
+		mux.HandleFunc("POST /test/ciba/approve", s.requireAPIKey(s.handleTestCIBAAnswer(true)))
+		mux.HandleFunc("POST /test/ciba/deny", s.requireAPIKey(s.handleTestCIBAAnswer(false)))
+	}
+	s.provisioningAPIRoutes(mux)
+}
+
+func (s *Server) requireAPIKey(next http.HandlerFunc) http.HandlerFunc {
+	want := []byte("Bearer " + s.cfg.TestMode.APIKey)
+	return func(w http.ResponseWriter, r *http.Request) {
+		got := r.Header.Get("Authorization")
+		// The scheme is case-insensitive; the key is not.
+		if len(got) > 7 && strings.EqualFold(got[:7], "bearer ") {
+			got = "Bearer " + got[7:]
+		}
+		if subtle.ConstantTimeCompare([]byte(got), want) != 1 {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="idpify test API"`)
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token", "error_description": "the test API needs Authorization: Bearer <test_mode.api_key>"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+// handleTestReset returns the server to the state of a fresh start: the
+// store holds exactly what the configuration seeds, and all sessions,
+// flows, codes, refresh tokens, pending requests, logout state, device
+// codes, CIBA requests, used client assertion IDs, used DPoP proof IDs,
+// issued DPoP nonces and the provisioning log are gone. What was
+// provisioned to apps is forgotten with the store, and the apps are not
+// told.
+// The store is replaced in one write first; only if that worked are the
+// caches cleared, so a failed reset changes nothing. The key stays.
+func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.Replace(s.seed); err != nil {
+		s.log.Error("test API reset failed", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error", "error_description": "reset failed, nothing was changed: " + err.Error()})
+		return
+	}
+	s.sessions.clear()
+	s.flows.clear()
+	s.pending.clear()
+	s.codes.clear()
+	s.refresh.clear()
+	s.logouts.clear()
+	s.devices.clear()
+	s.userCodes.clear()
+	s.ciba.clear()
+	s.cibaIDs.clear()
+	s.assertions.clear()
+	s.pushed.clear()
+	s.dpopJTIs.clear()
+	s.dpopNonces.clear()
+	s.opaque.clear()
+	s.toolkitMFA.clear()
+	s.scimLog.clear()
+	s.log.Info("test API reset")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleTestToken issues the token response the token endpoint gives after
+// a sign-in, for a configured client and user, without the sign-in. The
+// client's fault applies; the user's MFA policy does not, since the test
+// chooses the methods in amr.
+func (s *Server) handleTestToken(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ClientID string   `json:"client_id"`
+		Username string   `json:"username"`
+		Scope    string   `json:"scope"`
+		AMR      []string `json:"amr"`
+		Nonce    string   `json:"nonce"`
+		DPoPJKT  string   `json:"dpop_jkt"`
+		// Audience names the API under a profile that reads it (Auth0).
+		Audience string `json:"audience"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		tokenError(w, oauthError{400, "invalid_request", "body must be a JSON object with client_id, username and optionally scope, amr, nonce and dpop_jkt: " + err.Error()})
+		return
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		tokenError(w, oauthError{400, "invalid_request", "unexpected content after the JSON object"})
+		return
+	}
+	if req.Scope == "" {
+		req.Scope = "openid"
+	}
+	if len(req.AMR) == 0 {
+		req.AMR = []string{"pwd"}
+	}
+	for _, m := range req.AMR {
+		if !slices.Contains([]string{"pwd", "otp", "hwk", "user"}, m) {
+			tokenError(w, oauthError{400, "invalid_request", fmt.Sprintf("amr %q is not one of: pwd, otp, hwk, user", m)})
+			return
+		}
+	}
+	if req.DPoPJKT != "" && !validJKT(req.DPoPJKT) {
+		tokenError(w, oauthError{400, "invalid_request", "dpop_jkt must be the base64url SHA-256 thumbprint (RFC 7638) of a DPoP key: 43 characters"})
+		return
+	}
+	if req.Audience != "" && s.prof.apiScope == nil {
+		tokenError(w, oauthError{400, "invalid_request", "audience is read only under a profile that names APIs with it (auth0); name the API with its scope, such as api://<client_id>/.default"})
+		return
+	}
+	client, err := s.store.Client(req.ClientID)
+	if err != nil {
+		tokenError(w, oauthError{404, "invalid_client", fmt.Sprintf("no client %q", req.ClientID)})
+		return
+	}
+	u, err := s.store.UserByUsername(req.Username)
+	if err != nil {
+		tokenError(w, oauthError{404, "invalid_request", fmt.Sprintf("no user %q", req.Username)})
+		return
+	}
+	if u.Disabled {
+		tokenError(w, oauthError{400, "invalid_grant", "this account is disabled"})
+		return
+	}
+	s.issueTokens(w, client, u, req.Scope, req.Nonce, "", time.Now(), withMFA(req.AMR), tokenOpts{refresh: true, jkt: req.DPoPJKT, audience: req.Audience})
+}

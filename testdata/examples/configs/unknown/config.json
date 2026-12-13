@@ -1,0 +1,6 @@
+{
+  "issuer": "http://localhost:8080",
+  "in_memory": true,
+  "colour": "blue",
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"}
+}

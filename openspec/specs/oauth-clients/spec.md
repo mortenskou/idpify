@@ -1,0 +1,743 @@
+# oauth-clients Specification
+
+## Purpose
+How clients authenticate and send requests beyond the basics: client key sets and private_key_jwt, signed request objects, pushed authorization requests, DPoP-bound tokens, CORS for browser apps and dynamic client registration.
+
+## Requirements
+### Requirement: Clients can hold a public key set
+A client SHALL be able to hold a JWK set of public signing keys, given inline as `jwks` in its configuration entry or on the admin client form. Each key MUST be an RSA key of at least 2048 and at most 8192 bits or an EC key on P-256, without private key parts, with `use` absent or `sig`, and with a `kid` unique in the set when the set has several keys. A set that breaks a rule MUST be refused with an error naming the rule.
+
+#### Scenario: Keys in the configuration
+- **GIVEN** a configuration where client `api` has `jwks` with one RSA 2048-bit key and one P-256 key, each with a `kid`
+- **WHEN** the server starts
+- **THEN** it starts, and an assertion signed with either private key authenticates `api`
+
+#### Scenario: Invalid key set in the configuration
+- **GIVEN** a configuration where a client's `jwks` has a key with a private part `d`, a 1024-bit RSA key, a P-384 key, a key with `use` `enc`, or two keys with the same `kid`
+- **WHEN** it is loaded
+- **THEN** each fails with an error naming the client and the problem
+
+#### Scenario: Keys set in the admin UI
+- **GIVEN** client `web`
+- **WHEN** an administrator pastes a valid JWK set into "Public keys" and saves, and then saves a set with a private part
+- **THEN** the first save is stored with `msg=saved`, and the second is shown again with status 400 naming the problem and nothing is saved
+
+#### Scenario: Oversize RSA key refused
+- **GIVEN** a configuration where client `api` has `jwks` with an RSA key whose modulus has 8200 bits
+- **WHEN** it is loaded
+- **THEN** it fails with an error naming the client, `jwks` and the 8192-bit limit
+
+### Requirement: A client can authenticate with its key instead of a secret
+A confidential client SHALL be able to use the authentication method `private_key_jwt`, set by `token_endpoint_auth_method` in the configuration or as a client type on the admin form. Such a client MUST have at least one key and no secret, and it MUST NOT be able to authenticate with a secret. Setting the method without keys, with a secret, or on a public client MUST be refused.
+
+#### Scenario: Key client created in the admin UI
+- **WHEN** an administrator creates client `api` of type "Private key JWT" with a valid JWK set
+- **THEN** the client is stored without a secret, and a client-credentials request with an assertion signed by the matching private key gets 200
+
+#### Scenario: Secret refused for a key client
+- **GIVEN** a `private_key_jwt` client `api`
+- **WHEN** a token request authenticates as `api` with HTTP Basic and any secret, or with `client_secret` in the body
+- **THEN** the response is 401 `invalid_client`
+
+#### Scenario: Invalid method settings
+- **GIVEN** a configuration where a `private_key_jwt` client has no `jwks`, or has a `client_secret`, or is public, or where a client has `token_endpoint_auth_method` `client_secret_jwt`
+- **WHEN** it is loaded
+- **THEN** each fails with an error naming the client and `token_endpoint_auth_method`
+
+### Requirement: Registered clients can send keys
+With registration enabled, an app SHALL be able to register `jwks`, `token_endpoint_auth_method` `private_key_jwt` and `require_signed_request_object`, and reads of the registration SHALL return them. `jwks_uri`, an invalid key set, and `private_key_jwt` without `jwks` MUST give 400 `invalid_client_metadata` and create nothing.
+
+#### Scenario: Key client registered
+- **GIVEN** registration is enabled
+- **WHEN** an app registers with a valid `jwks`, `token_endpoint_auth_method` `private_key_jwt` and `grant_types` `["client_credentials"]`
+- **THEN** the answer is 201 with the `jwks` and no `client_secret`, and the app gets a token with an assertion signed by its key
+
+#### Scenario: Unsupported key metadata
+- **GIVEN** registration is enabled
+- **WHEN** an app registers with `jwks_uri`, with a `jwks` holding a private key, or with `private_key_jwt` and no `jwks`
+- **THEN** each answer is 400 `invalid_client_metadata` and no client is created
+
+### Requirement: A client's signature is checked only with its own keys
+The system SHALL verify a JWT from a client only with a key in that client's set whose type matches the header `alg` (RS256 and PS256 for RSA, ES256 for P-256) and whose `alg`, when set, equals it, chosen by `kid` when the header has one. It MUST refuse `none`, HMAC and other algorithms, `crit` headers, and keys or key URLs in the header (`jwk`, `jku`, `x5c`, `x5u`).
+
+#### Scenario: Key chosen by kid
+- **GIVEN** client `api` with two RSA keys `k1` and `k2`
+- **WHEN** it authenticates with an RS256 assertion signed by `k2` with `kid` `k2`, and again signed by `k2` with `kid` `k1`
+- **THEN** the first succeeds and the second gets 401 `invalid_client`
+
+#### Scenario: Algorithm confusion
+- **GIVEN** client `api` with one RSA key
+- **WHEN** it sends an assertion with `alg` `none`, one with `alg` `HS256` keyed with the RSA public key's bytes, one with `alg` `ES256`, and one whose header carries a `jwk` of a key the attacker holds and is signed with it
+- **THEN** each gets 401 `invalid_client`
+
+#### Scenario: Signature formats
+- **GIVEN** client `api` with one P-256 key and client `rsa` with one RSA key
+- **WHEN** `api` sends an ES256 assertion whose signature is the 64-byte `r||s` form, then one whose signature is DER-encoded, and `rsa` sends a PS256 assertion with a salt as long as the hash, then one with a longer salt
+- **THEN** the first and third are accepted, and the second and fourth get 401 `invalid_client`
+
+### Requirement: Clients authenticate with a signed assertion
+At the token, introspection and revocation endpoints, a `private_key_jwt` client SHALL authenticate with `client_assertion_type` `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and a `client_assertion` JWT whose `iss` and `sub` are its client ID, signed with one of its keys by RS256, PS256 or ES256. Discovery SHALL list `private_key_jwt` and these algorithms in `token_endpoint_auth_signing_alg_values_supported`.
+
+#### Scenario: Assertion at the token endpoint
+- **GIVEN** a `private_key_jwt` client `api` with an RSA key and a code issued to it
+- **WHEN** it redeems the code with an RS256 assertion and no secret
+- **THEN** the response is 200 with tokens
+
+#### Scenario: Assertion at introspection and revocation
+- **GIVEN** a `private_key_jwt` client `api` with a P-256 key and a refresh token issued to it
+- **WHEN** it introspects and then revokes the refresh token, each time with a fresh ES256 assertion
+- **THEN** introspection answers 200 with `active` `true`, revocation answers 200, and the refresh token no longer works
+
+#### Scenario: Assertion signed with another key
+- **GIVEN** a `private_key_jwt` client `api`
+- **WHEN** it sends an assertion signed with a key that is not in its set
+- **THEN** the response is 401 `invalid_client` and a code sent with it is not consumed
+
+#### Scenario: Assertion from a secret client
+- **GIVEN** a confidential client `web` with a secret and no `private_key_jwt` method
+- **WHEN** it sends a `client_assertion` instead of its secret
+- **THEN** the response is 401 `invalid_client`
+
+#### Scenario: Discovery lists the method
+- **WHEN** a client reads the discovery document
+- **THEN** `token_endpoint_auth_signing_alg_values_supported` is `["RS256","PS256","ES256"]`
+
+### Requirement: The assertion's claims are checked
+An assertion MUST have an `aud` that is, or is an array containing, the issuer or the URL of the endpoint receiving it; an `exp` in the future and at most one hour ahead; a `jti`; `iss` equal to `sub`; and, when the request has a `client_id` parameter, `iss` equal to it. An assertion that breaks a rule MUST get 401 `invalid_client`.
+
+#### Scenario: Accepted audiences
+- **GIVEN** a `private_key_jwt` client `api`
+- **WHEN** it authenticates at `/token` with `aud` equal to the issuer, then with `aud` equal to the token endpoint URL, then with an array holding the token endpoint URL and another value
+- **THEN** each request is authenticated
+
+#### Scenario: Rejected claims
+- **GIVEN** a `private_key_jwt` client `api`
+- **WHEN** it sends assertions with `aud` the userinfo URL, an `exp` in the past, an `exp` two hours ahead, no `jti`, `sub` different from `iss`, or a `client_id` parameter naming another client
+- **THEN** each response is 401 `invalid_client`
+
+### Requirement: An assertion is used once
+The system MUST refuse an assertion whose `jti` was already used by the same client while that earlier assertion has not expired, whether or not the earlier request succeeded.
+
+#### Scenario: Replayed assertion
+- **GIVEN** a `private_key_jwt` client `api` that obtained a token with an assertion
+- **WHEN** it sends the same assertion again
+- **THEN** the response is 401 `invalid_client`
+
+#### Scenario: New jti accepted
+- **GIVEN** a `private_key_jwt` client `api` that obtained a token with an assertion
+- **WHEN** it sends a new assertion with a different `jti`
+- **THEN** the response is 200
+
+#### Scenario: Same jti from another client
+- **GIVEN** `private_key_jwt` clients `api` and `api2`, and `api` used an assertion with `jti` `j1`
+- **WHEN** `api2` authenticates with its own assertion with `jti` `j1`
+- **THEN** the response is 200
+
+### Requirement: A signed request object replaces the request parameters
+The authorization endpoint SHALL accept a `request` parameter holding a JWT signed with one of the client's keys, whose `aud` is or contains the issuer, whose `iss` and `client_id`, when present, equal the outer `client_id`, and whose `exp` and `nbf`, when present, are valid. It SHALL then use only the parameters inside the object. Discovery SHALL list these algorithms in `request_object_signing_alg_values_supported`.
+
+#### Scenario: Request object used
+- **GIVEN** client `api` with an RSA key and a registered redirect URI
+- **WHEN** a browser sends `/authorize` with only `client_id=api` and a `request` signed by the key holding `response_type=code`, `redirect_uri`, `scope=openid`, `state=in` and `nonce=n1`, and the user signs in
+- **THEN** the browser is redirected to that redirect URI with a `code` and `state=in`, and the ID token from the code has `nonce` `n1`
+
+#### Scenario: Outer parameters ignored (request object)
+- **GIVEN** client `api` with an RSA key
+- **WHEN** a signed-in browser sends a valid `request` holding `state=in` and `scope=openid`, together with outer `state=out` and `scope=openid email`
+- **THEN** the response carries `state=in`, and the issued tokens have scope `openid`
+
+#### Scenario: Redirect URI only inside a valid object
+- **GIVEN** client `api` with an RSA key and two registered redirect URIs
+- **WHEN** a browser sends `/authorize` with only `client_id=api` and a valid `request` holding the second redirect URI, and the user signs in
+- **THEN** the browser is redirected to the second redirect URI with a `code`
+
+#### Scenario: Discovery lists the algorithms
+- **WHEN** a client reads the discovery document
+- **THEN** `request_object_signing_alg_values_supported` is `["RS256","PS256","ES256"]`
+
+### Requirement: A request object that fails is refused
+A request object that is malformed or encrypted, unsigned, signed with a key not in the client's set, from a client without keys, for another audience, expired, naming another client, or holding `request` or `request_uri`, MUST make the client receive `invalid_request_object` at the redirect URI given by the outer parameters, without a sign-in page. When the outer parameters give no registered redirect URI, the response MUST be a 400 page.
+
+#### Scenario: Invalid request objects
+- **GIVEN** client `api` with an RSA key and one registered redirect URI
+- **WHEN** a browser sends a `request` signed with another key, one with `alg` `none`, one with `aud` another issuer, one with an `exp` in the past, one whose `client_id` is `web`, and one holding a `request_uri`
+- **THEN** each is redirected to the registered URI with `error=invalid_request_object` and no `code`, and no sign-in page is shown
+
+#### Scenario: Client without keys
+- **GIVEN** client `web` with no keys
+- **WHEN** a browser sends `/authorize` for `web` with a `request` parameter
+- **THEN** the client receives `error=invalid_request_object`
+
+#### Scenario: Redirect URI only inside a failing object
+- **GIVEN** client `api` with two registered redirect URIs
+- **WHEN** a browser sends `client_id=api` and a `request` signed with another key that holds one of those redirect URIs, and no outer `redirect_uri`
+- **THEN** the response is 400 with an "Invalid redirect_uri" page and no `Location` header
+
+### Requirement: A client can require signed request objects
+A client SHALL be able to require signed request objects, set by `require_signed_request_object` in the configuration, on the admin form or in registration. An authorization request from such a client without a `request` parameter MUST make the client receive `invalid_request`.
+
+#### Scenario: Required and sent
+- **GIVEN** client `api` requiring signed request objects
+- **WHEN** a signed-in browser sends a valid `request`
+- **THEN** the client receives a `code`
+
+#### Scenario: Required and missing
+- **GIVEN** client `api` requiring signed request objects
+- **WHEN** a browser sends a plain authorization request for `api` with valid parameters
+- **THEN** the client receives `error=invalid_request` and no sign-in page is shown
+
+### Requirement: Clients push authorization requests
+`POST /par` SHALL accept the authorization request parameters, or a signed `request` object, from a client authenticated as at the token endpoint, check them as the authorization endpoint would, and answer 201 with a `request_uri` of the form `urn:ietf:params:oauth:request_uri:<random>` and `expires_in` 60. Discovery SHALL list it as `pushed_authorization_request_endpoint`. A client that fails to authenticate MUST get 401 `invalid_client`.
+
+#### Scenario: Request pushed
+- **GIVEN** confidential client `web`
+- **WHEN** it posts `response_type=code`, its `redirect_uri`, `scope=openid` and `state=p1` to `/par` with its secret
+- **THEN** the response is 201 JSON with a `request_uri` starting with `urn:ietf:params:oauth:request_uri:` and `expires_in` 60
+
+#### Scenario: Unauthenticated push
+- **WHEN** a request is posted to `/par` for client `web` with a wrong secret, or for an unknown client
+- **THEN** the response is 401 `invalid_client` and no `request_uri` is issued
+
+#### Scenario: Discovery lists the endpoint
+- **WHEN** a client reads the discovery document
+- **THEN** `pushed_authorization_request_endpoint` is `{issuer}/par` and `require_pushed_authorization_requests` is `false`
+
+### Requirement: Invalid pushed requests are refused
+A pushed request that the authorization endpoint would refuse, or that carries `request_uri`, MUST get a 400 JSON error and no `request_uri`: `invalid_request` for an unregistered redirect URI, a missing PKCE challenge from a public client or a `request_uri` parameter, `unsupported_response_type` or `unauthorized_client` for a response type, and `invalid_request_object` for a failing request object.
+
+#### Scenario: Invalid pushed parameters
+- **GIVEN** confidential client `web` and public client `spa`
+- **WHEN** `web` pushes an unregistered `redirect_uri`, `response_type=token`, a `request_uri` parameter, or a `request` signed with an unknown key, and `spa` pushes a code request without `code_challenge`
+- **THEN** the answers are 400 `invalid_request`, `unsupported_response_type`, `invalid_request`, `invalid_request_object` and `invalid_request`, each without a `request_uri`
+
+#### Scenario: Request object pushed
+- **GIVEN** `private_key_jwt` client `api` with an RSA key
+- **WHEN** it pushes a valid signed `request` and authenticates with an assertion whose `aud` is the PAR endpoint URL
+- **THEN** the response is 201 with a `request_uri`
+
+### Requirement: A pushed request is used by its request_uri
+The authorization endpoint SHALL run a request with `client_id` and a pushed `request_uri` using only the pushed parameters, ignoring other outer parameters, and the result SHALL be what the same request sent directly would give.
+
+#### Scenario: Pushed request completed
+- **GIVEN** client `web` pushed a request with `state=p1` and `nonce=n1` and got a `request_uri`
+- **WHEN** a browser sends `/authorize?client_id=web&request_uri=…` and the user signs in
+- **THEN** the browser is redirected to the pushed redirect URI with a `code` and `state=p1`, and the ID token from the code has `nonce` `n1`
+
+#### Scenario: Outer parameters ignored (PAR)
+- **GIVEN** client `web` pushed a request with `state=p1` and `scope=openid`
+- **WHEN** a signed-in browser sends its `request_uri` with outer `state=out` and `scope=openid email`
+- **THEN** the response carries `state=p1`, and the issued tokens have scope `openid`
+
+### Requirement: A request_uri is single-use, short-lived and bound to its client
+A pushed `request_uri` MUST work only once, only within 60 seconds of the push, and only with the `client_id` of the client that pushed it. Otherwise the client MUST receive `invalid_request_uri` at the redirect URI given by the outer parameters, or a 400 page when they give no registered redirect URI, and no sign-in page.
+
+#### Scenario: Used twice
+- **GIVEN** client `web`, with one registered redirect URI, pushed a request and the browser used its `request_uri`
+- **WHEN** the browser sends the same `request_uri` again
+- **THEN** the client receives `error=invalid_request_uri`
+
+#### Scenario: Expired
+- **GIVEN** a `request_uri` pushed by `web` more than 60 seconds ago
+- **WHEN** a browser sends it
+- **THEN** the client receives `error=invalid_request_uri` and no sign-in page is shown
+
+#### Scenario: Another client's request_uri
+- **GIVEN** a `request_uri` pushed by `web`
+- **WHEN** a browser sends it with `client_id=api`
+- **THEN** `api` receives `error=invalid_request_uri`, and the `request_uri` still works for `web`
+
+#### Scenario: Unknown request_uri without a redirect URI
+- **GIVEN** a client with two registered redirect URIs
+- **WHEN** a browser sends its `client_id` with a `request_uri` that was never issued and no `redirect_uri`
+- **THEN** the response is 400 with an "Invalid redirect_uri" page and no `Location` header
+
+### Requirement: A client can require pushed requests
+A client SHALL be able to require pushed authorization requests, set by `require_pushed_authorization_requests` in the configuration, on the admin form or in registration. An authorization request from such a client that does not use a pushed `request_uri` MUST make the client receive `invalid_request` without a sign-in page.
+
+#### Scenario: Required and pushed
+- **GIVEN** client `web` with `require_pushed_authorization_requests` on
+- **WHEN** it pushes a request and a signed-in browser uses the `request_uri`
+- **THEN** the client receives a `code`
+
+#### Scenario: Required and not pushed
+- **GIVEN** client `web` with `require_pushed_authorization_requests` on
+- **WHEN** a browser sends a plain, otherwise valid authorization request for `web`
+- **THEN** the client receives `error=invalid_request` and no sign-in page is shown
+
+#### Scenario: Set in the admin UI and registration
+- **GIVEN** registration is enabled
+- **WHEN** an administrator turns on "Require pushed authorization requests" for `web`, and an app registers with `require_pushed_authorization_requests` `true`
+- **THEN** both settings are stored, the registration response returns the value, and plain authorization requests from either client get `invalid_request`
+
+### Requirement: Token requests can carry a DPoP proof
+The token endpoint SHALL accept one `DPoP` header holding a JWT with `typ` `dpop+jwt`, `alg` RS256, PS256 or ES256, a public RSA (2048 to 8192 bits) or P-256 key in `jwk`, `htm` `POST`, `htu` the URL called, an `iat` within 60 seconds of now and a `jti` not seen before, whose signature verifies with that key. Any other proof MUST get 400 `invalid_dpop_proof` naming the failed rule, and no token.
+
+#### Scenario: Valid proof
+- **GIVEN** a P-256 key pair held by client `web`
+- **WHEN** `web` redeems a code with a `DPoP` proof signed with ES256 for `POST` and `{issuer}/token`
+- **THEN** the response is 200
+
+#### Scenario: Each algorithm
+- **GIVEN** proofs signed with RS256 and PS256 by a 2048-bit RSA key and with ES256 by a P-256 key
+- **WHEN** each is sent with a client credentials request
+- **THEN** each response is 200
+
+#### Scenario: Proof for another request
+- **WHEN** a token request carries a proof whose `htm` is `GET`, or whose `htu` is `{issuer}/userinfo`
+- **THEN** the response is 400 `invalid_dpop_proof` naming `htm` or `htu`, and a code sent with it can still be redeemed
+
+#### Scenario: Stale or future proof
+- **WHEN** a proof's `iat` is 120 seconds in the past or 120 seconds in the future
+- **THEN** the response is 400 `invalid_dpop_proof` naming `iat`
+
+#### Scenario: Replayed proof
+- **GIVEN** a proof that was accepted once
+- **WHEN** the same proof is sent with another token request
+- **THEN** the response is 400 `invalid_dpop_proof` saying the `jti` was used
+
+#### Scenario: Malformed or unsafe proofs
+- **WHEN** a proof has `typ` `JWT`; `alg` `none` or `HS256`; `alg` RS256 with an EC key; a `jwk` holding a private part `d`; a 1024-bit RSA key; a `jku`, `x5c`, `x5u` or `crit` header; a signature by another key; no `jti`; or two `DPoP` headers are sent
+- **THEN** each response is 400 `invalid_dpop_proof` and no token is issued
+
+#### Scenario: Oversize RSA key in a proof
+- **WHEN** a token request redeeming a code carries a proof whose `jwk` is an RSA key with an 8200-bit modulus
+- **THEN** the response is 400 `invalid_dpop_proof` naming the 8192-bit limit, no token is issued, and the code can still be redeemed
+
+### Requirement: A valid proof binds the access token
+With a valid proof, the access token SHALL carry `cnf` with `jkt`, the base64url RFC 7638 SHA-256 thumbprint of the proof key, and the response `token_type` SHALL be `DPoP`. This MUST hold for the authorization code, refresh token, client credentials, device code, token exchange and password grants. Without a proof, the response MUST be as it is today, with `token_type` `Bearer` and no `cnf`.
+
+#### Scenario: Bound token
+- **GIVEN** a proof key whose RFC 7638 thumbprint, computed independently, is `T`
+- **WHEN** a client redeems a code with a valid proof for that key
+- **THEN** `token_type` is `DPoP`, the access token has `cnf.jkt` `T`, and the ID token has no `cnf`
+
+#### Scenario: Every grant
+- **GIVEN** the password grant, the device flow and token exchange are on
+- **WHEN** a valid proof is sent with each of the six grants
+- **THEN** every access token carries `cnf.jkt` of the proof key and every response has `token_type` `DPoP`
+
+#### Scenario: No proof
+- **WHEN** a client that does not require DPoP redeems a code without a `DPoP` header
+- **THEN** `token_type` is `Bearer` and the access token has no `cnf`
+
+### Requirement: Clients can require DPoP
+A client SHALL accept `dpop_bound_access_tokens` from the configuration, the admin client form and dynamic registration, and registration SHALL return it. For such a client a token request without a proof MUST get 400 `invalid_dpop_proof`, and an authorization request whose response type returns an access token MUST get `invalid_request` at the redirect URI.
+
+#### Scenario: Set in the configuration
+- **GIVEN** client `spa` configured with `dpop_bound_access_tokens` `true`
+- **WHEN** an administrator opens the client's page
+- **THEN** the "Require DPoP" setting is shown as on
+
+#### Scenario: Set through registration
+- **GIVEN** registration is enabled
+- **WHEN** an app registers with `dpop_bound_access_tokens` `true`, and another with `dpop_bound_access_tokens` `"yes"`
+- **THEN** the first answer is 201 and carries `dpop_bound_access_tokens` `true`, and the second is 400 `invalid_client_metadata`
+
+#### Scenario: Token request without a proof
+- **GIVEN** client `spa` requiring DPoP and an authorization code for it
+- **WHEN** `spa` redeems the code without a `DPoP` header
+- **THEN** the response is 400 `invalid_dpop_proof`, and redeeming the code with a valid proof then succeeds
+
+#### Scenario: Access token from the authorization endpoint
+- **GIVEN** client `spa` requiring DPoP and allowed implicit access tokens
+- **WHEN** it sends an authorization request with `response_type=code token` and `state=s1`
+- **THEN** the browser is redirected to the redirect URI with `error=invalid_request` and `state=s1`, and no token is issued
+
+### Requirement: An authorization code can be bound to a key
+An authorization request MAY carry `dpop_jkt`. The code SHALL then be redeemable only with a valid proof whose key has that thumbprint; a proof of another key or no proof MUST get 400 `invalid_grant` and the code MUST then be used up. A `dpop_jkt` that is not 43 base64url characters MUST get `invalid_request` at the redirect URI.
+
+#### Scenario: Matching key
+- **GIVEN** an authorization request with `dpop_jkt` the thumbprint of key `K`
+- **WHEN** the client redeems the code with a proof signed by `K`
+- **THEN** the response is 200 and the access token's `cnf.jkt` equals the `dpop_jkt`
+
+#### Scenario: Other key or no proof
+- **GIVEN** a code issued for `dpop_jkt` of key `K`
+- **WHEN** the client redeems it with a proof of key `K2`, and with another such code without a proof
+- **THEN** both responses are 400 `invalid_grant`, and redeeming either code again with a proof of `K` gets 400 `invalid_grant`
+
+#### Scenario: Malformed dpop_jkt
+- **WHEN** an authorization request carries `dpop_jkt=abc` and `state=s1`
+- **THEN** the browser is redirected to the redirect URI with `error=invalid_request` and `state=s1`
+
+### Requirement: Pushed requests can bind the code
+A pushed authorization request SHALL accept `dpop_jkt`, and a `DPoP` proof on the push (with `htu` the push endpoint) that is valid SHALL bind the code to its key. When both are sent they MUST name the same key, otherwise the push gets 400 `invalid_dpop_proof`.
+
+#### Scenario: Proof on the push
+- **GIVEN** a client that pushes an authorization request with a valid `DPoP` proof of key `K`
+- **WHEN** the browser uses the returned `request_uri` and the client redeems the code with a proof of `K`, and another such code with a proof of `K2`
+- **THEN** the first redemption is 200 and the second is 400 `invalid_grant`
+
+#### Scenario: Proof and dpop_jkt disagree
+- **WHEN** a client pushes a request with `dpop_jkt` of key `K2` and a `DPoP` proof of key `K`
+- **THEN** the response is 400 `invalid_dpop_proof` and no `request_uri` is issued
+
+### Requirement: Public clients' refresh tokens are bound to the key
+A refresh token issued to a public client in a response to a request with a valid proof SHALL be usable only with a valid proof of the same key; any other use MUST get 400 `invalid_grant` and use the token up. Refresh tokens of confidential clients, and those issued without a proof, MUST NOT be bound.
+
+#### Scenario: Public client refreshes with its key
+- **GIVEN** public client `spa` holding a refresh token issued with a proof of key `K`
+- **WHEN** it refreshes with a new proof of `K`
+- **THEN** the response is 200 with `token_type` `DPoP`, and the new refresh token is bound to `K` too
+
+#### Scenario: Public client refreshes with another key or none
+- **GIVEN** public client `spa` holding refresh tokens bound to key `K`
+- **WHEN** it refreshes one with a proof of key `K2`, and another without a proof
+- **THEN** both responses are 400 `invalid_grant`, and neither refresh token works afterwards
+
+#### Scenario: Confidential client is not bound
+- **GIVEN** confidential client `web` holding a refresh token issued with a proof of key `K`
+- **WHEN** it refreshes without a proof
+- **THEN** the response is 200 with `token_type` `Bearer`
+
+### Requirement: Userinfo accepts DPoP-bound tokens with a proof
+Userinfo SHALL accept a bound access token in `Authorization: DPoP` with a `DPoP` proof whose `htm` is the request method, `htu` the userinfo URL, `ath` the base64url SHA-256 of the token, and whose key thumbprint equals `cnf.jkt`. A failed proof MUST get 401 with `WWW-Authenticate` scheme `DPoP` and `error="invalid_dpop_proof"`; a bound token sent as `Bearer` MUST get 401 `invalid_token`.
+
+#### Scenario: Bound token with a proof
+- **GIVEN** an access token bound to key `K`
+- **WHEN** a client requests `GET /userinfo` with `Authorization: DPoP <token>` and a proof of `K` with `htm` `GET`, `htu` `{issuer}/userinfo` and the token's `ath`
+- **THEN** the response is 200 with the user's claims
+
+#### Scenario: Wrong ath, key, method or replay
+- **GIVEN** an access token bound to key `K`
+- **WHEN** it is sent with a proof without `ath`, with the `ath` of another token, signed by key `K2`, with `htm` `POST` on a GET, or with a proof already used
+- **THEN** each response is 401 with `WWW-Authenticate` starting `DPoP` and carrying `error="invalid_dpop_proof"`
+
+#### Scenario: Bound token as bearer
+- **GIVEN** an access token bound to key `K`
+- **WHEN** it is sent as `Authorization: Bearer <token>`, or in a POST body as `access_token`
+- **THEN** each response is 401 `invalid_token`
+
+#### Scenario: Unbound token with the DPoP scheme
+- **GIVEN** a bearer access token without `cnf`
+- **WHEN** it is sent as `Authorization: DPoP <token>` with a valid proof
+- **THEN** the response is 401 `invalid_token`
+
+### Requirement: Clients can be made to use server nonces
+A client SHALL accept `dpop_nonce` from the configuration and the admin client form. For such a client, the token endpoint and userinfo MUST refuse a proof without a nonce the server issued in the last five minutes with `use_dpop_nonce` (400 at the token endpoint, 401 with the `DPoP` scheme at userinfo) and a fresh `DPoP-Nonce` header, and SHALL send `DPoP-Nonce` on its successful DPoP responses.
+
+#### Scenario: Nonce retry
+- **GIVEN** client `web` with `dpop_nonce` on
+- **WHEN** it redeems a code with a proof without `nonce`, then with a new proof carrying the `DPoP-Nonce` value it received
+- **THEN** the first response is 400 `use_dpop_nonce` with a `DPoP-Nonce` header and the code still works, and the second is 200
+
+#### Scenario: Unknown nonce
+- **GIVEN** client `web` with `dpop_nonce` on
+- **WHEN** it sends a proof whose `nonce` the server never issued, at the token endpoint and at userinfo
+- **THEN** the responses are 400 `use_dpop_nonce` and 401 with `error="use_dpop_nonce"`, each with a `DPoP-Nonce` header
+
+#### Scenario: Nonce not required
+- **GIVEN** client `web` without `dpop_nonce`
+- **WHEN** it sends a valid proof without `nonce`
+- **THEN** the response is 200
+
+### Requirement: Discovery advertises DPoP
+The discovery document at the root, and at each profile discovery path whose provider has DPoP (Okta, Auth0), SHALL carry `dpop_signing_alg_values_supported` listing exactly the proof algorithms accepted. A profile discovery document whose provider lacks DPoP MUST NOT carry it.
+
+#### Scenario: Algorithms listed
+- **WHEN** a client reads `/.well-known/openid-configuration`
+- **THEN** `dpop_signing_alg_values_supported` is `["RS256","PS256","ES256"]`
+
+#### Scenario: Tenant token endpoint
+- **GIVEN** Entra tenant ID `T`
+- **WHEN** a client reads the tenant discovery and redeems a code at `/T/oauth2/v2.0/token` with a proof whose `htu` is that URL
+- **THEN** discovery has no `dpop_signing_alg_values_supported`, and the response is 200 with `token_type` `Bearer` and an access token without `cnf`
+
+#### Scenario: Okta path
+- **GIVEN** the Okta profile with default settings
+- **WHEN** a client reads `/oauth2/default/.well-known/openid-configuration` and redeems a code at `/oauth2/default/v1/token` with a proof whose `htu` is that URL
+- **THEN** discovery lists the same algorithms and the response is 200 with `token_type` `DPoP`
+
+### Requirement: DPoP-bound tokens can be broken on purpose
+A client with fault `dpop_wrong_jkt` SHALL receive, for a request with a valid proof, a `DPoP` access token whose `cnf.jkt` is not the proof key's thumbprint; with `dpop_no_cnf`, a `DPoP` access token without `cnf`. Requests without a proof MUST be unaffected, and userinfo MUST refuse both tokens with 401.
+
+#### Scenario: Broken bound tokens
+- **GIVEN** client `web` with fault `dpop_wrong_jkt`, and client `web2` with `dpop_no_cnf`
+- **WHEN** each redeems a code with a valid proof of key `K`
+- **THEN** `web`'s access token has a `cnf.jkt` other than `K`'s thumbprint, `web2`'s has no `cnf`, both responses have `token_type` `DPoP`, and userinfo answers 401 to each sent with a proof of `K`
+
+#### Scenario: No proof, no effect
+- **GIVEN** client `web` with fault `dpop_wrong_jkt`
+- **WHEN** it redeems a code without a proof
+- **THEN** the response is 200 with `token_type` `Bearer` and an access token without `cnf` that userinfo accepts
+
+#### Scenario: Unknown DPoP fault name
+- **WHEN** the configuration sets a client's fault to `dpop_wrong_key`
+- **THEN** loading fails naming the fault and the accepted values
+
+### Requirement: The test API issues bound tokens
+`POST /test/token` SHALL accept an optional `dpop_jkt` and then return a response with `token_type` `DPoP` and an access token whose `cnf.jkt` is that value. A `dpop_jkt` that is not 43 base64url characters MUST get 400.
+
+#### Scenario: Bound test token
+- **GIVEN** the test API on
+- **WHEN** a test asks for a token for `web` and `alice` with `dpop_jkt` the thumbprint of key `K`
+- **THEN** the access token has that `cnf.jkt`, and userinfo accepts it with a proof of `K` and refuses it as bearer
+
+#### Scenario: Malformed test dpop_jkt
+- **GIVEN** the test API on
+- **WHEN** a test asks for a token with `dpop_jkt` `abc`
+- **THEN** the response is 400
+
+### Requirement: Allowed origins of a client
+A client's allowed origins SHALL be the origin (scheme, host and port, with the scheme's default port left out and scheme and host in lower case) of each of its registered `http` and `https` redirect URIs, together with each entry of its `allowed_origins` list. Redirect URIs with another scheme MUST contribute no origin. Changes to a client's redirect URIs or allowed origins SHALL apply to the next request.
+
+#### Scenario: Origins from redirect URIs and the extra list
+- **GIVEN** public client `spa` with redirect URIs `https://App.test:443/callback` and `com.example.app:/cb`, and `allowed_origins` `["http://localhost:5173"]`
+- **WHEN** a code exchange for `spa` is posted to `/token` with `Origin: https://app.test`, and another with `Origin: http://localhost:5173`
+- **THEN** both answer 200 with `Access-Control-Allow-Origin` equal to the request's `Origin`
+
+#### Scenario: Removing a redirect URI removes its origin
+- **GIVEN** client `spa` whose only redirect URI is `https://app.test/callback`
+- **WHEN** an administrator changes it to `https://other.test/callback`, and `spa` then posts to `/introspect` with `Origin: https://app.test`
+- **THEN** the response is 200 and has no `Access-Control-Allow-Origin` header
+
+### Requirement: The allowed origins setting is validated
+An `allowed_origins` entry MUST be an `http` or `https` origin with a host and no user information, path other than empty or `/`, query or fragment, or `*` for a client with `allow_any_origin` on. Any other value, including `null` and `*` without `allow_any_origin`, MUST be refused: at load with a message naming the client and the value, on the admin form with the form shown again and an error, and at registration with 400 `invalid_client_metadata`.
+
+#### Scenario: Invalid allowed origin in the config file
+- **WHEN** the server loads a config file whose client `spa` has `allowed_origins` `["https://app.test/callback"]`, or `["*"]` without `allow_any_origin`
+- **THEN** loading fails with a message naming client `spa` and the value; for the path it says that an origin is `scheme://host[:port]` without a path, and for `*` that it needs `allow_any_origin`
+
+#### Scenario: Allowed origins on the admin form
+- **GIVEN** an administrator signed in
+- **WHEN** they save client `spa` with "Allowed origins" `http://localhost:5173`, and then try to save it with `null`
+- **THEN** the first save is stored and a token request for `spa` from `http://localhost:5173` gets that origin in `Access-Control-Allow-Origin`; the second answers 400 with the form and an error naming the value, and the stored list is unchanged
+
+#### Scenario: Allowed origins through dynamic registration
+- **GIVEN** registration enabled
+- **WHEN** a client registers with `allowed_origins` `["http://localhost:5173"]`, and another registration sends `["ftp://files.test"]`
+- **THEN** the first answers 201 with `allowed_origins` `["http://localhost:5173"]` in the response; the second answers 400 `invalid_client_metadata` and creates no client
+
+### Requirement: Clients that allow any origin
+A client with `allow_any_origin` on (off by default) SHALL treat every `Origin` except `null` as an allowed origin, echoing the request's origin, never `*`, in `Access-Control-Allow-Origin`. The setting SHALL be settable in the config file, on the admin client form and through dynamic registration, and SHALL change nothing for other clients.
+
+#### Scenario: Any origin for a client that allows it
+- **GIVEN** public client `play` with `allow_any_origin` on and redirect URI `https://play.test/cb`, and client `spa` with redirect URI `https://app.test/callback`
+- **WHEN** `play` exchanges a code at `/token` with `Origin: https://anything.test`, `play` sends another request with `Origin: null`, and `spa` exchanges a code with `Origin: https://anything.test`
+- **THEN** the first answers 200 with `Access-Control-Allow-Origin: https://anything.test` and no `Access-Control-Allow-Credentials`; the second and third answer 400 `invalid_request`
+
+#### Scenario: Allow any origin in the config file, admin form and registration
+- **GIVEN** registration enabled and an administrator signed in
+- **WHEN** a config file gives client `play` `allow_any_origin: true` and `allowed_origins` `["*"]`, the administrator turns "Allow any origin" on for client `spa`, and a client registers with `allow_any_origin: true`, and another registers with `allowed_origins` `["*"]` alone
+- **THEN** the file loads, the admin save is stored, and the first registration answers 201 with `allow_any_origin: true`, so each of the three clients accepts `Origin: https://anything.test` at `/token`; the last registration answers 400 `invalid_client_metadata`
+
+### Requirement: Cross-origin answers for the identified client
+The token, userinfo, revocation, introspection, pushed authorization request and device authorization endpoints SHALL, when `Origin` is an allowed origin of the identified client (the authenticated client, or at userinfo the access token's client), add `Access-Control-Allow-Origin` with that origin and `Access-Control-Expose-Headers` naming `WWW-Authenticate` and `DPoP-Nonce`. No answer MAY carry `Access-Control-Allow-Credentials`; the security headers MUST stay.
+
+#### Scenario: Token request from the client's origin
+- **GIVEN** public client `spa` with redirect URI `https://app.test/callback`
+- **WHEN** `spa` exchanges a code with PKCE at `/token` with `Origin: https://app.test`
+- **THEN** the response is 200 with tokens, `Access-Control-Allow-Origin: https://app.test`, `Access-Control-Expose-Headers` containing `WWW-Authenticate` and `DPoP-Nonce`, `Vary` containing `Origin`, no `Access-Control-Allow-Credentials`, and the usual `Content-Security-Policy` and `X-Frame-Options`
+
+#### Scenario: Userinfo follows the access token's client
+- **GIVEN** an access token issued to `spa` (redirect URI `https://app.test/callback`)
+- **WHEN** it is sent to `/userinfo` as a bearer token with `Origin: https://app.test`, with `Origin: https://web.test`, and an invalid token is sent with `Origin: https://web.test`
+- **THEN** the first answers 200 with `Access-Control-Allow-Origin: https://app.test`; the second answers 200 without `Access-Control-Allow-Origin`; the third answers 401 with `WWW-Authenticate`, `Access-Control-Allow-Origin: https://web.test` and `WWW-Authenticate` listed in `Access-Control-Expose-Headers`
+
+#### Scenario: Revocation, introspection, PAR and device authorization
+- **GIVEN** the device flow on, and public client `spa` with redirect URI `https://app.test/callback`
+- **WHEN** `spa` posts to `/revoke`, `/introspect`, `/par` and `/device_authorization` with `Origin: https://app.test`, and repeats each with `Origin: https://evil.test`
+- **THEN** each first request answers as without CORS (200, 200, 201, 200) with `Access-Control-Allow-Origin: https://app.test`, and each repeat answers the same status with no `Access-Control-Allow-Origin`
+
+#### Scenario: Faults still apply
+- **GIVEN** client `spa` with fault `bad_signature`
+- **WHEN** it exchanges a code at `/token` with `Origin: https://app.test`
+- **THEN** the response carries `Access-Control-Allow-Origin: https://app.test` and an ID token whose signature does not verify
+
+### Requirement: The token endpoint refuses origins the client does not allow
+A token request whose client authenticated and whose `Origin`, including `null`, is not an allowed origin of that client MUST be refused, for every grant type and before the grant is processed, with 400 `invalid_request` and an `error_description` naming the origin, the client and how to allow it, using up no code, refresh token or device code. A request without `Origin` MUST be processed as before.
+
+#### Scenario: Another client's origin
+- **GIVEN** public client `spa` with redirect URI `https://app.test/callback` and client `web` with redirect URI `https://web.test/callback`
+- **WHEN** `spa` exchanges a valid code at `/token` with `Origin: https://web.test`, and then exchanges the same code with `Origin: https://app.test`
+- **THEN** the first answers 400 `invalid_request` whose `error_description` contains `https://web.test`, `spa` and `allowed_origins`; the second answers 200 with tokens, because the code was not used up
+
+#### Scenario: Every grant is refused, and nothing is used up
+- **GIVEN** client `spa` with a refresh token, and confidential client `svc` with redirect URI `https://svc.test/cb`
+- **WHEN** `spa` redeems the refresh token with `Origin: https://evil.test`, `svc` asks for `client_credentials` with `Origin: https://evil.test`, and `spa` then redeems the refresh token without `Origin`
+- **THEN** the first two answer 400 `invalid_request`; the third answers 200 with tokens
+
+#### Scenario: No Origin header
+- **WHEN** a confidential client exchanges a code at `/token` without an `Origin` header
+- **THEN** the response is 200 with no `Access-Control-Allow-Origin` header and with `Vary` containing `Origin`
+
+### Requirement: Errors readable by any registered origin
+When an endpoint that checks origins identified no client (client authentication failed or was missing, or the access token was invalid), or the token endpoint refused the request's origin, the answer SHALL carry `Access-Control-Allow-Origin` for an `Origin` that is an allowed origin of any client, so the app can read the error, and MUST carry no CORS headers for any other origin.
+
+#### Scenario: Failed client authentication is readable by a registered origin
+- **WHEN** a request to `/token` from `Origin: https://web.test` names client `web` with a wrong secret, and another from `Origin: https://evil.test` does the same
+- **THEN** both answer 401 `invalid_client`; the first carries `Access-Control-Allow-Origin: https://web.test`, the second no `Access-Control-Allow-Origin`
+
+#### Scenario: A refused origin can read the refusal only if it is registered
+- **GIVEN** public client `spa` with redirect URI `https://app.test/callback` and client `web` with redirect URI `https://web.test/callback`
+- **WHEN** `spa` exchanges a code at `/token` with `Origin: https://web.test`, and another with `Origin: https://evil.test`, and another with `Origin: null`
+- **THEN** all three answer 400 `invalid_request` with `Vary` containing `Origin`; the first carries `Access-Control-Allow-Origin: https://web.test`, the other two no `Access-Control-Allow-Origin`
+
+### Requirement: Other endpoints process other origins without CORS headers
+At userinfo, revocation, introspection, pushed authorization requests and device authorization, a request whose `Origin` is not accepted, including `null`, and a request without `Origin`, MUST be processed as without CORS, and the answer MUST carry no `Access-Control-Allow-Origin`. Every answer from an endpoint that checks origins, the token endpoint included, MUST carry `Vary: Origin`.
+
+#### Scenario: Another client's origin at introspection and a null origin at revocation
+- **GIVEN** public client `spa` with redirect URI `https://app.test/callback` and client `web` with redirect URI `https://web.test/callback`
+- **WHEN** `spa` introspects its access token with `Origin: https://web.test`, and revokes it with `Origin: null`
+- **THEN** introspection answers 200 with `active: true`, and revocation answers 200 and the token is revoked; neither has `Access-Control-Allow-Origin`, and both have `Vary` containing `Origin`
+
+### Requirement: Preflight requests
+An `OPTIONS` request with `Origin` and `Access-Control-Request-Method` to an endpoint that answers CORS SHALL, without running the endpoint, be answered 204 with `Access-Control-Allow-Origin`, the endpoint's methods, the requested headers and `Vary: Origin`, and no `Access-Control-Allow-Credentials`, when the origin is allowed by any client, or is not `null` and some client allows any origin.
+
+#### Scenario: Preflight from a registered origin
+- **GIVEN** client `spa` with redirect URI `https://app.test/callback`
+- **WHEN** `OPTIONS /token` carries `Origin: https://app.test`, `Access-Control-Request-Method: POST` and `Access-Control-Request-Headers: content-type, dpop, auth0-client`
+- **THEN** the response is 204 with `Access-Control-Allow-Origin: https://app.test`, `POST` in `Access-Control-Allow-Methods`, `content-type`, `dpop` and `auth0-client` in `Access-Control-Allow-Headers`, `Access-Control-Max-Age: 600`, and no `Access-Control-Allow-Credentials`
+
+#### Scenario: Userinfo preflight with a bearer token
+- **WHEN** `OPTIONS /userinfo` carries `Origin: https://app.test`, `Access-Control-Request-Method: GET` and `Access-Control-Request-Headers: authorization`
+- **THEN** the response is 204 with `Access-Control-Allow-Origin: https://app.test`, `GET` and `POST` in `Access-Control-Allow-Methods` and `authorization` in `Access-Control-Allow-Headers`
+
+#### Scenario: Preflight while a client allows any origin
+- **GIVEN** client `play` with `allow_any_origin` on and client `spa` with redirect URI `https://app.test/callback`
+- **WHEN** `OPTIONS /token` carries `Origin: https://anything.test` and `Access-Control-Request-Method: POST`, `spa` then exchanges a code with that origin, and `play` is then deleted and the preflight repeated
+- **THEN** the preflight answers 204 with `Access-Control-Allow-Origin: https://anything.test`; the exchange answers 400 `invalid_request`; the repeated preflight answers 403 with no `Access-Control-Allow-Origin`
+
+### Requirement: Preflight cache time
+Preflight answers SHALL carry `Access-Control-Max-Age` with the server-wide `cors.max_age` setting in whole seconds, 600 when the setting is absent, and no `Access-Control-Max-Age` when it is zero. A value below zero, above 24 hours or not a whole number of seconds MUST fail loading with a message naming `cors.max_age` and the allowed range.
+
+#### Scenario: Configured, disabled and invalid cache times
+- **WHEN** the server runs with `cors.max_age` `"1h"` and a preflight for `/token` arrives from a registered origin, then with `"0s"`, and a config file with `"25h"`, `"-1s"` or `"1.5s"` is loaded
+- **THEN** the first preflight carries `Access-Control-Max-Age: 3600`, the second none, and each of the other files fails loading with a message naming `cors.max_age` and the range 0 to 24h
+
+### Requirement: Refused preflights
+A preflight from an origin that no client allows, for a method the endpoint does not take, or naming a request header that is not a valid HTTP field name MUST be answered 403 with no CORS headers. An `OPTIONS` request without `Origin` or `Access-Control-Request-Method` MUST be answered 405 with an `Allow` header.
+
+#### Scenario: Preflight refused
+- **WHEN** `OPTIONS /token` carries `Origin: https://evil.test` and `Access-Control-Request-Method: POST`; another carries `Origin: https://app.test` and `Access-Control-Request-Method: PUT`; another carries `Access-Control-Request-Headers: bad header`
+- **THEN** each answers 403 with no `Access-Control-Allow-Origin` header
+
+#### Scenario: OPTIONS that is not a preflight
+- **WHEN** `OPTIONS /token` is sent without `Access-Control-Request-Method`
+- **THEN** the response is 405 with `Allow` containing `POST` and no `Access-Control-Allow-Origin` header
+
+### Requirement: Public metadata for any origin
+Discovery (`/.well-known/openid-configuration`, `/.well-known/oauth-authorization-server`) and the key set SHALL answer every request, from any origin or none, with `Access-Control-Allow-Origin: *`, and their preflights for `GET` from any origin SHALL be answered 204 with `*`. They MUST NOT carry `Access-Control-Allow-Credentials`, and a preflight for another method MUST be answered 403 with no CORS headers.
+
+#### Scenario: Discovery and key set from any origin
+- **WHEN** `GET /.well-known/openid-configuration`, `GET /.well-known/oauth-authorization-server` and `GET /jwks` carry `Origin: https://anything.test`, and `GET /jwks` is sent without `Origin`
+- **THEN** each answers 200 with `Access-Control-Allow-Origin: *` and no `Access-Control-Allow-Credentials`
+
+#### Scenario: Key set preflight for a write method
+- **WHEN** `OPTIONS /jwks` carries `Origin: https://anything.test` and `Access-Control-Request-Method: DELETE`
+- **THEN** the response is 403 with no `Access-Control-Allow-Origin` header
+
+### Requirement: Pages and other endpoints answer no CORS
+Every path other than the endpoints named in this capability and their profile aliases, and the Firebase Identity Toolkit paths (firebase-compatibility), including the authorization, consent, sign-in, logout, device and SAML endpoints, the admin and account UI, dynamic registration and the test API, MUST answer exactly as before, with no CORS headers, whatever the request's `Origin`.
+
+#### Scenario: Pages and back-channel endpoints
+- **GIVEN** client `spa` with redirect URI `https://app.test/callback`, registration enabled and a test API key
+- **WHEN** `GET /login`, `GET /authorize` for `spa`, `GET /logout`, `GET /saml/metadata`, `POST /register` and `POST /test/token` carry `Origin: https://app.test`
+- **THEN** none of the responses has an `Access-Control-Allow-Origin` header, and each has the status it has without `Origin`
+
+#### Scenario: No preflight on a page
+- **WHEN** `OPTIONS /login` carries `Origin: https://app.test` and `Access-Control-Request-Method: POST`
+- **THEN** the response has no `Access-Control-Allow-Origin` header and its status is the one it has without this change (405)
+
+#### Scenario: Certificate map and pages stay without CORS under the toolkit
+- **GIVEN** the Firebase profile with project `demo-idpify` and toolkit client `spa`, whose redirect URI is `https://app.test/callback`
+- **WHEN** `GET /robot/v1/metadata/x509/securetoken@system.gserviceaccount.com` and `GET /login` carry `Origin: https://app.test`
+- **THEN** neither response has an `Access-Control-Allow-Origin` header
+
+### Requirement: Profile aliases answer CORS as the endpoints they stand for
+Every emulation-profile path that serves one of the endpoints named in this capability SHALL answer cross-origin requests and preflights, and refuse origins, exactly as that endpoint does, and every other profile path MUST answer no CORS.
+
+#### Scenario: Entra tenant token and key paths
+- **GIVEN** the Entra profile with tenant ID `11111111-2222-3333-4444-555555555555` and public client `spa` with redirect URI `https://app.test/callback`
+- **WHEN** `OPTIONS /11111111-2222-3333-4444-555555555555/oauth2/v2.0/token` carries `Origin: https://app.test` and `Access-Control-Request-Method: POST`, `spa` then exchanges a code at that path with the same `Origin`, and `GET /common/discovery/v2.0/keys` and `GET /common/v2.0/.well-known/openid-configuration` carry `Origin: https://anything.test`
+- **THEN** the preflight answers 204 and the exchange 200, both with `Access-Control-Allow-Origin: https://app.test`; the key set and discovery answer 200 with `Access-Control-Allow-Origin: *`
+
+#### Scenario: Unknown origin and pages under the profile
+- **GIVEN** the Entra profile
+- **WHEN** an exchange for `spa` at `/common/oauth2/v2.0/token` carries `Origin: https://evil.test`, and `GET /common/oauth2/v2.0/authorize` and `GET /common/oauth2/v2.0/logout` carry `Origin: https://app.test`
+- **THEN** the exchange answers 400 `invalid_request`, and none of the responses has an `Access-Control-Allow-Origin` header
+
+### Requirement: Registration is off unless enabled
+The system SHALL serve the registration endpoints only when `registration.enabled` is true; otherwise `/register` MUST be 404 and discovery MUST NOT list `registration_endpoint`. When `registration.initial_access_token` is set, it MUST be at least 16 characters, and registering MUST require it as a bearer token, answering 401 otherwise.
+
+#### Scenario: Registration off
+- **GIVEN** registration is not enabled
+- **WHEN** a client posts valid metadata to `/register` and reads the discovery document
+- **THEN** the registration is 404 and the discovery document has no `registration_endpoint`
+
+#### Scenario: Registration advertised
+- **GIVEN** registration is enabled
+- **WHEN** a client reads the discovery document
+- **THEN** `registration_endpoint` is `{issuer}/register`
+
+#### Scenario: Initial access token required
+- **GIVEN** registration is enabled with an initial access token
+- **WHEN** a client registers without a token, with a wrong token, and with the right token
+- **THEN** the first two answers are 401 and create nothing, and the third is 201
+
+#### Scenario: Short initial access token
+- **GIVEN** a configuration with a 15-character `registration.initial_access_token`
+- **WHEN** it is loaded
+- **THEN** loading fails with an error naming `registration.initial_access_token`
+
+### Requirement: Registering a client
+`POST /register` with valid JSON metadata SHALL create a client and answer 201 with its `client_id`, a `client_secret` unless `token_endpoint_auth_method` is `none`, `client_secret_expires_at` 0, a `registration_access_token`, a `registration_client_uri` and the accepted metadata. Invalid redirect URIs MUST give 400 `invalid_redirect_uri`, other invalid metadata 400 `invalid_client_metadata`, and unknown fields MUST be ignored.
+
+#### Scenario: Confidential client registered
+- **GIVEN** registration is enabled
+- **WHEN** an app registers `{"client_name":"Demo","redirect_uris":["http://app.test/cb"],"grant_types":["authorization_code","refresh_token"],"logo_uri":"http://app.test/l.png"}`
+- **THEN** the answer is 201 with a new `client_id`, a `client_secret`, `token_endpoint_auth_method` `client_secret_basic`, no `logo_uri`, and the app can complete a code flow and refresh with those credentials
+
+#### Scenario: Public client registered
+- **GIVEN** registration is enabled
+- **WHEN** an app registers with `token_endpoint_auth_method` `none`
+- **THEN** the answer has no `client_secret`, and an authorization request from that client without PKCE is refused
+
+#### Scenario: Invalid metadata
+- **GIVEN** registration is enabled
+- **WHEN** an app registers with no `redirect_uris`, a relative redirect URI, or a redirect URI with a fragment; or with `response_types` `["token"]`, an unknown `token_endpoint_auth_method`, `client_credentials` for a public client, or a body that is not a JSON object
+- **THEN** the first three answer 400 `invalid_redirect_uri`, the others 400 `invalid_client_metadata`, and no client is created
+
+### Requirement: Managing a registration
+With its registration access token, the registering app SHALL be able to read its registration with `GET`, replace its metadata with `PUT` (keeping `client_id` and secret) and delete it with `DELETE` at its `registration_client_uri`. A missing or wrong token, or a client that did not register itself, MUST give 401 and change nothing.
+
+#### Scenario: Read, update and delete
+- **GIVEN** a registered client and its registration access token
+- **WHEN** the app reads the registration, replaces its redirect URIs with `["http://app.test/new"]`, then deletes it
+- **THEN** the read is 200 with the metadata and no secret change, the update is 200 with the new redirect URI and the same `client_id` and secret, the delete is 204, and an authorization request for the client is refused afterwards
+
+#### Scenario: Wrong token or configured client
+- **GIVEN** a registered client and the configured client `web`
+- **WHEN** an app sends `GET`, `PUT` or `DELETE` for the registered client without a token or with the token of another registration, or for `web` with any registration token
+- **THEN** each answer is 401 and both clients are unchanged
+
+#### Scenario: Invalid update
+- **GIVEN** a registered client and its registration access token
+- **WHEN** the app sends a `PUT` with a relative redirect URI
+- **THEN** the answer is 400 `invalid_redirect_uri` and the stored registration is unchanged
+
+### Requirement: Registered clients in the admin UI and on reset
+The admin client list and client page SHALL mark registered clients as registered, and administrators SHALL be able to edit, rotate and delete them like other clients. A reset through the test API MUST remove registered clients.
+
+#### Scenario: Marked in the admin UI
+- **GIVEN** a registered client
+- **WHEN** an administrator opens the client list and the client's page
+- **THEN** both show the client as registered, and the configured client `web` is not marked
+
+#### Scenario: Removed by reset
+- **GIVEN** the test API on and a registered client
+- **WHEN** the test API resets
+- **THEN** an authorization request for the registered client is refused
+
+### Requirement: A registration update changes only the registration's metadata
+A `PUT` to a registration SHALL change only the metadata a registration may set, on the client as it is stored when the update is written, and MUST leave every other setting as it is then, including changes an administrator saved while the request was being received. A registration that was deleted, or whose access token changed, while the request was received MUST NOT be written.
+
+#### Scenario: Administrator's change during a slow update
+- **GIVEN** a registered client and its registration access token
+- **WHEN** the app starts a `PUT` with new redirect URIs, an administrator sets the client's MFA policy to `required` and allows token exchange before the body has arrived, and the body then arrives
+- **THEN** the answer is 200 with the new redirect URIs, and the stored client has the new redirect URIs, MFA policy `required` and token exchange allowed
+
+#### Scenario: Client deleted during a slow update
+- **GIVEN** a registered client and its registration access token
+- **WHEN** the app starts a `PUT`, the client is deleted before the body has arrived, and the body then arrives
+- **THEN** the answer is 401 and the client does not exist

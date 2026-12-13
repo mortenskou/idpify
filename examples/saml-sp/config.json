@@ -1,0 +1,15 @@
+{
+  "issuer": "http://localhost:${IDP_PORT:-8080}",
+  "listen": "127.0.0.1:${IDP_PORT:-8080}",
+  "in_memory": true,
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "users": [
+    {"id": "alice-1", "username": "alice", "password": "alice-pass", "email": "alice@example.test", "name": "Alice Example",
+     "groups": ["staff"]}
+  ],
+  "service_providers": [
+    {"entity_id": "http://localhost:4000/saml/metadata", "name": "Example SAML app",
+     "acs_urls": ["http://localhost:4000/saml/acs"], "nameid_format": "persistent",
+     "certificate": "${SP_CERTIFICATE}", "require_signed_requests": true}
+  ]
+}

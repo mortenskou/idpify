@@ -1,0 +1,1459 @@
+package server
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mortenskou/idpify/internal/config"
+	"github.com/mortenskou/idpify/internal/jose"
+	"github.com/mortenskou/idpify/internal/store"
+)
+
+type codeGrant struct {
+	ClientID, RedirectURI, UserID, Scope, Nonce, SID string
+	RedirectURIProvided                              bool
+	Challenge, Method                                string
+	// DPoPJKT is the thumbprint of the DPoP key the code is bound to.
+	DPoPJKT  string
+	AuthTime time.Time
+	AMR      []string
+	// Lineage of the tokens from this sign-in (origin_jti, event_id).
+	Lineage lineage
+	// Audience is the API the authorization request named with an audience
+	// parameter (apiTarget.ByAudience), Org the organization it signed in
+	// through; "" for none.
+	Audience, Org string
+	// Offline is a profile's record of access_type=offline (Google).
+	Offline bool
+}
+
+type refreshGrant struct {
+	ClientID, UserID, Scope, SID string
+	AuthTime                     time.Time
+	AMR                          []string
+	// JKT binds a public client's refresh token to its DPoP key: the
+	// key's thumbprint, "" for an unbound token.
+	JKT string `json:"jkt,omitempty"`
+	// Lineage carries the sign-in's IDs into refreshed tokens. Grants
+	// saved before it existed load with empty IDs, and their next tokens
+	// get fresh ones.
+	Lineage lineage `json:"lineage,omitzero"`
+	// Audience is the API the grant's tokens are for when an audience
+	// parameter named it, Org the organization of the sign-in. Grants
+	// saved before they existed load with neither.
+	Audience string `json:"audience,omitempty"`
+	Org      string `json:"org,omitempty"`
+	// Grant identifies the grant: the refresh token and the access tokens
+	// issued with it or from it (opaqueGrant.Grant).
+	Grant string `json:"grant,omitempty"`
+	// Exchange marks a grant from an on-behalf-of exchange. Grants saved
+	// before it existed load as ordinary ones.
+	Exchange bool `json:"exchange,omitempty"`
+	// Toolkit marks a refresh token of the Firebase Identity Toolkit: only
+	// the Secure Token path takes it, and it is not rotated.
+	Toolkit bool `json:"toolkit,omitempty"`
+	// Expires is the token's own expiry under a profile with
+	// refreshExpiry, read with the server's clock; zero for none (the
+	// cache's expiry alone).
+	Expires time.Time `json:"expires,omitzero"`
+	// SPAExpires is the fixed expiry of the chain of refresh tokens from a
+	// code redeemed cross-origin under a profile with spaRefresh; zero for
+	// none. Grants saved before it existed load without one.
+	SPAExpires time.Time `json:"spa_expires,omitzero"`
+	// Revoked marks a token revoked by a password change under a profile
+	// with passwordRevokes; it is dropped at its expiry.
+	Revoked bool `json:"revoked,omitempty"`
+	// UserEnded marks a token ended because its user was disabled or
+	// deleted; enabling the user again does not revive it. The grant is
+	// kept so a refresh can still say the user is disabled or deleted.
+	UserEnded bool `json:"user_ended,omitempty"`
+	// UserRevoked marks a token revoked when all of its user's sessions
+	// were revoked (revokeAllSessions), under every profile; nothing
+	// clears it. Grants saved before it existed load without it.
+	UserRevoked bool `json:"user_revoked,omitempty"`
+	// Issued is when the token was made, by the wall clock (as the store's
+	// User.CreatedAt), so a start can drop the tokens of an earlier user
+	// with the same ID. Grants saved before it existed load without it and
+	// are kept.
+	Issued time.Time `json:"issued,omitzero"`
+}
+
+// refreshLive reports whether a known refresh token may still be used: it
+// was not revoked (also with all of its user's sessions) or ended with its
+// user, and has not passed its own expiry.
+func (s *Server) refreshLive(g *refreshGrant) bool {
+	now := s.now()
+	return !g.Revoked && !g.UserEnded && !g.UserRevoked && (g.Expires.IsZero() || !now.After(g.Expires)) && (g.SPAExpires.IsZero() || !now.After(g.SPAExpires))
+}
+
+// userActive reports whether a user exists and is not disabled: a refresh
+// token a profile keeps for a disabled user (reenableKeepsRefresh) is
+// reported inactive until the user is enabled again.
+func (s *Server) userActive(id string) bool {
+	u, err := s.store.User(id)
+	return err == nil && !u.Disabled
+}
+
+// refreshKept is how long a refresh token with its own expiry stays known
+// after it, so that a refresh can say it expired.
+const refreshKept = 7 * 24 * time.Hour
+
+// lineage identifies the sign-in that a set of tokens comes from, and
+// stays the same through refreshes: Cognito's origin_jti and event_id.
+type lineage struct {
+	OriginJTI string `json:"origin_jti,omitempty"`
+	EventID   string `json:"event_id,omitempty"`
+}
+
+// orNew returns l, or a fresh lineage when l is empty.
+func (l lineage) orNew() lineage {
+	if l.OriginJTI == "" || l.EventID == "" {
+		return lineage{OriginJTI: randomUUID(), EventID: randomUUID()}
+	}
+	return l
+}
+
+// OIDC fault names (set per client in the admin UI).
+const (
+	faultExpired       = "expired"
+	faultWrongAudience = "wrong_audience"
+	faultWrongIssuer   = "wrong_issuer"
+	faultBadSignature  = "bad_signature"
+	faultMissingNonce  = "missing_nonce"
+	faultWrongNonce    = "wrong_nonce"
+	faultUnknownKID    = "unknown_kid"
+	faultWrongHash     = "wrong_hash"
+	faultAlgNone       = "alg_none"
+	faultAlgHS256      = "alg_hs256"
+	faultWrongAlg      = "wrong_alg"
+	// Faults of DPoP-bound access tokens, applied only with a proof.
+	faultDPoPWrongJKT = "dpop_wrong_jkt"
+	faultDPoPNoCnf    = "dpop_no_cnf"
+	// Faults of the back-channel logout token only (backchannel.go).
+	faultLogoutExpired       = "logout_expired"
+	faultLogoutWrongAudience = "logout_wrong_audience"
+	faultLogoutWrongIssuer   = "logout_wrong_issuer"
+	faultLogoutBadSignature  = "logout_bad_signature"
+	faultLogoutNonce         = "logout_nonce"
+	// Faults of the front-channel logout frame URL only (frontchannel.go).
+	faultFrontchannelWrongIss = "frontchannel_wrong_iss"
+	faultFrontchannelWrongSid = "frontchannel_wrong_sid"
+	// The CIBA ping faults break only the notification of a ping client.
+	faultCIBAPingWrongToken = "ciba_ping_wrong_token"
+	faultCIBAPingMissing    = "ciba_ping_missing"
+)
+
+// unknownKID is the key ID of the unknown_kid fault. Derived key IDs are 16
+// characters, so it can never name a published key.
+const unknownKID = "idpify-unknown-kid"
+
+// The root discovery paths: OpenID Connect discovery and OAuth 2.0
+// authorization server metadata (RFC 8414), the same document.
+const (
+	discoveryPath     = "/.well-known/openid-configuration"
+	oauthMetadataPath = "/.well-known/oauth-authorization-server"
+)
+
+func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
+	iss := s.cfg.Issuer
+	doc := s.discoveryDoc(s.oidcIssuer, iss+"/authorize", iss+"/token", iss+"/logout", iss+"/jwks", iss+"/device_authorization")
+	s.profileDiscovery(doc)
+	// Root discovery is the provider's own under some profiles.
+	if s.onProviderSurface(r) {
+		s.providerDiscovery(doc)
+	}
+	writeJSON(w, 200, doc)
+}
+
+// discoveryDoc builds the metadata. device is the device authorization
+// endpoint, listed only when the device flow is on.
+func (s *Server) discoveryDoc(issuer, authorize, token, logout, jwks, device string) map[string]any {
+	iss := s.cfg.Issuer
+	doc := map[string]any{
+		"issuer":                                           issuer,
+		"authorization_endpoint":                           authorize,
+		"token_endpoint":                                   token,
+		"userinfo_endpoint":                                iss + "/userinfo",
+		"jwks_uri":                                         jwks,
+		"end_session_endpoint":                             logout,
+		"introspection_endpoint":                           iss + "/introspect",
+		"revocation_endpoint":                              iss + "/revoke",
+		"response_types_supported":                         []string{"code", "id_token", "id_token token", "code id_token", "code token", "code id_token token"},
+		"response_modes_supported":                         append([]string{"query", "fragment", "form_post"}, s.prof.responseModes...),
+		"grant_types_supported":                            slices.Insert(s.grantTypes(), 1, "implicit"),
+		"subject_types_supported":                          []string{"public"},
+		"id_token_signing_alg_values_supported":            s.cfg.SigningAlgorithms(),
+		"scopes_supported":                                 []string{"openid", "profile", "email", "groups", "offline_access"},
+		"token_endpoint_auth_methods_supported":            []string{"client_secret_basic", "client_secret_post", "none", config.AuthPrivateKeyJWT},
+		"token_endpoint_auth_signing_alg_values_supported": jose.ClientAlgs,
+		"request_object_signing_alg_values_supported":      jose.ClientAlgs,
+		"dpop_signing_alg_values_supported":                jose.ClientAlgs,
+		"claims_supported": []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr", "sid",
+			"name", "preferred_username", "email", "email_verified", "groups"},
+		"code_challenge_methods_supported":               []string{"S256", "plain"},
+		"acr_values_supported":                           []string{"1fa", "mfa"},
+		"prompt_values_supported":                        []string{"none", "login", "consent", "select_account"},
+		"authorization_response_iss_parameter_supported": true,
+		"claims_parameter_supported":                     false,
+		"request_parameter_supported":                    true,
+		"request_uri_parameter_supported":                false,
+		"pushed_authorization_request_endpoint":          iss + "/par",
+		"require_pushed_authorization_requests":          false,
+		"backchannel_logout_supported":                   true,
+		"backchannel_logout_session_supported":           true,
+		"frontchannel_logout_supported":                  true,
+		"frontchannel_logout_session_supported":          true,
+	}
+	if s.cfg.Registration.Enabled {
+		doc["registration_endpoint"] = iss + "/register"
+	}
+	if s.cfg.DeviceFlow.Enabled {
+		doc["device_authorization_endpoint"] = device
+	}
+	if s.cfg.CIBA.Enabled {
+		// One endpoint for every document: CIBA has no tenant alias.
+		doc["backchannel_authentication_endpoint"] = iss + "/bc-authorize"
+		doc["backchannel_token_delivery_modes_supported"] = []string{config.CIBAPoll, config.CIBAPing}
+		doc["backchannel_user_code_parameter_supported"] = false
+	}
+	return doc
+}
+
+func (s *Server) handleJWKS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	_ = json.NewEncoder(w).Encode(s.keys().set.JWKS())
+}
+
+// ---- /authorize ----
+
+// responseType is a parsed response_type: which values the authorization
+// endpoint returns.
+type responseType struct{ code, idToken, token bool }
+
+// tokens reports whether the response carries a token, which must never go
+// in a query string.
+func (rt responseType) tokens() bool { return rt.idToken || rt.token }
+
+// parseResponseType reads code, id_token and token in any order (OAuth 2.0
+// Multiple Response Types). It refuses an empty value, unknown or repeated
+// words, none, and token alone (the OAuth 2.0 implicit grant).
+func parseResponseType(v string) (responseType, bool) {
+	var rt responseType
+	words := strings.Fields(v)
+	for _, w := range words {
+		var f *bool
+		switch w {
+		case "code":
+			f = &rt.code
+		case "id_token":
+			f = &rt.idToken
+		case "token":
+			f = &rt.token
+		default:
+			return responseType{}, false
+		}
+		if *f {
+			return responseType{}, false
+		}
+		*f = true
+	}
+	if len(words) == 0 || (rt.token && !rt.code && !rt.idToken) {
+		return responseType{}, false
+	}
+	return rt, true
+}
+
+func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		s.renderError(w, r, 400, "Invalid request", err.Error())
+		return
+	}
+	s.authorizeWith(w, r, r.Form)
+}
+
+// authzSource says where an authorization request's parameters come from.
+type authzSource struct {
+	// object: the parameters of a verified request object, which replace
+	// the request's own (RFC 9101 section 6.3).
+	object bool
+	// pushed: the parameters of a pushed request, used by its request_uri
+	// (RFC 9126 section 4); object as well when it held a request object.
+	pushed bool
+	// par: posted to the pushed authorization request endpoint, to be
+	// stored rather than run.
+	par bool
+}
+
+// authzError is a refused authorization request. With page set there is no
+// client or redirect URI to tell, and the browser gets an error page with
+// title and desc; otherwise code and desc go to the client.
+type authzError struct {
+	page              bool
+	title, code, desc string
+}
+
+// authorizeWith handles an authorization request with the parameters q in
+// a browser: it validates them, then stores the request and signs the user
+// in, or reports the error.
+func (s *Server) authorizeWith(w http.ResponseWriter, r *http.Request, q url.Values) {
+	p, _, aerr := s.validateAuthorization(q, authzSource{})
+	if aerr != nil {
+		if aerr.page {
+			s.renderError(w, r, 400, aerr.title, aerr.desc)
+		} else {
+			s.oidcErrorRedirect(w, r, p, aerr.code, aerr.desc)
+		}
+		return
+	}
+	s.pending.put(p.ID, p, flowTTL)
+	s.resumeOIDC(w, r, p)
+}
+
+// validateAuthorization checks an authorization request with the
+// parameters q and returns it as a Pending, not yet stored, with the
+// parameters it was built from: q, or those of its request object. On an
+// error that goes to the client, the Pending returned says where and how.
+func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending, url.Values, *authzError) {
+	client, err := s.store.Client(q.Get("client_id"))
+	if err != nil {
+		return nil, nil, &authzError{page: true, title: "Unknown client",
+			desc: fmt.Sprintf("No OAuth client with client_id %q is registered.", q.Get("client_id"))}
+	}
+	// A pushed request replaces every other parameter, the redirect URI
+	// too, so it is looked up first. Any other request_uri is refused
+	// below, through the outer redirect URI.
+	if !src.pushed && !src.object && strings.HasPrefix(q.Get("request_uri"), requestURIPrefix) {
+		mine := func(pr *pushedRequest) bool { return pr.ClientID == client.ID }
+		if pr, ok := s.pushed.takeIf(q.Get("request_uri"), mine); ok {
+			return s.validateAuthorization(pr.Params, authzSource{pushed: true, object: pr.SignedObject})
+		}
+	}
+	redirectURI, provided := q.Get("redirect_uri"), q.Get("redirect_uri") != ""
+	// Without an outer redirect URI that settles it, only a request object
+	// can name one: a valid object is used at once. A failing one falls
+	// through to the 400 page, as its error has nowhere to go.
+	if !src.object && !provided && len(client.RedirectURIs) != 1 && q.Has("request") && !q.Has("request_uri") {
+		if values, desc := s.requestObjectParams(client, q.Get("request")); desc == "" {
+			inner := src
+			inner.object = true
+			return s.validateAuthorization(values, inner)
+		}
+	}
+	if !provided && len(client.RedirectURIs) == 1 {
+		redirectURI = client.RedirectURIs[0]
+	}
+	if !slices.Contains(client.RedirectURIs, redirectURI) {
+		return nil, nil, &authzError{page: true, title: "Invalid redirect_uri",
+			desc: fmt.Sprintf("redirect_uri %q is not registered for client %q. Registered: %s", redirectURI, client.ID, strings.Join(client.RedirectURIs, ", "))}
+	}
+	p := &Pending{
+		ID: store.RandomToken(24), Kind: "oidc", AppName: displayName(client.Name, client.ID), Policy: client.MFA,
+		ClientID: client.ID, RedirectURI: redirectURI, RedirectURIProvided: provided, State: q.Get("state"),
+		Scope: q.Get("scope"), Nonce: q.Get("nonce"), Prompt: q.Get("prompt"), LoginHint: q.Get("login_hint"),
+		ResponseMode: q.Get("response_mode"), CodeChallenge: q.Get("code_challenge"), CodeChallengeMethod: q.Get("code_challenge_method"),
+	}
+	fail := func(code, desc string) (*Pending, url.Values, *authzError) {
+		return p, nil, &authzError{code: code, desc: desc}
+	}
+	rt, rtOK := parseResponseType(q.Get("response_type"))
+	p.ResponseType = rt
+	// The mode is settled first, so every later error goes where the
+	// client expects it. Tokens never go in a query string.
+	mode := p.ResponseMode
+	p.ResponseMode = "query"
+	if rt.tokens() {
+		p.ResponseMode = "fragment"
+	}
+	switch mode {
+	case "":
+	case "fragment", "form_post":
+		p.ResponseMode = mode
+	case webMessage:
+		if !slices.Contains(s.prof.responseModes, mode) {
+			return fail("invalid_request", "unsupported response_mode")
+		}
+		// The target is the redirect URI's origin, which the client must
+		// list for browsers, as Auth0 requires it among the Allowed Web
+		// Origins. Without one there is no window to post to.
+		origin, ok := config.RedirectOrigin(redirectURI)
+		if !ok {
+			return fail("invalid_request", "response_mode=web_message needs an http or https redirect URI, whose origin receives the response")
+		}
+		if !webOriginAllowed(client, origin) {
+			return nil, nil, &authzError{page: true, title: "Origin not allowed",
+				desc: fmt.Sprintf("response_mode=web_message posts the response to %s, which is not an allowed origin of client %q. Add %s to the client's allowed_origins (Auth0's Allowed Web Origins).", origin, client.ID, origin)}
+		}
+		p.ResponseMode, p.WebOrigin = mode, origin
+	case "query":
+		if rt.tokens() {
+			return fail("invalid_request", "response_mode=query is not allowed for a response type that returns tokens")
+		}
+	default:
+		return fail("invalid_request", "unsupported response_mode")
+	}
+	if !src.object && !src.pushed && q.Has("request_uri") {
+		return fail("invalid_request_uri", "request_uri must be one that the pushed authorization request endpoint "+s.cfg.Issuer+
+			"/par issued to this client, used once and within 60 seconds; push the request again (other request_uri values are never fetched)")
+	}
+	if !src.pushed && !src.par && client.RequirePushedAuthorizationRequests {
+		return fail("invalid_request", "this client must push its authorization request to "+s.cfg.Issuer+"/par first and send only client_id and the request_uri it gets")
+	}
+	if !src.object && client.RequireSignedRequestObject && !q.Has("request") {
+		return fail("invalid_request", "this client must send its authorization request as a signed request object in request")
+	}
+	if !src.object && q.Has("request") {
+		values, desc := s.requestObjectParams(client, q.Get("request"))
+		if desc != "" {
+			return fail("invalid_request_object", desc)
+		}
+		inner := src
+		inner.object = true
+		return s.validateAuthorization(values, inner)
+	}
+	if !rtOK {
+		return fail("unsupported_response_type",
+			"supported: code, id_token, id_token token, code id_token, code token, code id_token token")
+	}
+	if rt.idToken && !client.ImplicitIDToken || rt.token && !client.ImplicitAccessToken {
+		return fail("unauthorized_client",
+			"this client is not allowed to receive tokens from the authorization endpoint; turn on the implicit and hybrid flow settings for it")
+	}
+	if rt.token && client.DPoPBoundAccessTokens {
+		return fail("invalid_request", "this client requires DPoP-bound access tokens, which the authorization endpoint cannot issue; use response_type=code")
+	}
+	if rt.idToken && (p.Nonce == "" || !slices.Contains(strings.Fields(p.Scope), "openid")) {
+		return fail("invalid_request", "a response type with id_token needs a nonce and the openid scope")
+	}
+	if v := q.Get("dpop_jkt"); q.Has("dpop_jkt") {
+		if !validJKT(v) {
+			return fail("invalid_request", "dpop_jkt must be the base64url SHA-256 thumbprint (RFC 7638) of the client's DPoP key: 43 characters")
+		}
+		p.DPoPJKT = v
+	}
+	target, _, oerr := s.apiFor(apiRequest{audience: q.Get("audience"), scope: p.Scope, grant: "authorization_code", client: client})
+	if oerr != nil {
+		return fail(oerr.code, oerr.desc)
+	}
+	if target != nil && target.ByAudience {
+		p.Audience = target.Client.ID
+	}
+	org, refusal := s.profileOrganization(q.Get("organization"))
+	if refusal != "" {
+		return fail("invalid_request", refusal)
+	}
+	p.Org = org
+	if p.CodeChallenge != "" {
+		if p.CodeChallengeMethod == "" {
+			p.CodeChallengeMethod = "plain"
+		}
+		if p.CodeChallengeMethod != "S256" && p.CodeChallengeMethod != "plain" {
+			return fail("invalid_request", "code_challenge_method must be S256 or plain")
+		}
+	} else if client.Public && rt.code {
+		return fail("invalid_request", "PKCE (code_challenge) is required for public clients")
+	}
+	if ma := q.Get("max_age"); ma != "" {
+		n, err := strconv.Atoi(ma)
+		if err != nil || n < 0 {
+			return fail("invalid_request", "max_age must be a non-negative integer")
+		}
+		p.MaxAge, p.HasMaxAge = n, true
+	}
+	p.RequireMFA = client.MFA == store.MFARequired || strings.Contains(q.Get("acr_values"), "mfa")
+	if code, desc := s.profileAuthorize(q, p); code != "" {
+		return fail(code, desc)
+	}
+	return p, q, nil
+}
+
+func (s *Server) handleAuthorizeResume(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.pending.get(r.URL.Query().Get("req"))
+	if !ok || p.Kind != "oidc" {
+		s.renderError(w, r, 400, "Login request expired", "The authorization request expired. Go back to the application and try again.")
+		return
+	}
+	s.resumeOIDC(w, r, p)
+}
+
+// resumeOIDC either issues a code or sends the browser through login.
+func (s *Server) resumeOIDC(w http.ResponseWriter, r *http.Request, p *Pending) {
+	sess, user := s.currentSession(r)
+	prompts := strings.Fields(p.Prompt)
+	reauth := sess != nil && (slices.Contains(prompts, "login") || (p.HasMaxAge && time.Since(sess.AuthTime) > time.Duration(p.MaxAge)*time.Second))
+	needLogin, needStepUp := signInStep(p, sess, user, reauth)
+	if slices.Contains(prompts, "none") && (needLogin || needStepUp) {
+		s.pending.del(p.ID)
+		code := "login_required"
+		if needStepUp {
+			code = "interaction_required"
+		}
+		s.oidcErrorRedirect(w, r, p, code, "user interaction is required")
+		return
+	}
+	switch {
+	case needLogin:
+		s.startFlow(w, r, p, "", nil)
+	case needStepUp:
+		s.startFlow(w, r, p, "", sess)
+	default:
+		client, err := s.store.Client(p.ClientID)
+		if err != nil {
+			s.pending.del(p.ID)
+			s.renderError(w, r, 400, "Unknown client", "The application was deleted while you were signing in.")
+			return
+		}
+		// The organization asked for must have the user (after sign-in
+		// and step-up, before consent).
+		if !s.profileOrgMember(p.Org, user) {
+			s.pending.del(p.ID)
+			s.oidcErrorRedirect(w, r, p, "access_denied", "the user is not a member of the organization "+p.Org)
+			return
+		}
+		if needsConsent(client, user, p.Scope, slices.Contains(prompts, "consent")) {
+			if slices.Contains(prompts, "none") {
+				s.pending.del(p.ID)
+				s.oidcErrorRedirect(w, r, p, "consent_required", "the user has not agreed to these scopes for this app")
+				return
+			}
+			s.askConsent(w, r, p, sess)
+			return
+		}
+		s.pending.del(p.ID)
+		s.issueAuthorizationResponse(w, r, p, sess)
+	}
+}
+
+// signInStep decides whether a pending request first needs a sign-in, or a
+// second factor added to the browser's session (step-up). reauth says the
+// request wants a new sign-in (prompt=login, max_age), unless the session
+// was made by this request's own sign-in. The browser flow and the device
+// flow both decide here, so their rules cannot drift apart.
+func signInStep(p *Pending, sess *Session, user *store.User, reauth bool) (needLogin, needStepUp bool) {
+	needLogin = sess == nil || (reauth && p.FreshSession != sess.ID)
+	needStepUp = !needLogin && !hasMFA(sess.AMR) && (p.RequireMFA || user.MFA == store.MFARequired)
+	return needLogin, needStepUp
+}
+
+// issueAuthorizationResponse answers a request whose sign-in is done with
+// what its response type asks for: a code, an access token, an ID token.
+// The tokens come from buildTokens, as at the token endpoint, so the
+// client's fault applies to them too; the ID token binds the code and the
+// access token returned with it (c_hash, at_hash).
+func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Request, p *Pending, sess *Session) {
+	if !s.redirectRegistered(w, r, p) {
+		return
+	}
+	rt := p.ResponseType
+	params := map[string]string{}
+	code, lin := "", lineage{}.orNew()
+	if rt.code {
+		code = store.RandomToken(32)
+		params["code"] = code
+	}
+	if rt.tokens() {
+		c, err1 := s.store.Client(p.ClientID)
+		u, err2 := s.store.User(sess.UserID)
+		if err1 != nil || err2 != nil {
+			s.oidcErrorRedirect(w, r, p, "server_error", "the client or the user no longer exists")
+			return
+		}
+		resp, oerr := s.buildTokens(c, u, p.Scope, p.Nonce, sess.Handle, sess.AuthTime, sess.AMR, tokenOpts{code: code, noAccessToken: !rt.token, lineage: lin, audience: p.Audience, org: p.Org})
+		if oerr != nil {
+			s.oidcErrorRedirect(w, r, p, oerr.code, oerr.desc)
+			return
+		}
+		if rt.token {
+			params["access_token"], params["token_type"] = resp["access_token"].(string), "Bearer"
+			params["expires_in"] = strconv.Itoa(resp["expires_in"].(int))
+			if sc, ok := resp["scope"].(string); ok {
+				params["scope"] = sc
+			}
+		}
+		if rt.idToken {
+			params["id_token"], _ = resp["id_token"].(string)
+		}
+	}
+	if rt.code {
+		s.codes.put(code, &codeGrant{
+			ClientID: p.ClientID, RedirectURI: p.RedirectURI, RedirectURIProvided: p.RedirectURIProvided, UserID: sess.UserID,
+			Scope: p.Scope, Nonce: p.Nonce, SID: sess.Handle, Challenge: p.CodeChallenge, Method: p.CodeChallengeMethod,
+			AuthTime: sess.AuthTime, AMR: sess.AMR, DPoPJKT: p.DPoPJKT, Lineage: lin, Audience: p.Audience, Org: p.Org, Offline: p.Offline,
+		}, time.Minute)
+	}
+	s.addApp(sess, "oidc:"+p.ClientID)
+	s.oidcRespond(w, r, p, params)
+}
+
+// redirectRegistered reports whether the request's client still exists
+// and still has its redirect URI, and otherwise answers with the 400 page:
+// a request stored before the URI was removed must not send anything to it
+// (the check validateAuthorization made then is not enough now).
+func (s *Server) redirectRegistered(w http.ResponseWriter, r *http.Request, p *Pending) bool {
+	c, err := s.store.Client(p.ClientID)
+	if err == nil && slices.Contains(c.RedirectURIs, p.RedirectURI) {
+		return true
+	}
+	s.pending.del(p.ID)
+	s.renderError(w, r, http.StatusBadRequest, "Invalid redirect_uri",
+		fmt.Sprintf("The redirect URI %q is no longer registered for client %q, or the client was deleted. Go back to the application and start again.", p.RedirectURI, p.ClientID))
+	return false
+}
+
+func (s *Server) oidcErrorRedirect(w http.ResponseWriter, r *http.Request, p *Pending, code, desc string) {
+	s.oidcRespond(w, r, p, map[string]string{"error": code, "error_description": desc})
+}
+
+// webMessage is Auth0's response mode for silent authentication and
+// popups: the response is a page that posts the parameters to the window
+// that framed or opened it, at the redirect URI's origin (auth0-spa-js's
+// runIframe and runPopup). Only a profile that lists it accepts it.
+const webMessage = "web_message"
+
+// oidcRespond returns parameters to the client in the request's response
+// mode: the redirect URI's query, its fragment, a form post, or a web
+// message.
+func (s *Server) oidcRespond(w http.ResponseWriter, r *http.Request, p *Pending, params map[string]string) {
+	if !s.redirectRegistered(w, r, p) {
+		return
+	}
+	params["iss"] = s.oidcIssuer
+	if p.State != "" {
+		params["state"] = p.State
+	}
+	if p.ResponseMode == "form_post" {
+		s.render(w, 200, "form_post", page{Title: "Continuing…", D: map[string]any{"Action": p.RedirectURI, "Fields": params}})
+		return
+	}
+	if p.ResponseMode == webMessage {
+		s.render(w, 200, "web_message", page{Title: "Returning to the application", D: map[string]any{"Origin": p.WebOrigin, "Fields": params}, FrameAncestor: p.WebOrigin})
+		return
+	}
+	u, err := url.Parse(p.RedirectURI)
+	if err != nil {
+		s.renderError(w, r, 400, "Invalid redirect_uri", err.Error())
+		return
+	}
+	if p.ResponseMode == "fragment" {
+		// A plain redirect: the browser keeps the fragment of Location
+		// and never sends it to a server, and no page of ours runs.
+		v := url.Values{}
+		for k, x := range params {
+			v.Set(k, x)
+		}
+		u.Fragment, u.RawFragment = "", ""
+		http.Redirect(w, r, u.String()+"#"+v.Encode(), http.StatusSeeOther)
+		return
+	}
+	q := u.Query()
+	for k, v := range params {
+		q.Set(k, v)
+	}
+	u.RawQuery = q.Encode()
+	http.Redirect(w, r, u.String(), http.StatusSeeOther)
+}
+
+// ---- /token ----
+
+type oauthError struct {
+	status int
+	code   string
+	desc   string
+}
+
+func tokenError(w http.ResponseWriter, e oauthError) {
+	if e.status == http.StatusUnauthorized {
+		w.Header().Set("WWW-Authenticate", `Basic realm="token"`)
+	}
+	writeJSON(w, e.status, map[string]string{"error": e.code, "error_description": e.desc})
+}
+
+func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
+	if err := s.parseTokenForm(r); err != nil {
+		tokenError(w, oauthError{400, "invalid_request", err.Error()})
+		return
+	}
+	// At the provider's paths, a grant the provider lacks is refused
+	// before client authentication records anything (profile.go).
+	if s.refuseProviderGrant(w, r) {
+		return
+	}
+	client, oerr := s.authenticateClient(r)
+	if oerr != nil {
+		tokenError(w, *oerr)
+		return
+	}
+	// A browser origin the client does not allow is refused before
+	// anything is used up, for every grant (cors.go).
+	if o := s.corsClient(r, client); o != "" {
+		tokenError(w, corsRefuse(r, o, client))
+		return
+	}
+	// The proof is checked before a code or refresh token is taken, so a
+	// bad proof never uses one up. A provider without DPoP ignores it at
+	// its paths, as a server that does not know the header does.
+	var jkt string
+	if !s.prof.noDPoP || !s.onProviderSurface(r) {
+		jkt, oerr = s.checkDPoP(w, r, client, "")
+		if oerr == nil && jkt == "" && client.DPoPBoundAccessTokens {
+			oerr = dpopError("this client requires DPoP: send a DPoP header with a proof for this request")
+		}
+		if oerr != nil {
+			tokenError(w, *oerr)
+			return
+		}
+	}
+	f := r.PostForm
+	// A revocation waits for this request, and this request for a
+	// revocation that has begun (issuing).
+	s.issuing.RLock()
+	defer s.issuing.RUnlock()
+	switch f.Get("grant_type") {
+	case "authorization_code":
+		g, ok := s.codes.take(f.Get("code"))
+		if !ok || g.ClientID != client.ID {
+			tokenError(w, oauthError{400, "invalid_grant", "authorization code is invalid, expired or already used"})
+			return
+		}
+		if ru := f.Get("redirect_uri"); (g.RedirectURIProvided || ru != "") && ru != g.RedirectURI {
+			tokenError(w, oauthError{400, "invalid_grant", "redirect_uri does not match the authorization request"})
+			return
+		}
+		if g.Challenge != "" {
+			v := f.Get("code_verifier")
+			if v == "" || !verifyPKCE(g.Challenge, g.Method, v) {
+				tokenError(w, oauthError{400, "invalid_grant", "PKCE verification failed"})
+				return
+			}
+		}
+		// Checked after the code is taken, as PKCE is: a wrong key uses
+		// the code up.
+		if g.DPoPJKT != "" && jkt != g.DPoPJKT {
+			tokenError(w, oauthError{400, "invalid_grant", "this code is bound to a DPoP key (dpop_jkt); redeem it with a proof signed by that key"})
+			return
+		}
+		u, err := s.store.User(g.UserID)
+		if err != nil || u.Disabled {
+			tokenError(w, oauthError{400, "invalid_grant", "user no longer exists or is disabled"})
+			return
+		}
+		// A code redeemed cross-origin is a single-page app's: its refresh
+		// tokens may have a fixed lifetime from now.
+		var spaExp time.Time
+		if s.prof.spaRefresh != 0 && r.Header.Get("Origin") != "" {
+			spaExp = s.now().Add(min(s.prof.spaRefresh, s.cfg.Tokens.RefreshTokenTTL.Duration))
+		}
+		s.issueTokens(w, client, u, g.Scope, g.Nonce, g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: true, jkt: jkt, lineage: g.Lineage,
+			grant: "authorization_code", audience: g.Audience, org: g.Org, offline: g.Offline, spaExpires: spaExp})
+	case "refresh_token":
+		// A profile that keeps or reuses refresh tokens reads the grant;
+		// otherwise it is used up and a new refresh token replaces it.
+		// A Firebase Identity Toolkit refresh token is refused without
+		// being used up: it belongs to the Secure Token path.
+		notToolkit := func(g *refreshGrant) bool { return !g.Toolkit }
+		use := func(k string) (*refreshGrant, bool) { return s.refresh.takeIf(k, notToolkit) }
+		if s.prof.keepRefresh || s.prof.reuseRefresh {
+			use = func(k string) (*refreshGrant, bool) {
+				g, ok := s.refresh.get(k)
+				return g, ok && notToolkit(g)
+			}
+		}
+		// The AADSTS codes are written only at a profile's own token paths
+		// (tokenErrorCode).
+		g, ok := use(f.Get("refresh_token"))
+		s.hook(func(h *testHooks) func() { return h.afterGrantTaken })
+		if !ok {
+			s.tokenErrorCode(w, r, oauthError{400, "invalid_grant", "refresh token is invalid or expired"}, aadstsMalformed)
+			return
+		}
+		if g.ClientID != client.ID {
+			s.tokenErrorCode(w, r, oauthError{400, "invalid_grant", "refresh token is invalid or expired"}, aadstsInvalidGrant)
+			return
+		}
+		if g.Revoked {
+			s.tokenErrorCode(w, r, oauthError{400, "invalid_grant", "the refresh token was revoked because the user's password changed; sign in again"}, aadstsRevoked)
+			return
+		}
+		// Before the user check: the token is revoked whatever the user's
+		// state now.
+		if g.UserRevoked {
+			s.tokenErrorCode(w, r, oauthError{400, "invalid_grant", "the refresh token was revoked when an administrator revoked the user's sessions; sign in again"}, aadstsRevoked)
+			return
+		}
+		if !g.SPAExpires.IsZero() && s.now().After(g.SPAExpires) {
+			s.tokenErrorCode(w, r, oauthError{400, "invalid_grant", "the refresh token of this single-page app has passed its fixed lifetime; sign in again"}, aadstsSPAExpired)
+			return
+		}
+		if !g.Expires.IsZero() && s.now().After(g.Expires) {
+			s.tokenErrorCode(w, r, oauthError{400, "invalid_grant", "the refresh token has expired due to inactivity; sign in again"}, aadstsExpired)
+			return
+		}
+		if g.JKT != "" && jkt != g.JKT {
+			s.tokenErrorCode(w, r, oauthError{400, "invalid_grant", "this refresh token is bound to a DPoP key; use it with a proof signed by that key"}, aadstsInvalidGrant)
+			return
+		}
+		// An on-behalf-of grant lives only while its client may exchange
+		// tokens (Entra: while the middle tier keeps its permission).
+		if g.Exchange && (!client.TokenExchange || client.Public) {
+			s.tokenErrorCode(w, r, oauthError{400, "invalid_grant", "this refresh token comes from an on-behalf-of exchange, and this client may no longer exchange tokens (token_exchange)"}, aadstsInvalidGrant)
+			return
+		}
+		u, err := s.store.User(g.UserID)
+		if err != nil || u.Disabled {
+			code := aadstsUserDisabled
+			if err != nil {
+				code = aadstsUserNotFound
+			}
+			s.tokenErrorCode(w, r, oauthError{400, "invalid_grant", "user no longer exists or is disabled"}, code)
+			return
+		}
+		// After the user check, so a disabled or deleted user is still
+		// named as such; once enabled again the token stays ended.
+		if g.UserEnded {
+			s.tokenErrorCode(w, r, oauthError{400, "invalid_grant", "the refresh token ended when its user was disabled or deleted; sign in again"}, aadstsRevoked)
+			return
+		}
+		scope, keep := g.Scope, ""
+		if hook := s.prof.refreshScope; hook != nil {
+			var code int
+			var oerr *oauthError
+			if scope, code, oerr = hook(s, client, u, g, f.Get("scope")); oerr != nil {
+				s.tokenErrorCode(w, r, *oerr, code)
+				return
+			}
+			keep = g.Scope
+		} else if req := f.Get("scope"); req != "" {
+			granted := strings.Fields(g.Scope)
+			for sc := range strings.FieldsSeq(req) {
+				if !slices.Contains(granted, sc) {
+					tokenError(w, oauthError{400, "invalid_scope", "requested scope exceeds the original grant"})
+					return
+				}
+			}
+			scope = req
+		}
+		s.issueTokens(w, client, u, scope, "", g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: !s.prof.keepRefresh, jkt: jkt, lineage: g.Lineage,
+			grant: "refresh_token", audience: g.Audience, org: g.Org, grantID: g.Grant, exchange: g.Exchange, keepScope: keep, spaExpires: g.SPAExpires})
+	case "client_credentials":
+		if client.Public {
+			tokenError(w, oauthError{400, "unauthorized_client", "public clients cannot use client_credentials"})
+			return
+		}
+		s.issueTokens(w, client, nil, f.Get("scope"), "", "", time.Time{}, nil, tokenOpts{jkt: jkt, grant: "client_credentials", audience: f.Get("audience")})
+	case "password":
+		if !s.cfg.TestMode.PasswordGrant {
+			tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
+			return
+		}
+		s.passwordGrant(w, client, f, jkt)
+	case deviceGrantType:
+		if !s.cfg.DeviceFlow.Enabled {
+			tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
+			return
+		}
+		s.deviceTokenGrant(w, client, f.Get("device_code"), jkt)
+	case cibaGrantType:
+		if !s.cfg.CIBA.Enabled {
+			tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
+			return
+		}
+		s.cibaTokenGrant(w, client, f.Get("auth_req_id"), jkt)
+	case tokenExchangeGrantType, jwtBearerGrantType:
+		s.exchangeGrant(w, client, f, jkt)
+	default:
+		tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
+	}
+}
+
+// grantTypes are the token endpoint's grants. Discovery also lists
+// implicit, which has no token endpoint grant.
+func (s *Server) grantTypes() []string {
+	g := []string{"authorization_code", "refresh_token", "client_credentials"}
+	if s.cfg.TestMode.PasswordGrant {
+		g = append(g, "password")
+	}
+	if s.cfg.DeviceFlow.Enabled {
+		g = append(g, deviceGrantType)
+	}
+	if s.cfg.CIBA.Enabled {
+		g = append(g, cibaGrantType)
+	}
+	if slices.ContainsFunc(s.store.Clients(), func(c *store.Client) bool { return c.TokenExchange }) {
+		g = append(g, tokenExchangeGrantType, jwtBearerGrantType)
+	}
+	return g
+}
+
+// passwordGrant is the resource owner password credentials grant, enabled
+// by test_mode.password_grant. It applies the password step's rules and
+// refuses a sign-in that the browser would continue to a second factor.
+func (s *Server) passwordGrant(w http.ResponseWriter, client *store.Client, f url.Values, jkt string) {
+	u, err := s.store.UserByUsername(f.Get("username"))
+	if err != nil {
+		store.DummyCheck()
+	}
+	if err != nil || u.PasswordHash == "" || !store.CheckPassword(u.PasswordHash, f.Get("password")) {
+		tokenError(w, oauthError{400, "invalid_grant", "incorrect username or password"})
+		return
+	}
+	if u.Disabled {
+		tokenError(w, oauthError{400, "invalid_grant", "this account is disabled"})
+		return
+	}
+	amr := withMFA([]string{"pwd"})
+	if needsSecondFactor(u, client.MFA, client.MFA == store.MFARequired, amr) {
+		tokenError(w, oauthError{400, "invalid_grant", "a second factor is required for this user and client; sign in through the browser instead"})
+		return
+	}
+	if needsConsent(client, u, f.Get("scope"), false) {
+		tokenError(w, oauthError{400, "invalid_grant", "consent is required for this app; sign in through the browser once to agree"})
+		return
+	}
+	now := time.Now()
+	_, _ = s.store.UpdateUser(u.ID, func(x *store.User) error { x.LastLogin = now.UTC(); return nil })
+	s.issueTokens(w, client, u, f.Get("scope"), "", "", now, amr, tokenOpts{refresh: true, jkt: jkt, grant: "password", audience: f.Get("audience")})
+}
+
+func verifyPKCE(challenge, method, verifier string) bool {
+	if len(verifier) < 43 || len(verifier) > 128 {
+		return false
+	}
+	want := verifier
+	if method == "S256" {
+		sum := sha256.Sum256([]byte(verifier))
+		want = base64.RawURLEncoding.EncodeToString(sum[:])
+	}
+	return subtle.ConstantTimeCompare([]byte(want), []byte(challenge)) == 1
+}
+
+func (s *Server) issueTokens(w http.ResponseWriter, c *store.Client, u *store.User, scope, nonce, sid string, authTime time.Time, amr []string, o tokenOpts) {
+	resp, oerr := s.buildTokens(c, u, scope, nonce, sid, authTime, amr, o)
+	if oerr != nil {
+		tokenError(w, *oerr)
+		return
+	}
+	writeJSON(w, 200, resp)
+}
+
+// tokenOpts says what else a token response holds, for the token endpoint
+// and the authorization endpoint alike.
+type tokenOpts struct {
+	// refresh says the response may carry a refresh token (token endpoint
+	// only); it does when the scope includes offline_access.
+	refresh bool
+	// code is a code returned with the ID token (hybrid flows): the ID
+	// token gets its c_hash.
+	code string
+	// noAccessToken says the access token is not returned with the ID
+	// token (implicit id_token, hybrid code id_token): no at_hash.
+	noAccessToken bool
+	// jkt is the thumbprint of the DPoP proof key the access token is
+	// bound to (cnf.jkt, token_type DPoP); "" for a bearer token.
+	jkt string
+	// lineage is the sign-in's lineage; empty means a new one.
+	lineage lineage
+	// grant is the token endpoint's grant_type ("" elsewhere), audience the
+	// request's audience parameter or the one its code or refresh token
+	// carries (read only by a profile's apiScope hook), and org the ID of
+	// the organization the user signed in through.
+	grant, audience, org string
+	// offline says the authorization request of the code had
+	// access_type=offline (read only by a profile's refreshPolicy).
+	offline bool
+	// grantID is the grant the tokens join (a refresh token's); "" starts
+	// a new one.
+	grantID string
+	// exchange says the tokens come from an on-behalf-of exchange or a
+	// refresh of one: no ID token, the refresh token's grant is marked
+	// Exchange, and it is issued only with offline_access, whatever the
+	// profile.
+	exchange bool
+	// toolkit marks the refresh token as the Firebase Identity Toolkit's.
+	toolkit bool
+	// keepScope is the scope the new refresh token keeps when it is not the
+	// tokens' own (a profile's refreshScope); "" means the tokens' scope.
+	keepScope string
+	// spaExpires is the fixed expiry of a single-page app's refresh tokens
+	// (refreshGrant.SPAExpires); zero for none.
+	spaExpires time.Time
+}
+
+// buildTokens makes the token response for every grant and for the
+// authorization endpoint: the access token, an ID token when openid is in
+// scope and there is a user, and a refresh token when asked for, there is a
+// user and the granted scope includes offline_access (the rule for every
+// grant, unless the profile issues refresh tokens without it). The client's fault applies to all of them.
+func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid string, authTime time.Time, amr []string, o tokenOpts) (map[string]any, *oauthError) {
+	// A scope (or under a profile an audience) naming an API makes the
+	// access token that API's; the profile may narrow the scope.
+	target, scope, oerr := s.apiFor(apiRequest{audience: o.audience, scope: scope, grant: o.grant, client: c, user: u})
+	if oerr != nil {
+		return nil, oerr
+	}
+	now := time.Now()
+	keys := s.keys() // one snapshot for both tokens
+	lin := o.lineage.orNew()
+	iss, aud, atAud, atScope := s.oidcIssuer, c.ID, c.ID, scope
+	// The access token is signed with the algorithm of the client it is
+	// addressed to: the API, or the requesting client itself.
+	atAlg := algOr(c.AccessTokenAlg)
+	if target != nil {
+		atAud, atScope = target.Client.ID, strings.Join(target.Names, " ")
+		// A profile's full scope, or the one an audience parameter's API
+		// was granted (OIDC scopes included, as Auth0 has it).
+		if s.prof.fullAPIScopes || target.ByAudience {
+			atScope = scope
+		}
+		atAlg = algOr(target.Client.AccessTokenAlg)
+	}
+	// The profile may leave aud out (its tokens name the client in
+	// client_id instead).
+	aud, idAud := s.profileAudience(claimsIDToken, c, target, aud)
+	atAud, atHasAud := s.profileAudience(claimsAccessToken, c, target, atAud)
+	// The profile may give the access token another aud (an array), or
+	// make it opaque.
+	var atAudV any = atAud
+	opaque := s.prof.opaqueAccess
+	if f := s.prof.accessToken; f != nil && !opaque {
+		var a any
+		if a, opaque = f(s, c, u, target, scope); a != nil {
+			atAudV = a
+		}
+	}
+	// The grant the tokens belong to: a refresh token and the access
+	// tokens issued with it or from it share it.
+	grantID := o.grantID
+	if grantID == "" {
+		grantID = store.RandomToken(16)
+	}
+	iat := now
+	atExp, idExp := now.Add(s.cfg.Tokens.AccessTokenTTL.Duration), now.Add(s.cfg.Tokens.IDTokenTTL.Duration)
+	switch c.Fault {
+	case faultExpired:
+		iat, atExp, idExp = now.Add(-2*time.Hour), now.Add(-time.Hour), now.Add(-time.Hour)
+	case faultWrongAudience:
+		// The whole aud, an array too.
+		aud, atAud = "urn:idpify:wrong-audience", "urn:idpify:wrong-audience"
+		atAudV = atAud
+	case faultWrongIssuer:
+		iss += "/wrong-issuer"
+	}
+	sub := c.ID
+	if u != nil {
+		sub = s.subjectOf(u.ID)
+	}
+	at := map[string]any{
+		"iss": iss, "sub": sub, "client_id": c.ID, "iat": iat.Unix(), "nbf": iat.Unix(),
+		"exp": atExp.Unix(), "jti": store.RandomToken(16),
+	}
+	if atHasAud {
+		at["aud"] = atAudV
+	}
+	if atScope != "" {
+		at["scope"] = atScope
+	}
+	if u != nil {
+		at["auth_time"] = authTime.Unix()
+		at["amr"] = amr
+		if sid != "" {
+			at["sid"] = sid
+		}
+	}
+	atCtx := claimCtx{kind: claimsAccessToken, user: u, client: c, api: target, scope: atScope, lineage: lin, grant: o.grant, org: o.org}
+	s.profileClaims(atCtx, at)
+	s.profileFault(atCtx, at)
+	tokenType := "Bearer"
+	if o.jkt != "" {
+		tokenType = "DPoP"
+		switch c.Fault {
+		case faultDPoPWrongJKT:
+			at["cnf"] = map[string]any{"jkt": otherJKT(o.jkt)}
+		case faultDPoPNoCnf:
+		default:
+			at["cnf"] = map[string]any{"jkt": o.jkt}
+		}
+	}
+	// sign signs with alg's current key, applying the key and algorithm
+	// faults; the access token is signed before at_hash is taken, so the
+	// hash matches the token the client gets.
+	sign := func(alg string, claims map[string]any, typ string) (string, error) {
+		switch c.Fault {
+		case faultUnknownKID:
+			return keys.set.SignAlgWithKID(alg, claims, typ, unknownKID)
+		case faultAlgNone:
+			return jose.SignNone(claims, typ)
+		case faultAlgHS256:
+			return jose.SignHMAC(claims, typ, keys.current.signer.KID, rsaPublicPEM(keys.current.key))
+		case faultWrongAlg:
+			return signWrongAlg(keys, alg, claims, typ, typ == "at+jwt")
+		}
+		return keys.set.SignAlg(alg, claims, typ)
+	}
+	var accessToken string
+	if opaque {
+		// The JWT faults apply to the ID token only; expired makes the
+		// opaque token expired too.
+		g := &opaqueGrant{ClientID: c.ID, Scope: atScope, SID: sid, Org: o.org, IssuedAt: iat, Expiry: atExp}
+		if u != nil {
+			g.UserID = u.ID
+		}
+		if s.prof.opaqueAccess {
+			g.Aud, _ = atAudV.(string)
+			if !atHasAud {
+				g.Aud = ""
+			}
+			if iss != s.oidcIssuer {
+				g.Issuer = iss
+			}
+			if u != nil {
+				g.AuthTime, g.AMR = authTime, amr
+			}
+			g.Grant = grantID
+		}
+		if cnf, ok := at["cnf"].(map[string]any); ok {
+			g.JKT, _ = cnf["jkt"].(string)
+		}
+		accessToken = s.issueOpaque(g)
+	} else {
+		var err error
+		if accessToken, err = sign(atAlg, at, "at+jwt"); err != nil {
+			return nil, &oauthError{500, "server_error", err.Error()}
+		}
+		if c.Fault == faultBadSignature {
+			// Before at_hash is taken, so the hash still matches the token
+			// the client gets and only the signature is wrong.
+			accessToken = jose.Tamper(accessToken)
+		}
+	}
+	// halfHash is at_hash and c_hash, wrong on purpose under wrong_hash.
+	halfHash := jose.HalfHash
+	if c.Fault == faultWrongHash {
+		halfHash = func(v string) string { return jose.HalfHash(v + "x") }
+	}
+	resp := map[string]any{
+		"access_token": accessToken, "token_type": tokenType,
+		"expires_in": int(time.Until(atExp).Seconds()),
+	}
+	if scope != "" {
+		resp["scope"] = scope
+	}
+	// No ID token for an on-behalf-of grant, as in Entra's answer.
+	if u != nil && !o.exchange && slices.Contains(strings.Fields(scope), "openid") {
+		claims := userClaims(u, scope)
+		maps.Copy(claims, map[string]any{
+			"iss": iss, "sub": sub, "azp": c.ID, "iat": iat.Unix(), "exp": idExp.Unix(),
+			"auth_time": authTime.Unix(), "amr": amr, "acr": acrFor(amr),
+		})
+		if idAud {
+			claims["aud"] = aud
+		}
+		if !o.noAccessToken {
+			claims["at_hash"] = halfHash(accessToken)
+		}
+		if o.code != "" {
+			claims["c_hash"] = halfHash(o.code)
+		}
+		if sid != "" {
+			claims["sid"] = sid
+		}
+		if nonce != "" {
+			switch c.Fault {
+			case faultMissingNonce:
+			case faultWrongNonce:
+				claims["nonce"] = "wrong-" + nonce
+			default:
+				claims["nonce"] = nonce
+			}
+		}
+		idCtx := claimCtx{kind: claimsIDToken, user: u, client: c, scope: scope, lineage: lin, grant: o.grant, org: o.org}
+		s.profileClaims(idCtx, claims)
+		s.profileFault(idCtx, claims)
+		idToken, err := sign(algOr(c.IDTokenAlg), claims, "JWT")
+		if err != nil {
+			return nil, &oauthError{500, "server_error", err.Error()}
+		}
+		if c.Fault == faultBadSignature {
+			idToken = jose.Tamper(idToken)
+		}
+		resp["id_token"] = idToken
+	}
+	if o.refresh && u != nil && s.profileRefresh(c, o, scope) && (!o.exchange || slices.Contains(strings.Fields(scope), "offline_access")) {
+		rt := store.RandomToken(32)
+		// A public client's refresh token is bound to its DPoP key (RFC
+		// 9449 section 5); a confidential client proves itself anyway.
+		bound := ""
+		if c.Public {
+			bound = o.jkt
+		}
+		kept := scope
+		if o.keepScope != "" {
+			kept = o.keepScope
+		}
+		g := &refreshGrant{ClientID: c.ID, UserID: u.ID, Scope: kept, SID: sid, AuthTime: authTime, AMR: amr, JKT: bound, Lineage: lin, Org: o.org,
+			Grant: grantID, Exchange: o.exchange, Toolkit: o.toolkit, Issued: time.Now()}
+		if target != nil && target.ByAudience {
+			g.Audience = target.Client.ID
+		}
+		ttl := s.cfg.Tokens.RefreshTokenTTL.Duration
+		keepFor := ttl
+		if s.prof.refreshExpiry {
+			g.Expires = s.now().Add(ttl)
+			keepFor += refreshKept
+		}
+		if !o.spaExpires.IsZero() {
+			g.SPAExpires = o.spaExpires
+			keepFor = min(keepFor, o.spaExpires.Sub(s.now())+refreshKept)
+		}
+		s.refresh.put(rt, g, keepFor)
+		resp["refresh_token"] = rt
+	}
+	return resp, nil
+}
+
+// userClaims returns profile claims allowed by scope plus custom claims.
+func userClaims(u *store.User, scope string) map[string]any {
+	m := map[string]any{}
+	maps.Copy(m, u.Claims)
+	maps.Copy(m, standardClaims(u, scope))
+	return m
+}
+
+// standardClaims returns the user's claims that scope allows: name and
+// username with profile, the email with email, the groups with groups or
+// profile.
+func standardClaims(u *store.User, scope string) map[string]any {
+	scopes := strings.Fields(scope)
+	m := map[string]any{}
+	if slices.Contains(scopes, "profile") {
+		m["name"] = u.Name
+		m["preferred_username"] = u.Username
+	}
+	if slices.Contains(scopes, "email") && u.Email != "" {
+		m["email"] = u.Email
+		m["email_verified"] = true
+	}
+	if (slices.Contains(scopes, "groups") || slices.Contains(scopes, "profile")) && len(u.Groups) > 0 {
+		m["groups"] = u.Groups
+	}
+	return m
+}
+
+// ---- /userinfo, /introspect, /revoke ----
+
+func (s *Server) verifyAccessToken(tok string) (map[string]any, error) {
+	if s.prof.opaqueAccess {
+		// Every access token is opaque: anything else is refused.
+		claims, found, err := s.opaqueClaims(tok)
+		if !found {
+			return nil, fmt.Errorf("not an access token of this identity provider")
+		}
+		return claims, err
+	}
+	h, claims, err := s.keys().set.Verify(tok)
+	if err != nil {
+		return nil, err
+	}
+	if h.Typ != "at+jwt" {
+		return nil, fmt.Errorf("not an access token")
+	}
+	if claims["iss"] != s.oidcIssuer {
+		return nil, fmt.Errorf("wrong issuer")
+	}
+	if err := jose.CheckTimes(claims, time.Now(), 30*time.Second); err != nil {
+		return nil, err
+	}
+	return claims, nil
+}
+
+// userinfoToken returns the claims of an access token userinfo accepts: an
+// opaque token of this server, or a JWT access token, whose aud must have
+// {issuer}userinfo under a profile that asks for it.
+func (s *Server) userinfoToken(tok string) (map[string]any, error) {
+	if claims, found, err := s.opaqueClaims(tok); found {
+		return claims, err
+	}
+	claims, err := s.verifyAccessToken(tok)
+	if err == nil && s.prof.userinfoAudience && !audienceHas(claims["aud"], []string{s.oidcIssuer + "userinfo"}) {
+		err = fmt.Errorf("this access token is not for userinfo: its aud lacks %suserinfo; ask for the openid scope", s.oidcIssuer)
+	}
+	return claims, err
+}
+
+func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
+	// scheme is how the token came: Bearer (also in a POST body) or DPoP.
+	tok, scheme := "", "Bearer"
+	if a := r.Header.Get("Authorization"); len(a) > 7 && strings.EqualFold(a[:7], "bearer ") {
+		tok = strings.TrimSpace(a[7:])
+	} else if len(a) > 5 && strings.EqualFold(a[:5], "dpop ") {
+		tok, scheme = strings.TrimSpace(a[5:]), "DPoP"
+	} else if r.Method == http.MethodPost {
+		tok = r.PostFormValue("access_token")
+	}
+	challenge := func(code, desc string) {
+		v := fmt.Sprintf(`Bearer error=%q, error_description=%q`, code, desc)
+		if scheme == "DPoP" {
+			v = fmt.Sprintf(`DPoP error=%q, error_description=%q, algs="%s"`, code, desc, dpopAlgs)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+		writeJSON(w, 401, map[string]string{"error": code, "error_description": desc})
+	}
+	fail := func(desc string) { challenge("invalid_token", desc) }
+	if tok == "" {
+		w.Header().Set("WWW-Authenticate", `Bearer`)
+		w.Header().Add("WWW-Authenticate", `DPoP algs="`+dpopAlgs+`"`)
+		writeJSON(w, 401, map[string]string{"error": "invalid_request", "error_description": "missing bearer token"})
+		return
+	}
+	claims, err := s.userinfoToken(tok)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	// The answer is readable by the token's client's origins; userinfo
+	// refuses no origin.
+	if cid, _ := claims["client_id"].(string); cid != "" {
+		if c, err := s.store.Client(cid); err == nil {
+			s.corsClient(r, c)
+		}
+	}
+	// A DPoP-bound token works only with its key's proof (RFC 9449 section
+	// 7); a bearer token is not upgraded by one.
+	cnf, bound := claims["cnf"].(map[string]any)
+	switch {
+	case scheme == "Bearer" && claims["cnf"] != nil:
+		fail("this token is DPoP-bound; send it with the DPoP scheme (Authorization: DPoP) and a proof")
+		return
+	case scheme == "DPoP" && !bound:
+		fail("this token is not DPoP-bound; send it with the Bearer scheme")
+		return
+	case scheme == "DPoP":
+		var client *store.Client
+		if cid, _ := claims["client_id"].(string); cid != "" {
+			client, _ = s.store.Client(cid)
+		}
+		jkt, oerr := s.checkDPoP(w, r, client, tok)
+		if oerr == nil && jkt == "" {
+			oerr = dpopError("a DPoP-bound token needs a DPoP header with a proof")
+		}
+		if want, _ := cnf["jkt"].(string); oerr == nil && jkt != want {
+			oerr = dpopError("the proof is signed by another key than the one the token is bound to (cnf.jkt)")
+		}
+		if oerr != nil {
+			challenge(oerr.code, oerr.desc)
+			return
+		}
+	}
+	u, err := s.tokenUser(claims)
+	if err != nil || u.Disabled {
+		fail("token does not belong to an active user")
+		return
+	}
+	scope, _ := claims["scope"].(string)
+	out := userClaims(u, scope)
+	out["sub"] = s.subjectOf(u.ID)
+	ctx := claimCtx{kind: claimsUserinfo, user: u, scope: scope}
+	if cid, _ := claims["client_id"].(string); cid != "" {
+		ctx.client, _ = s.store.Client(cid)
+	}
+	s.profileClaims(ctx, out)
+	s.profileFault(ctx, out)
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		tokenError(w, oauthError{400, "invalid_request", err.Error()})
+		return
+	}
+	c, oerr := s.authenticateClient(r)
+	if oerr != nil {
+		tokenError(w, *oerr)
+		return
+	}
+	s.corsClient(r, c)
+	tok := r.PostForm.Get("token")
+	if g, ok := s.refresh.get(tok); ok && s.refreshLive(g) && s.userActive(g.UserID) {
+		writeJSON(w, 200, map[string]any{"active": true, "token_type": "refresh_token", "client_id": g.ClientID, "sub": s.subjectOf(g.UserID), "scope": g.Scope})
+		return
+	}
+	claims, found, err := s.opaqueClaims(tok)
+	if !found {
+		claims, err = s.verifyAccessToken(tok)
+	}
+	// A user's token is active only while its user exists and is enabled,
+	// as userinfo has it; an app's own token has no user.
+	if err == nil && s.accessTokenOfUser(tok, found, claims) {
+		if u, uerr := s.tokenUser(claims); uerr != nil || u.Disabled {
+			err = errors.New("the token's user no longer exists or is disabled")
+		}
+	}
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"active": false})
+		return
+	}
+	claims["active"] = true
+	claims["token_type"] = "access_token"
+	s.profileIntrospect(claims)
+	writeJSON(w, 200, claims)
+}
+
+// accessTokenOfUser reports whether a verified access token was issued
+// for a user (not to an app for itself): an opaque token with a user, or
+// a JWT with auth_time.
+func (s *Server) accessTokenOfUser(tok string, opaque bool, claims map[string]any) bool {
+	if opaque {
+		g, ok := s.opaque.get(tok)
+		return ok && g.UserID != ""
+	}
+	_, ok := jose.NumericClaim(claims, "auth_time")
+	return ok
+}
+
+func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
+	if err := s.parseTokenForm(r); err != nil {
+		tokenError(w, oauthError{400, "invalid_request", err.Error()})
+		return
+	}
+	if s.prof.publicRevoke && withoutClientCredentials(r) {
+		s.googleRevoke(w, r)
+		return
+	}
+	c, oerr := s.authenticateClient(r)
+	if oerr != nil {
+		tokenError(w, *oerr)
+		return
+	}
+	s.corsClient(r, c)
+	tok := r.PostForm.Get("token")
+	if g, ok := s.refresh.get(tok); ok && g.ClientID == c.ID {
+		s.refresh.del(tok)
+	} else if g, ok := s.opaque.get(tok); ok && g.ClientID == c.ID {
+		s.opaque.del(tok)
+	} else if r.URL.Path == s.prof.revokeRefreshOnly {
+		// A token this server signed (an access or ID token) cannot be
+		// revoked here; anything else unknown is 200, as RFC 7009 says.
+		if _, _, err := s.keys().set.Verify(tok); err == nil {
+			tokenError(w, oauthError{400, "unsupported_token_type", "only refresh tokens can be revoked here; access and ID tokens expire on their own"})
+			return
+		}
+	}
+	w.WriteHeader(200) // access tokens are stateless JWTs; they expire on their own
+}
+
+func displayName(name, fallback string) string {
+	if strings.TrimSpace(name) != "" {
+		return name
+	}
+	return fallback
+}

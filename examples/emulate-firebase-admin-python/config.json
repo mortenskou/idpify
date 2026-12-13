@@ -1,0 +1,18 @@
+{
+  "issuer": "http://localhost:${IDP_PORT:-8080}",
+  "listen": "127.0.0.1:${IDP_PORT:-8080}",
+  "in_memory": true,
+  "emulate": {"profile": "firebase", "firebase": {"project_id": "demo-idpify", "toolkit_client": "web", "api_key": "demo-api-key"}},
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "test_mode": {"api_key": "${IDP_TEST_API_KEY}"},
+  "users": [
+    {"id": "alice-uid-1", "username": "alice", "password": "alice-pass", "email": "alice@example.test", "name": "Alice Example"}
+  ],
+  "clients": [
+    {"client_id": "web", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["http://localhost:3000/callback"]},
+    {"client_id": "web-wrong-project", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["http://localhost:3000/callback"], "fault": "firebase_wrong_project"},
+    {"client_id": "web-bad-signature", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["http://localhost:3000/callback"], "fault": "bad_signature"},
+    {"client_id": "web-unknown-kid", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["http://localhost:3000/callback"], "fault": "unknown_kid"},
+    {"client_id": "web-expired", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["http://localhost:3000/callback"], "fault": "expired"}
+  ]
+}

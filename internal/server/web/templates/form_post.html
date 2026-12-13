@@ -1,0 +1,12 @@
+{{define "header"}}
+<div>
+  <h1>Continuing…</h1>
+  <p class="app-lead">Returning you to the application.</p>
+</div>
+{{end}}
+{{define "content"}}
+<form method="post" action="{{index .D "Action"}}" data-autosubmit>
+  {{range $k, $v := index .D "Fields"}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
+  <button class="ma-btn ma-btn--lg ma-btn--primary app-block">Continue to the application</button>
+</form>
+{{end}}

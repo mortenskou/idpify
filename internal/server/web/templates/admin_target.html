@@ -1,0 +1,89 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <nav class="ma-crumbs" aria-label="Breadcrumb"><a href="/admin/provisioning">Provisioning</a>{{icon "chevronRight" 14}}<span aria-current="page">{{.Title}}</span></nav>
+  <h1 class="ma-page-title">{{.Title}}</h1>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="app-stack">
+<div class="app-grid app-grid--form">
+<form method="post" class="ma-card" action="{{if .D.IsNew}}/admin/provisioning/new{{else}}/admin/provisioning/{{.D.T.ID}}{{end}}">
+  <div class="ma-card-body app-stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="app-two">
+      <div class="ma-field"><label class="ma-label" for="id">ID</label><input class="ma-input" id="id" name="id" value="{{.D.T.ID}}" {{if not .D.IsNew}}readonly{{end}} required spellcheck="false" autocapitalize="none" placeholder="my-app"><span class="ma-hint">Names the target in the test API: <code>/test/provisioning/{{or .D.T.ID "id"}}/sync</code>.</span></div>
+      <div class="ma-field"><label class="ma-label" for="name">Display name</label><input class="ma-input" id="name" name="name" value="{{.D.T.Name}}"></div>
+    </div>
+    {{template "check" dict "Name" "enabled" "Checked" (not .D.T.Disabled) "Label" "Enabled" "Desc" "A switched-off target receives nothing and keeps what it knows, so a sync after switching it on catches up."}}
+    <div class="ma-field"><label class="ma-label" for="base_url">SCIM base URL</label><input class="ma-input" type="url" id="base_url" name="base_url" value="{{.D.T.BaseURL}}" required spellcheck="false" autocapitalize="none" placeholder="https://app.example/scim/v2"><span class="ma-hint">Entra's "Tenant URL". Requests go to <code>/Users</code> and <code>/Groups</code> below it, and nowhere else.</span></div>
+    <div class="ma-field"><label class="ma-label" for="token">Secret token</label><input class="ma-input" type="password" id="token" name="token" value="" autocomplete="off" spellcheck="false" autocapitalize="none"><span class="ma-hint">{{if .D.HasToken}}A token is set. It is never shown; leave the field empty to keep it.{{else}}No token is set, so requests have no Authorization header.{{end}} Sent as <code>Authorization: Bearer</code>.</span></div>
+    {{if .D.HasToken}}{{template "check" dict "Name" "remove_token" "Label" "Remove token" "Desc" "Send requests without an Authorization header."}}{{end}}
+    <div class="ma-field"><label class="ma-label" for="scope_groups">Scope groups</label><input class="ma-input" id="scope_groups" name="scope_groups" value="{{.D.Scope}}" spellcheck="false" autocapitalize="none" placeholder="app-users"><span class="ma-hint">Only members of these groups are provisioned; a user who leaves them is deprovisioned. Separate with commas. Leave empty for all users.</span></div>
+    {{template "check" dict "Name" "provision_groups" "Checked" .D.T.ProvisionGroups "Label" "Provision groups" "Desc" "Creates each group a provisioned user has (only the scope groups, when set) and keeps its members in step. Groups are never deleted."}}
+    <div class="app-two">
+      <div class="ma-field"><label class="ma-label" for="deprovision">Deprovisioning</label>
+        <div class="ma-input-wrap ma-select"><select class="ma-input" id="deprovision" name="deprovision">{{range .D.Deprovision}}<option value="{{.Value}}" {{if eq .Value $.D.T.Deprovision}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+        <span class="ma-hint">What a deleted user, or one that left the scope, gets.</span></div>
+      <div class="ma-field"><label class="ma-label" for="patch_style">PATCH style</label>
+        <div class="ma-input-wrap ma-select"><select class="ma-input" id="patch_style" name="patch_style">{{range .D.Styles}}<option value="{{.Value}}" {{if eq .Value $.D.T.PatchStyle}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+        <span class="ma-hint">Your SCIM server should accept both.</span></div>
+    </div>
+    <div class="ma-field"><label class="ma-label" for="fault">Fault injection</label>
+      <div class="ma-input-wrap ma-select"><select class="ma-input" id="fault" name="fault">{{range .D.Faults}}<option value="{{.Value}}" {{if eq .Value $.D.T.Fault}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+      <span class="ma-hint">Breaks authentication on purpose, to check that the app refuses unauthenticated requests.</span></div>
+  </div>
+  <div class="ma-card-footer"><a class="ma-btn ma-btn--ghost" href="/admin/provisioning">Cancel</a><button class="ma-btn ma-btn--primary">{{if .D.IsNew}}Add target{{else}}Save target{{end}}</button></div>
+</form>
+{{if not .D.IsNew}}
+<div class="app-stack">
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Provision</h2><p class="ma-card-desc">Runs before the page returns. {{.D.Recorded}} user{{if ne .D.Recorded 1}}s{{end}} and {{.D.RecordedGrp}} group{{if ne .D.RecordedGrp 1}}s{{end}} provisioned so far.</p></div></div>
+  <div class="ma-card-body app-stack">
+    <div class="app-inline">
+      <form method="post" action="/admin/provisioning/{{.D.T.ID}}/sync"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">Provision now</button></form>
+      <form method="post" action="/admin/provisioning/{{.D.T.ID}}/restart" data-confirm="Restart provisioning?" data-confirm-text="IdPify forgets the IDs it recorded for this app, then looks every user and group up again and updates them. Nothing is deleted." data-confirm-action="Restart provisioning"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--ghost ma-btn--sm">Restart provisioning</button></form>
+    </div>
+    <form method="post" action="/admin/provisioning/{{.D.T.ID}}/provision" class="app-stack app-stack--tight">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="ma-field"><label class="ma-label" for="username">Provision on demand</label><input class="ma-input" id="username" name="username" value="{{.D.Username}}" required spellcheck="false" autocapitalize="none" placeholder="username"><span class="ma-hint">One user and that user's groups. Deprovisioning leaves the user as it is in IdPify.</span></div>
+      <div class="app-inline">
+        <button class="ma-btn ma-btn--secondary ma-btn--sm">Provision</button>
+        <button class="ma-btn ma-btn--ghost ma-btn--sm" formaction="/admin/provisioning/{{.D.T.ID}}/deprovision" data-confirm="Deprovision this user at the app?" data-confirm-text="The app is told to {{if eq .D.T.Deprovision "delete"}}delete{{else}}disable{{end}} the user. The user stays as it is in IdPify, and the next change or sync provisions the user again." data-confirm-action="Deprovision">Deprovision</button>
+      </div>
+    </form>
+  </div>
+</section>
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Delete target</h2><p class="ma-card-desc">The app is not told: it keeps the users and groups it has.</p></div></div>
+  <div class="ma-card-body">
+    <form method="post" action="/admin/provisioning/{{.D.T.ID}}/delete" data-confirm="Delete {{or .D.T.Name .D.T.ID}}?" data-confirm-text="IdPify stops provisioning to this app and forgets the IDs it recorded. The app keeps its users and groups; nothing is sent." data-confirm-action="Delete target">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--ghost ma-btn--sm">Delete target</button>
+    </form>
+  </div>
+</section>
+</div>
+{{end}}
+</div>
+{{if not .D.IsNew}}
+<section class="ma-card" id="log">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Log</h2><p class="ma-card-desc">The last 200 requests to this app, newest first. Kept in memory until a restart or a test API reset. The token is never shown.</p></div></div>
+  {{if .D.Log}}
+  <div class="ma-card-body ma-card-body--flush"><div class="ma-table-scroll"><table class="ma-table">
+  <thead><tr><th scope="col">Time</th><th scope="col">Trigger</th><th scope="col">Request</th><th scope="col">Status</th></tr></thead>
+  <tbody>
+  {{range .D.Log}}
+  <tr>
+    <td class="ma-cell-secondary">{{fmtTime .Time}}</td>
+    <td>{{.Trigger}}</td>
+    <td><div class="ma-cell-mono">{{.Method}} {{.DisplayPath}}</div>{{if or .Request .Response .Error}}<details class="app-small"><summary>Details</summary>{{if .Error}}<p>{{.Error}}</p>{{end}}{{if .Request}}<pre class="app-wrap">{{.Request}}</pre>{{end}}{{if .Response}}<pre class="app-wrap">{{.Response}}</pre>{{end}}</details>{{end}}</td>
+    <td>{{if .OK}}<span class="ma-badge ma-badge--success"><span class="ma-badge-dot"></span>{{if .Status}}{{.Status}}{{else}}OK{{end}}</span>{{else}}<span class="ma-badge ma-badge--danger"><span class="ma-badge-dot"></span>{{if .Status}}{{.Status}}{{else}}Failed{{end}}</span>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody></table></div></div>
+  {{else}}
+  <div class="ma-card-body"><div class="ma-empty"><span class="ma-empty-icon">{{icon "inbox" 24}}</span><h2 class="ma-empty-title">Nothing has been sent yet</h2><p class="ma-empty-desc">Requests appear here when a user changes or you provision.</p></div></div>
+  {{end}}
+</section>
+{{end}}
+</div>
+{{end}}

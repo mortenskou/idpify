@@ -1,0 +1,28 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <h1 class="ma-page-title">Provisioning</h1>
+  <p class="ma-page-desc">SCIM 2.0 servers of apps that IdPify creates, updates and deprovisions users at, the way Entra ID provisioning does, but at once.</p>
+</div><div class="ma-page-actions"><a class="ma-btn ma-btn--primary" href="/admin/provisioning/new">{{icon "plus" 18}}Add target</a></div></div>
+{{end}}
+{{define "content"}}
+<div class="ma-table-wrap">
+{{if .D}}
+<div class="ma-table-scroll"><table class="ma-table">
+<thead><tr><th scope="col">Target</th><th scope="col">Status</th><th scope="col">Base URL</th><th scope="col">Users in scope</th><th scope="col">Groups</th><th scope="col">Fault</th></tr></thead>
+<tbody>
+{{range .D}}
+<tr>
+  <td><div class="ma-cell-primary"><a href="/admin/provisioning/{{.ID}}">{{or .Name .ID}}</a></div><div class="ma-cell-mono">{{.ID}}</div></td>
+  <td>{{if .Disabled}}<span class="ma-badge"><span class="ma-badge-dot"></span>Switched off</span>{{else}}<span class="ma-badge ma-badge--success"><span class="ma-badge-dot"></span>Enabled</span>{{end}}</td>
+  <td class="ma-cell-mono">{{.BaseURL}}</td>
+  <td class="ma-cell-secondary">{{if .ScopeGroups}}Members of {{join .ScopeGroups ", "}}{{else}}All users{{end}}</td>
+  <td>{{if .ProvisionGroups}}Provisioned{{else}}<span class="app-muted">—</span>{{end}}</td>
+  <td>{{if .Fault}}<span class="ma-badge ma-badge--warning"><span class="ma-badge-dot"></span>{{.Fault}}</span>{{else}}<span class="app-muted">—</span>{{end}}</td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{else}}
+<div class="ma-empty"><span class="ma-empty-icon">{{icon "inbox" 24}}</span><h2 class="ma-empty-title">No provisioning targets yet</h2><p class="ma-empty-desc">Add an app's SCIM base URL and token, and IdPify pushes every user change to it before the page returns.</p><div class="ma-empty-action"><a class="ma-btn ma-btn--secondary" href="/admin/provisioning/new">Add target</a></div></div>
+{{end}}
+</div>
+{{end}}

@@ -1,0 +1,16 @@
+{
+  "issuer": "http://localhost:8080",
+  "listen": "127.0.0.1:8080",
+  "in_memory": true,
+  "emulate": {"profile": "entra", "entra": {"tenant_id": "6f1c2e4a-0b9d-4c3e-8a7f-123456789abc"}},
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "test_mode": {"password_grant": true},
+  "users": [
+    {"id": "2b0c6a4e-1f3d-4e5a-9b8c-7d6e5f4a3b2c", "username": "alice", "password": "alice-pass",
+     "email": "alice@example.test", "name": "Alice Example", "claims": {"roles": ["Reader"]}}
+  ],
+  "clients": [
+    {"client_id": "orders-api", "client_secret": "${IDP_CLIENT_SECRET}", "name": "Orders API", "api_scopes": ["Orders.Read"]},
+    {"client_id": "app", "client_secret": "${IDP_CLIENT_SECRET}", "name": "Example app", "redirect_uris": ["http://localhost:3000/callback"]}
+  ]
+}

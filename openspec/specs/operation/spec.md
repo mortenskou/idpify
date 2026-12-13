@@ -1,0 +1,838 @@
+# operation Specification
+
+## Purpose
+Running IdPify: startup and its configuration source, the configuration file, seeding the store from it, storage, HTTP hardening, and the test API for driving it from tests.
+
+## Requirements
+### Requirement: Command line
+The binary SHALL take `-config` with the path of the configuration file and `-version` to print its version. An unknown flag MUST exit with status 2. Any startup failure MUST exit with status 1 and a log line that says which stage failed.
+
+#### Scenario: Version and help
+- **WHEN** the binary is run with `-version`, or with `-h`
+- **THEN** it prints `idpify <version>`, or its flags, and exits 0
+
+#### Scenario: Unknown flag
+- **WHEN** the binary is run with a flag it does not know
+- **THEN** it exits 2 naming the flag
+
+#### Scenario: Startup failures
+- **WHEN** the configuration is missing or invalid, the store cannot be opened, the port is taken, or the TLS files do not exist
+- **THEN** it exits 1 with a log line naming the stage and the cause
+
+### Requirement: Serving and stopping
+The server SHALL listen on the configured address, answer `GET /healthz` with 200 "ok", and stop cleanly with status 0 on SIGINT or SIGTERM, after which the port MUST be closed.
+
+#### Scenario: Serves and stops
+- **WHEN** the server is started and then told to stop
+- **THEN** it answered discovery with the configured issuer, logs that it stopped, exits 0, and the port no longer accepts connections
+
+#### Scenario: Stops on SIGTERM
+- **WHEN** the running process receives SIGTERM
+- **THEN** it exits 0 and logs that it stopped
+
+#### Scenario: Health check and root
+- **WHEN** a client requests `/healthz`, `/`, an unknown path, or posts to a GET-only route
+- **THEN** the responses are 200 "ok", a redirect to `/account`, 404 and 405
+
+### Requirement: The signing key is created once and kept
+Without a configured signing key, on-disk storage SHALL get a 2048-bit or larger RSA key and self-signed certificate in the data directory on first start, readable only by the owner, reused on later starts until a key rotation replaces it. A missing or unusable certificate SHALL be rebuilt for the existing key. A damaged key file MUST stop startup and MUST NOT be replaced. With `in_memory` a new key SHALL be made on each start and nothing written.
+
+#### Scenario: Key reused
+- **GIVEN** on-disk storage and no configured signing key
+- **WHEN** the server restarts with the same data directory
+- **THEN** the key and certificate are the same and a token issued before the restart still verifies
+
+#### Scenario: Certificate rebuilt
+- **GIVEN** an existing key file in the data directory
+- **WHEN** the certificate file is missing, unreadable or belongs to another key
+- **THEN** a new certificate is written for the existing key
+
+#### Scenario: Damaged key
+- **WHEN** the key file is not a usable RSA key
+- **THEN** startup fails and the file is unchanged
+
+#### Scenario: Key in memory
+- **GIVEN** in-memory storage and no configured signing key
+- **WHEN** the key is made
+- **THEN** the certificate matches the key and no file is written
+
+#### Scenario: Unwritable location
+- **WHEN** the data directory, key file or certificate file cannot be written
+- **THEN** startup fails with an error
+
+### Requirement: TLS
+The server SHALL serve plain HTTP by default, HTTPS with the configured certificate and key files, or HTTPS with a self-signed certificate it generates for the issuer's host. The self-signed certificate SHALL be kept in the data directory and reused, or held in memory with `in_memory`. TLS versions below 1.2 MUST be refused.
+
+#### Scenario: Self-signed on disk
+- **WHEN** the server runs with `tls.self_signed` and a data directory
+- **THEN** a client that trusts the stored certificate connects with full verification, and a TLS 1.1 client is refused
+
+#### Scenario: Self-signed in memory
+- **WHEN** the server runs with `tls.self_signed` and `in_memory`
+- **THEN** it serves HTTPS and writes nothing
+
+#### Scenario: Certificate and key files
+- **WHEN** the server runs with `tls.cert` and `tls.key`
+- **THEN** it serves HTTPS with that certificate
+
+#### Scenario: Self-signed certificate contents
+- **WHEN** a self-signed certificate is generated for a hostname or an IP address
+- **THEN** it names that host as a DNS or IP subject alternative name, is reused on the next start, is regenerated when its files are damaged, and a client trusting another certificate refuses it
+
+### Requirement: A configured signing key is used
+When `signing.key` and `signing.certificate` are set, the system SHALL sign with that key, until a key rotation, and publish that certificate and key, with a key ID derived from the key, with on-disk and in-memory storage alike, and MUST NOT read or write signing files in the data directory. The key SHALL be a PEM PKCS#8 or PKCS#1 RSA key of at least 2048 bits and the certificate a PEM certificate for it. Startup MUST fail, naming the file and the problem, otherwise.
+
+#### Scenario: Same key on every start in memory
+- **GIVEN** in-memory storage and a configured key and certificate
+- **WHEN** the server is started twice
+- **THEN** both times the JWKS has the same key and key ID, the metadata has the configured certificate, and an ID token from the first start verifies against the second start's JWKS
+
+#### Scenario: Data directory untouched
+- **GIVEN** on-disk storage, an empty data directory and a configured key and certificate
+- **WHEN** the server starts and issues a token
+- **THEN** the token is signed with the configured key and no signing file exists in the data directory
+
+#### Scenario: PKCS#1 key
+- **GIVEN** a configured key in PKCS#1 (`RSA PRIVATE KEY`) form
+- **WHEN** the server starts
+- **THEN** it uses the key
+
+#### Scenario: Certificate for another key
+- **WHEN** the configured certificate belongs to a different key
+- **THEN** startup fails saying the certificate does not match the key
+
+#### Scenario: Unusable key file
+- **WHEN** the configured key file is missing, not PEM, an EC key, or a 1024-bit RSA key
+- **THEN** startup fails naming the key file and the problem
+
+### Requirement: Defaults
+A configuration that names only the admin's username and password SHALL be valid. The defaults SHALL be: issuer `http://localhost:8080`, listen `:8080`, data directory `./data`, on-disk storage, no TLS, no configured signing key, seed mode `create`, admin name "Administrator", access and ID tokens 1 hour, refresh tokens 24 hours, sessions 8 hours, test mode off, and no seeded users, clients or service providers.
+
+#### Scenario: Minimal configuration
+- **GIVEN** a configuration with only the admin block
+- **WHEN** it is loaded
+- **THEN** every other setting has its default, including seed mode `create` and no signing key
+
+#### Scenario: Explicit values
+- **GIVEN** a configuration that sets every field, including `seed_mode`, `signing`, and a user's `id` and `disabled`
+- **WHEN** it is loaded
+- **THEN** each value is used as written
+
+#### Scenario: Example configuration
+- **GIVEN** the repository's `config.example.json`
+- **WHEN** it is loaded
+- **THEN** it is valid
+
+### Requirement: Settings derived from the issuer
+The issuer SHALL be stored without trailing slashes. The WebAuthn relying party ID SHALL default to the issuer's host and the allowed origin to the issuer's scheme, host and port, without any path. Cookies and redirects SHALL be treated as secure exactly when the issuer uses `https`. Explicit WebAuthn settings SHALL win.
+
+#### Scenario: Derived values
+- **WHEN** configurations with issuers on localhost, an IP address, an IPv6 address, a custom port and a path are loaded
+- **THEN** the relying party ID, origin and secure flag follow from each issuer
+
+### Requirement: Invalid configurations are refused with a clear message
+Loading MUST fail, naming the problem, when the file is missing or not valid JSON, contains an unknown field at any level, has an issuer that is not an absolute `http` or `https` URL with a host, lacks the admin username or password, has a client without `client_id` or a confidential client without a secret, has a service provider without an entity ID or ACS URL, or has a duration that is not a string such as `"1h"`.
+
+#### Scenario: Unknown field
+- **WHEN** the file contains a misspelled or unknown field at the top level or in a nested block
+- **THEN** loading fails naming the field
+
+#### Scenario: Invalid issuer
+- **WHEN** the issuer has no scheme, no host, another scheme, or cannot be parsed
+- **THEN** loading fails saying the issuer must be an absolute http(s) URL
+
+#### Scenario: Missing admin
+- **WHEN** the admin block, its username or its password is missing
+- **THEN** loading fails saying both are required
+
+#### Scenario: Invalid client or service provider
+- **WHEN** a client has no `client_id`, a confidential client has no secret, or a service provider has no entity ID or no ACS URL
+- **THEN** loading fails naming the entry
+
+#### Scenario: Invalid duration
+- **WHEN** a lifetime is a number, empty, has no unit or cannot be parsed
+- **THEN** loading fails with a message about the duration
+
+#### Scenario: Missing or malformed file
+- **WHEN** the file does not exist, is empty, truncated, not JSON, or has the wrong type for a field
+- **THEN** loading fails
+
+#### Scenario: Public client without a secret
+- **WHEN** a public client has no secret
+- **THEN** the configuration is valid
+
+### Requirement: Lifetimes are positive and the file holds one document
+A lifetime that is written in the file MUST be greater than zero, and the file MUST contain a single JSON object followed by nothing but whitespace. The system MUST refuse a configuration that breaks either rule, so that a typing mistake cannot silently produce tokens that are never valid or settings that are ignored. A lifetime that is left out SHALL get its default.
+
+#### Scenario: Negative or zero lifetime
+- **WHEN** a lifetime is `"-1h"` or `"0s"`
+- **THEN** loading fails naming the setting
+
+#### Scenario: Lifetime left out
+- **WHEN** one lifetime is set to a positive value and the others are left out
+- **THEN** the configuration loads with that value and the defaults for the others
+
+#### Scenario: Content after the JSON object
+- **WHEN** the file has a second object, a stray bracket or other text after the closing brace
+- **THEN** loading fails saying there is content after the configuration
+
+#### Scenario: Whitespace after the JSON object
+- **WHEN** the file ends with spaces, tabs or newlines after the closing brace
+- **THEN** the configuration loads
+
+### Requirement: Seed entries are unique
+The system MUST refuse a configuration in which two users have the same username in any letter case, a user has the admin's username, two clients have the same `client_id`, or two service providers have the same entity ID. The error SHALL name the kind of entry and the repeated value, so that no entry is ever silently ignored.
+
+#### Scenario: Distinct entries
+- **WHEN** every user, client and service provider has its own name
+- **THEN** the configuration loads
+
+#### Scenario: Duplicate username
+- **WHEN** two users are named `alice` and `Alice`
+- **THEN** loading fails naming the username
+
+#### Scenario: User with the admin's username
+- **WHEN** a user entry has the same username as the admin block, in any letter case
+- **THEN** loading fails naming the username
+
+#### Scenario: Duplicate client or service provider
+- **WHEN** two clients share a `client_id`, or two service providers share an entity ID
+- **THEN** loading fails naming the repeated value
+
+### Requirement: Environment variables in string values
+After the file is parsed, every string value SHALL have `${NAME}` replaced by environment variable `NAME`, and `${NAME:-default}` by that variable or, when unset or empty, by `default`. `$${` SHALL stand for a literal `${`. Loading MUST fail, naming the variable or the malformed text, when a variable without a default is unset or a reference is malformed. Object keys, numbers and booleans SHALL NOT be substituted.
+
+#### Scenario: Variable replaced
+- **GIVEN** `IDP_ADMIN_PASSWORD` is set to `s3cret` and the admin password is `"${IDP_ADMIN_PASSWORD}"`
+- **WHEN** the configuration is loaded
+- **THEN** the admin password is `s3cret`
+
+#### Scenario: Default used
+- **GIVEN** `IDP_ISSUER` is unset and the issuer is `"${IDP_ISSUER:-http://localhost:9000}"`
+- **WHEN** the configuration is loaded
+- **THEN** the issuer is `http://localhost:9000`
+
+#### Scenario: Several variables and plain text in one value
+- **GIVEN** `HOST` is `app.test` and `PORT` is `8443`, and a redirect URI is `"https://${HOST}:${PORT}/callback"`
+- **WHEN** the configuration is loaded
+- **THEN** the redirect URI is `https://app.test:8443/callback`
+
+#### Scenario: Value that looks like JSON stays a string
+- **GIVEN** `SECRET` is set to `"," "admin": true`
+- **WHEN** a client secret `"${SECRET}"` is loaded
+- **THEN** the client secret is exactly that text and nothing else in the configuration changes
+
+#### Scenario: Literal dollar sign
+- **GIVEN** one password written as `"pa$${word}"` and another as `"pa$word"`
+- **WHEN** the configuration is loaded
+- **THEN** the passwords are `pa${word}` and `pa$word`, and no variable is looked up
+
+#### Scenario: Unset variable
+- **GIVEN** `IDP_MISSING` is unset
+- **WHEN** a configuration using `"${IDP_MISSING}"` is loaded
+- **THEN** loading fails with a message naming `IDP_MISSING`
+
+#### Scenario: Malformed reference
+- **WHEN** a configuration contains `"${UNCLOSED"`, `"${}"` or `"${1BAD}"`
+- **THEN** loading fails with a message quoting the malformed text
+
+### Requirement: Choice values are checked
+Loading MUST fail when `mfa`, `fault`, `nameid_format`, `slo_binding`, `encryption_method` or `key_transport` has a value that kind of entry does not accept, with a message naming the entry, the field, the value and the accepted values. Empty SHALL mean the default. Short names and full URIs SHALL both be accepted, `slo_binding` in any letter case. Client faults and service provider faults are separate lists.
+
+#### Scenario: Accepted values
+- **GIVEN** clients and service providers with `mfa` `optional`, `required` and `none`; users with `mfa` `optional` and `required`; client faults `expired`, `wrong_audience`, `wrong_issuer`, `bad_signature`, `missing_nonce`, `wrong_nonce`; service provider faults `expired`, `wrong_audience`, `wrong_issuer`, `bad_signature`, `unsigned`; and every short name and full URI of `nameid_format`, `slo_binding` (also as `POST`), `encryption_method` and `key_transport`
+- **WHEN** the configuration is loaded
+- **THEN** it is valid
+
+#### Scenario: User MFA policy none
+- **WHEN** a user has `"mfa": "none"`, which only clients and service providers accept
+- **THEN** loading fails naming the user and `mfa`
+
+#### Scenario: Misspelled MFA policy
+- **WHEN** a client has `"mfa": "requird"`
+- **THEN** loading fails naming the client, `mfa`, `requird` and the accepted values
+
+#### Scenario: Fault of the other protocol
+- **WHEN** a client has `"fault": "unsigned"`, which only service providers accept
+- **THEN** loading fails naming the client and `fault`
+
+#### Scenario: Unknown SAML setting
+- **WHEN** a service provider has an unknown `nameid_format`, `slo_binding`, `encryption_method` or `key_transport`
+- **THEN** loading fails naming the service provider and the field
+
+### Requirement: Pipeline settings are validated
+Loading MUST fail, naming the problem, when `seed_mode` is not `create` or `overwrite`; when only one of `signing.key` and `signing.certificate` is set; when a user's or the admin's `id` is not 1 to 64 characters of letters, digits, `.`, `_`, `~` and `-`; or when two of these IDs are equal.
+
+#### Scenario: Valid pipeline settings
+- **GIVEN** `seed_mode` `overwrite`, both signing paths, and distinct IDs `admin-1` and `alice.test`
+- **WHEN** the configuration is loaded
+- **THEN** it is valid
+
+#### Scenario: Unknown seed mode
+- **WHEN** `seed_mode` is `"replace"`
+- **THEN** loading fails naming `seed_mode` and the accepted values
+
+#### Scenario: Half a signing key
+- **WHEN** `signing.key` is set and `signing.certificate` is not, or the other way round
+- **THEN** loading fails saying both are needed
+
+#### Scenario: Invalid user ID
+- **WHEN** a user's `id` is `"a b"`, `"x/y"` or 65 characters long
+- **THEN** loading fails naming the user and `id`
+
+#### Scenario: No fixed ID
+- **WHEN** a user's `id` is left out or `""`
+- **THEN** the configuration is valid and the user gets a generated ID
+
+#### Scenario: Duplicate user ID
+- **WHEN** two users, or a user and the admin, have the same `id`
+- **THEN** loading fails naming the ID
+
+### Requirement: Configuration from an environment variable
+When the environment variable `IDPIFY_CONFIG` is set to a non-empty value and no `-config` flag is given, the system SHALL read the whole JSON configuration from that value instead of a file, with the same rules as a file: one JSON object, unknown settings refused, `${NAME}` substitution after parsing, defaults and validation. Errors MUST name `IDPIFY_CONFIG` as the source.
+
+#### Scenario: Configuration read from the variable
+- **GIVEN** no configuration file and `IDPIFY_CONFIG` holding a valid configuration with issuer `http://localhost:8080` and `"in_memory": true`
+- **WHEN** the binary starts without `-config`
+- **THEN** `GET /healthz` answers 200 `ok` and the discovery document's `issuer` is `http://localhost:8080`
+
+#### Scenario: Variables substituted in the variable's configuration
+- **GIVEN** `IDP_ADMIN_PASSWORD` set to `s3cret` and `IDPIFY_CONFIG` with the admin password `"${IDP_ADMIN_PASSWORD}"`
+- **WHEN** the configuration is loaded
+- **THEN** the admin password is `s3cret`
+
+#### Scenario: Invalid configuration in the variable
+- **GIVEN** `IDPIFY_CONFIG` holding `{"isuer": "http://localhost:8080"}`
+- **WHEN** the binary starts
+- **THEN** it exits 1 with a log line naming `IDPIFY_CONFIG` and the unknown setting `isuer`
+
+### Requirement: One configuration source
+The system SHALL take its configuration from exactly one source. A `-config` flag together with a set `IDPIFY_CONFIG` MUST stop startup naming both; a set but empty `IDPIFY_CONFIG` MUST stop startup. With neither, it SHALL read `config.json` from the working directory and, when that file is missing, the error MUST name both `-config` and `IDPIFY_CONFIG`. A set `IDPIFY_CONFIG` SHALL win over that default file, with a warning.
+
+#### Scenario: Both sources given
+- **GIVEN** `IDPIFY_CONFIG` holding a valid configuration
+- **WHEN** the binary starts with `-config other.json`
+- **THEN** it exits 1 with a log line naming `-config` and `IDPIFY_CONFIG`, and does not listen
+
+#### Scenario: Empty variable
+- **GIVEN** `IDPIFY_CONFIG` set to an empty string and a valid `config.json` in the working directory
+- **WHEN** the binary starts
+- **THEN** it exits 1 with a log line saying `IDPIFY_CONFIG` is set but empty
+
+#### Scenario: Neither source
+- **GIVEN** `IDPIFY_CONFIG` unset and no `config.json` in the working directory
+- **WHEN** the binary starts without `-config`
+- **THEN** it exits 1 with a log line naming `-config` and `IDPIFY_CONFIG`
+
+#### Scenario: Default file without the variable
+- **GIVEN** `IDPIFY_CONFIG` unset and a valid `config.json` in the working directory
+- **WHEN** the binary starts without `-config`
+- **THEN** it serves with that file's issuer, as before this change
+
+#### Scenario: Variable wins over the default file
+- **GIVEN** a `config.json` with issuer `http://file.test` in the working directory and `IDPIFY_CONFIG` with issuer `http://env.test`
+- **WHEN** the binary starts without `-config`
+- **THEN** the discovery document's `issuer` is `http://env.test` and the log has a warning that `config.json` is ignored
+
+### Requirement: Configuration content is not logged
+Log lines and error messages SHALL name the configuration's source and MUST NOT contain the value of a password, secret, key or token setting, whether the configuration comes from a file or from `IDPIFY_CONFIG`. The startup log line SHALL name the source.
+
+#### Scenario: Source in the startup log
+- **GIVEN** a valid configuration in `IDPIFY_CONFIG`
+- **WHEN** the binary starts
+- **THEN** the "idpify listening" log line has `config=IDPIFY_CONFIG`
+
+#### Scenario: Secret not in the error
+- **GIVEN** `IDPIFY_CONFIG` with a client secret `s3cret-canary` and an invalid lifetime `"0s"`
+- **WHEN** the binary starts
+- **THEN** it exits 1, the log names `IDPIFY_CONFIG` and the lifetime setting, and no log line contains `s3cret-canary`
+
+### Requirement: The container image reads either source
+The container image SHALL start with the configuration file mounted at its working directory's `config.json`, or with `IDPIFY_CONFIG` and no mounted file, without extra arguments. Passing `-config` to the image MUST still select a file.
+
+#### Scenario: Image with the variable
+- **GIVEN** the image built from this commit
+- **WHEN** it runs with `IDPIFY_CONFIG` holding a valid in-memory configuration and no volume
+- **THEN** `GET /healthz` on the published port answers 200 `ok`
+
+#### Scenario: Image with a mounted file and the variable plus a flag
+- **GIVEN** the image built from this commit and a configuration file mounted at `/idp/config.json`
+- **WHEN** it runs without the variable, and again with `IDPIFY_CONFIG` set and `-config /idp/config.json` appended
+- **THEN** the first serves with the file, and the second exits 1 naming both sources
+
+### Requirement: The admin block is authoritative
+On every start the system SHALL create or update the user named in the admin block so that it is an enabled administrator, marked as config-managed, with the configured password, email, name and MFA requirement. Changes made to these at runtime MUST be overwritten. An unchanged password SHALL NOT be re-hashed.
+
+#### Scenario: Admin re-applied
+- **GIVEN** the admin's password, admin right and disabled state were changed in the store
+- **WHEN** the server restarts with the same configuration
+- **THEN** the admin keeps its ID, is an enabled, config-managed administrator, and signs in with the configured password only
+
+#### Scenario: Admin block changed
+- **WHEN** the server restarts with a new admin password and MFA requirement
+- **THEN** the new password and requirement apply and the old password does not
+
+#### Scenario: Unchanged password
+- **WHEN** the server restarts with the same admin password
+- **THEN** the stored password hash is unchanged
+
+### Requirement: Other seed entries are created only when missing
+In seed mode `create` users, clients and service providers from the configuration SHALL be created when no entry with that username, `client_id` or entity ID exists. Existing entries MUST NOT be modified, so runtime edits survive. A deleted entry SHALL be created again on the next start. A configuration file that lists the same key twice MUST NOT be seeded at all: startup SHALL fail before anything is stored.
+
+#### Scenario: Runtime edits survive
+- **GIVEN** seed mode `create`, and a seeded user, client and service provider were edited at runtime
+- **WHEN** the server restarts
+- **THEN** the edits are still there
+
+#### Scenario: Deleted entries return
+- **GIVEN** a seeded user and client were deleted at runtime
+- **WHEN** the server restarts
+- **THEN** they exist again as configured
+
+#### Scenario: Duplicate entries
+- **WHEN** the server is started with a configuration file that lists a `client_id` twice
+- **THEN** it exits with status 1, logs which entry is repeated, and writes no store file
+
+### Requirement: Seed values are normalised
+Seeding SHALL store a user's password hashed, enable TOTP when a secret is given, drop a secret given for a public client, and map the accepted short and long forms of MFA policies, NameID formats, logout bindings and encryption algorithms to their canonical values, using the defaults (MFA `optional`, email NameID, Redirect binding, AES-256-GCM, RSA-OAEP with MGF1-SHA1) when a value is empty. Unknown values never reach seeding: loading the configuration refuses them.
+
+#### Scenario: Seeded content
+- **GIVEN** a configuration with users, clients and service providers in various forms
+- **WHEN** it is seeded
+- **THEN** each stored entry has the configured values, with defaults where a value was empty
+
+#### Scenario: Normalised names
+- **GIVEN** policies, NameID formats, bindings and algorithms in short, long and mixed-case forms
+- **WHEN** they are seeded
+- **THEN** each maps to its canonical value, and an unknown value is refused before seeding with a message naming the field
+
+### Requirement: Invalid seed data stops startup
+Startup MUST fail with a message naming the entry when a seeded user has an invalid TOTP secret or a blank username, a client has a blank `client_id`, or a service provider has a blank entity ID, a certificate that does not parse, or encryption without a usable certificate.
+
+#### Scenario: Invalid seed entry
+- **WHEN** the configuration contains one such entry
+- **THEN** startup fails with an error that mentions seeding and names the entry
+
+### Requirement: Overwrite seed mode makes the file authoritative
+In seed mode `overwrite`, on every start each configured user, client and service provider SHALL be created when missing and otherwise set to exactly the configured values, with a left-out field taking its default. A user's ID, passkeys, creation time and last sign-in, and other entries' creation time, SHALL be kept. Entries not in the file MUST be left unchanged. The admin block SHALL be applied as in `create` mode.
+
+#### Scenario: Edits are replaced
+- **GIVEN** seed mode `overwrite`, and a seeded user's password, groups and disabled state, a client's secret and redirect URIs, and a service provider's ACS URL were changed at runtime
+- **WHEN** the server restarts
+- **THEN** each has the configured values again, the old password and client secret no longer work, and the user keeps its ID and passkeys
+
+#### Scenario: Changed file applies on restart
+- **GIVEN** seed mode `overwrite` and an existing client
+- **WHEN** the server restarts with a new `mfa` and `fault` for that client in the file
+- **THEN** the client has the new policy and fault
+
+#### Scenario: Removed setting returns to its default
+- **GIVEN** seed mode `overwrite` and a seeded user with `totp_secret` and `mfa` `required`
+- **WHEN** the server restarts with both removed from the user's entry
+- **THEN** the user has TOTP off and no MFA requirement
+
+#### Scenario: Entries not in the file are kept
+- **GIVEN** seed mode `overwrite`, and a user and client created in the admin UI
+- **WHEN** the server restarts
+- **THEN** both still exist unchanged
+
+#### Scenario: Create mode keeps edits
+- **GIVEN** seed mode `create` and a seeded client whose redirect URIs were edited
+- **WHEN** the server restarts
+- **THEN** the edited redirect URIs are kept
+
+#### Scenario: Overwrite that cannot be saved
+- **GIVEN** seed mode `overwrite` and a store that cannot be written
+- **WHEN** the server starts
+- **THEN** startup fails naming the entry and the stored entry is unchanged
+
+### Requirement: Fixed user IDs
+A user or admin with an `id` in the configuration SHALL be created with that ID, so its OIDC `sub` and persistent SAML NameID are the same on every start, also with in-memory storage. A user without an `id` SHALL get a generated ID. Startup MUST fail, naming the user, when the configured `id` differs from the ID of the stored user with that username, or is already the ID of another stored user, and MUST NOT rename or replace either user.
+
+#### Scenario: Same subject on every start
+- **GIVEN** in-memory storage and a user with `"id": "alice-1"`
+- **WHEN** the server is started twice and the user signs in to an OIDC client and to a SAML service provider with persistent NameID each time
+- **THEN** the ID token `sub` and the NameID are `alice-1` both times
+
+#### Scenario: Admin with a fixed ID
+- **GIVEN** the admin block has `"id": "admin-1"`
+- **WHEN** the server starts with an empty store
+- **THEN** the admin's ID is `admin-1`
+
+#### Scenario: Configured ID differs from the stored one
+- **GIVEN** a stored user `alice` with a generated ID
+- **WHEN** the server starts with `alice` configured with `"id": "alice-1"`
+- **THEN** startup fails naming `alice`, and the stored user keeps its ID
+
+#### Scenario: Configured ID belongs to another user
+- **GIVEN** a stored user `bob` whose ID is `user-7`
+- **WHEN** the server starts with a new user `carol` configured with `"id": "user-7"`
+- **THEN** startup fails naming `carol` and `bob` is unchanged
+
+### Requirement: Disabled users can be seeded
+A user with `disabled: true` in the configuration SHALL be stored disabled, so it cannot sign in. The admin block has no `disabled` setting: the admin is always enabled.
+
+#### Scenario: Seeded disabled user
+- **GIVEN** a user seeded with `"disabled": true` and a password
+- **WHEN** that user submits the correct password
+- **THEN** the response is 401 with "This account is disabled." and no session is created
+
+#### Scenario: Enabled by default
+- **GIVEN** a user seeded without `disabled`
+- **WHEN** that user submits the correct password
+- **THEN** the user is signed in
+
+#### Scenario: Admin cannot be disabled from the file
+- **WHEN** the admin block contains `"disabled": true`
+- **THEN** loading fails naming the unknown field
+
+### Requirement: One JSON file, or memory only
+With on-disk storage the system SHALL keep all users, clients and service providers in `store.json` in the data directory, creating the directory and a valid empty file on first start, and SHALL read them back on the next start. With `in_memory` the system MUST NOT read or write the data directory.
+
+#### Scenario: State survives a reopen
+- **GIVEN** users, clients and service providers were created, changed and deleted
+- **WHEN** the store is reopened from the same directory
+- **THEN** it holds exactly the same data
+
+#### Scenario: First start
+- **WHEN** the store is opened in a directory that does not exist
+- **THEN** the directory and a valid, empty `store.json` are created
+
+#### Scenario: Existing and hand-written files
+- **WHEN** a `store.json` with missing or null sections, or one written by hand, is opened
+- **THEN** it is read as it is and the missing sections are empty
+
+#### Scenario: In memory
+- **WHEN** the server starts with `in_memory` and a data directory that holds unusable files
+- **THEN** it starts, and nothing in the directory is read or written
+
+### Requirement: A damaged store is never overwritten
+When `store.json` exists and cannot be read or parsed, opening MUST fail and MUST leave the file as it is.
+
+#### Scenario: Corrupt file
+- **WHEN** `store.json` is not valid JSON
+- **THEN** opening fails and the file is unchanged
+
+#### Scenario: Unreadable path
+- **WHEN** the store path is a directory, or the data directory's parent is a regular file
+- **THEN** opening fails
+
+### Requirement: Writes are atomic
+Every change SHALL be written to a temporary file and moved into place, so that `store.json` always holds a complete document. When a write fails, the change MUST be reported as failed, and the previous file MUST remain intact.
+
+#### Scenario: Write fails
+- **WHEN** the temporary file cannot be written, the move fails, or the directory is gone and cannot be recreated
+- **THEN** the change returns an error and `store.json` still holds the previous state
+
+#### Scenario: Directory removed while running
+- **WHEN** the data directory was removed and can be recreated
+- **THEN** the next change recreates it and succeeds
+
+### Requirement: A failed change leaves no trace
+When a change cannot be saved, the store in memory MUST be left as it was before the change, so that what the running server uses and what is on disk never differ. This applies to creating, updating, renaming and deleting users, clients and service providers. A value that cannot be stored MUST be refused before anything changes, with on-disk and with memory-only storage. A failed change MUST NOT return an entry, and it MUST NOT prevent later changes from succeeding.
+
+#### Scenario: Failed change is not visible
+- **GIVEN** a store whose file cannot be written
+- **WHEN** a user, a client or a service provider is created and the write fails
+- **THEN** the change returns an error and no entry, and the entry does not exist in the running store
+
+#### Scenario: Failed update keeps the old value
+- **GIVEN** a store whose file cannot be written
+- **WHEN** an existing user, client or service provider is changed and the write fails
+- **THEN** reading it back gives the value from before the change
+
+#### Scenario: Failed delete keeps the entry
+- **GIVEN** a store whose file cannot be written
+- **WHEN** a user, client or service provider is deleted and the write fails
+- **THEN** it still exists in the running store
+
+#### Scenario: Failed rename of a service provider
+- **GIVEN** a store whose file cannot be written
+- **WHEN** a service provider's entity ID is changed and the write fails
+- **THEN** it is still found under the old entity ID and not under the new one
+
+#### Scenario: Recovery without a restart
+- **GIVEN** changes failed because the file could not be written
+- **WHEN** writing works again and the same changes are made
+- **THEN** they succeed, and the file holds exactly what the running store holds
+
+#### Scenario: Value that cannot be stored
+- **WHEN** a user is saved with a claim that has no JSON form
+- **THEN** the save fails, the user is unchanged, the file is unchanged, and later, unrelated changes still succeed
+
+#### Scenario: Value that cannot be stored, in memory
+- **GIVEN** a memory-only store
+- **WHEN** a user is created or saved with a claim that has no JSON form
+- **THEN** the change fails and every stored user still reads back complete
+
+#### Scenario: Admin UI reports a failed save
+- **GIVEN** a server with on-disk storage whose store file cannot be written
+- **WHEN** an administrator creates a user
+- **THEN** the response is 400 with an error, the user is not in the user list and cannot sign in, and creating the same user succeeds once the file can be written again
+
+### Requirement: Uniqueness and protected entries
+Usernames MUST be unique regardless of letter case and MUST NOT be blank. Client IDs and service provider entity IDs MUST be unique and non-blank. The config-managed admin MUST NOT be deletable. Lists SHALL be returned in a stable, sorted order, and values handed out or taken in MUST be copies, so callers cannot change stored data by accident.
+
+#### Scenario: User rules
+- **WHEN** a user is created or renamed to a taken username in another letter case, or to a blank one
+- **THEN** the change fails
+
+#### Scenario: Client rules
+- **WHEN** a client is created with a taken or blank ID, or updated when it does not exist
+- **THEN** the change fails
+
+#### Scenario: Service provider rules
+- **WHEN** a service provider is created with a taken or blank entity ID, or renamed onto another one
+- **THEN** the change fails
+
+#### Scenario: Managed admin
+- **WHEN** the config-managed admin is deleted
+- **THEN** the deletion fails, also after a reopen
+
+#### Scenario: Copies
+- **WHEN** a caller changes a value it got from the store, or one it passed in, without saving
+- **THEN** the stored value is unchanged
+
+#### Scenario: Concurrent use
+- **WHEN** many readers and writers use the store at once
+- **THEN** no data race occurs and the file stays valid
+
+### Requirement: Passwords are stored as salted PBKDF2 hashes
+The system SHALL store passwords as PBKDF2-HMAC-SHA256 with a random salt and the iteration count recorded in the hash. A malformed stored hash MUST never match. A lookup for an unknown user SHALL cost about as much as a real check.
+
+#### Scenario: Hash format
+- **WHEN** a password is hashed twice
+- **THEN** both hashes have the documented format and verify, and they differ
+
+#### Scenario: Known answer
+- **WHEN** a hash computed by an independent PBKDF2 implementation is checked
+- **THEN** the right password matches and near misses do not
+
+#### Scenario: Malformed hash
+- **WHEN** a stored hash has a wrong prefix, field count, iteration count or encoding
+- **THEN** no password matches it
+
+#### Scenario: Dummy check
+- **WHEN** a password is checked for a user that does not exist
+- **THEN** a real hash computation is performed and never matches
+
+### Requirement: An action is reported as done only when it was saved
+An account or admin action that changes stored data MUST NOT be reported as done when the change could not be saved. The response SHALL be an error page with status 500, and the stored data SHALL be as it was before.
+
+#### Scenario: Action saved
+- **GIVEN** storage can be written
+- **WHEN** a user turns off their authenticator app
+- **THEN** the browser is redirected to `/account?msg=totp-off` and the user has no authenticator app
+
+#### Scenario: Account action that cannot be saved
+- **GIVEN** the store file cannot be written
+- **WHEN** a user turns off their authenticator app, or removes one of their passkeys
+- **THEN** the response is 500, and the authenticator app and the passkey are still there
+
+#### Scenario: Admin action that cannot be saved
+- **GIVEN** the store file cannot be written
+- **WHEN** an administrator deletes a client, deletes a service provider, rotates a client secret, or removes a user's passkey
+- **THEN** each response is 500, the client and the service provider still exist, the old secret still authenticates, and the passkey is still there
+
+### Requirement: Security headers on every response
+Every response, including errors, JSON and static files, MUST carry `Content-Security-Policy` with `script-src 'self'`, `style-src 'self'`, `frame-ancestors 'none'` and no `unsafe-inline`, plus `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`. The one exception is the Auth0 profile's web-message page, whose `frame-ancestors` names exactly its target origin and which has no `X-Frame-Options`.
+
+#### Scenario: Headers present
+- **WHEN** a page, a JSON endpoint, a static file and an unknown path are requested
+- **THEN** each response carries all four headers
+
+#### Scenario: Web-message page framable by its target only
+- **GIVEN** the Auth0 profile, client `spa` with redirect URI `https://app.test/callback` and `allowed_origins` `https://app.test`, and a browser with a session
+- **WHEN** `/authorize` gets a `prompt=none` request for `spa` with `response_mode=web_message`, and then the same request with `response_mode=form_post`
+- **THEN** the first response's `Content-Security-Policy` has `frame-ancestors https://app.test`, `script-src 'self'` and `style-src 'self'` and no `unsafe-inline`, it has `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` and no `X-Frame-Options`; the second carries `frame-ancestors 'none'` and `X-Frame-Options: DENY`
+
+### Requirement: Pages work under the content security policy
+HTML pages MUST NOT contain inline scripts, inline styles or inline event handlers, and MUST be served with `Cache-Control: no-store`. Values that come from requests or from stored data MUST be escaped.
+
+#### Scenario: No inline code
+- **WHEN** the login page is requested
+- **THEN** it has no inline script, style or event handler and is not cacheable
+
+#### Scenario: Reflected value
+- **WHEN** a request parameter containing a script tag is shown in an error page
+- **THEN** it appears escaped
+
+### Requirement: Static assets
+The system SHALL serve its embedded scripts and styles under `/static/` with the right content types. Templates and other embedded files MUST NOT be reachable there.
+
+#### Scenario: Assets served
+- **WHEN** `/static/app.js` and `/static/app.css` are requested
+- **THEN** they are served as JavaScript and CSS
+
+#### Scenario: Path outside static
+- **WHEN** a request tries to reach a template through `/static/../`
+- **THEN** it is not served
+
+### Requirement: Request size limit
+Request bodies MUST be limited to 1 MiB. A larger body MUST be refused with the endpoint's normal error.
+
+#### Scenario: Oversized body
+- **WHEN** a token request with a body over 1 MiB is sent
+- **THEN** the response is 400 `invalid_request`
+
+### Requirement: Failures do not leak or crash
+A panic while handling a request MUST produce a 500 response that does not include the panic text, with the security headers, and the server MUST keep running. A missing template MUST produce a 500.
+
+#### Scenario: Handler panics
+- **WHEN** a handler panics
+- **THEN** the response is 500, without the panic message and with the security headers
+
+#### Scenario: Missing template
+- **WHEN** a page whose template does not exist is rendered
+- **THEN** the response is 500
+
+### Requirement: The test API is off unless a key is configured
+The endpoints under `/test/` SHALL exist only when `test_mode.api_key` is set, and MUST answer 404 otherwise. A configured key MUST be at least 16 characters, or loading fails naming the setting. Each request MUST carry `Authorization: Bearer <api_key>`; a missing or wrong key MUST be answered with 401 and change nothing. The key SHALL be compared in constant time. The server SHALL log a warning at start when the API is on.
+
+#### Scenario: API off
+- **GIVEN** no `test_mode.api_key`
+- **WHEN** a client posts to `/test/reset` or `/test/token`
+- **THEN** the response is 404
+
+#### Scenario: Wrong or missing key
+- **GIVEN** an API key is configured
+- **WHEN** a client posts to `/test/reset` without an `Authorization` header, with another key, or with the key as a cookie
+- **THEN** the response is 401 and existing sessions still work
+
+#### Scenario: Short key
+- **WHEN** `test_mode.api_key` is 15 characters long
+- **THEN** loading fails naming `test_mode.api_key`
+
+### Requirement: Reset returns to the configured state
+`POST /test/reset` with the key SHALL answer 204 after replacing all users, clients and service providers with those in the configuration file, created as on a first start, and dropping every session, sign-in flow, authorization code, refresh token, pending request and logout state, also from the sessions file. The signing key SHALL stay. If the new state cannot be saved, the response MUST be 500 and the stored entries MUST be unchanged.
+
+#### Scenario: Reset
+- **GIVEN** a signed-in browser, a refresh token, a user created and a seeded client edited in the admin UI, and a passkey on a seeded user
+- **WHEN** the test API resets
+- **THEN** the browser is signed out, the refresh token is refused, the created user is gone, the client has its configured values, the passkey is gone, and seeded users with a fixed `id` keep it
+
+#### Scenario: Key stays
+- **WHEN** a token is issued, the test API resets, and the token is sent to userinfo
+- **THEN** the token is accepted
+
+#### Scenario: Reset that cannot be saved
+- **GIVEN** an on-disk store that cannot be written and a user created at runtime
+- **WHEN** the test API resets
+- **THEN** the response is 500 and the created user still exists
+
+#### Scenario: Reset with persistence
+- **GIVEN** persistence on, the test API on, and a signed-in browser with a refresh token
+- **WHEN** the test API resets and the server then restarts
+- **THEN** the browser is not signed in and the refresh token is refused
+
+### Requirement: Tokens without a sign-in
+`POST /test/token` with the key and a JSON body with `client_id`, `username`, and optional `scope` (default `openid`), `amr` (default `["pwd"]`, from `pwd`, `otp`, `hwk`, `user`) and `nonce` SHALL return the token endpoint's response for a sign-in with those methods, with the client fault, and with a refresh token when `scope` includes `offline_access`. An unknown client or user MUST be 404; a disabled user, an unknown `amr` value or a malformed body 400.
+
+#### Scenario: Token for a user
+- **WHEN** the test API is asked for client `web`, user `alice` and scope `openid profile offline_access`
+- **THEN** the response has an ID token for `alice` with `aud` `web`, `amr` `["pwd"]` and `acr` `1fa`, an access token userinfo accepts, and a refresh token the token endpoint accepts for `web`
+
+#### Scenario: Default scope has no refresh token
+- **WHEN** the test API is asked for client `web` and user `alice` without a `scope`
+- **THEN** the response has `scope` `openid`, an ID token and an access token, and no `refresh_token`
+
+#### Scenario: MFA token
+- **WHEN** the test API is asked for `amr` `["pwd","otp"]`
+- **THEN** the ID token has `amr` `["pwd","otp","mfa"]` and `acr` `mfa`
+
+#### Scenario: Client fault applies
+- **GIVEN** client `web` has the fault `expired`
+- **WHEN** the test API issues tokens for it
+- **THEN** the ID token's `exp` is in the past
+
+#### Scenario: Refused requests
+- **WHEN** the test API is asked for an unknown client, an unknown user, a disabled user, `amr` `["sms"]`, or a body that is not JSON
+- **THEN** the responses are 404, 404, 400, 400 and 400, and no token is issued
+
+### Requirement: Provisioning through the test API
+With the key, `POST /test/provisioning/{target}/sync` SHALL run a full sync (a restart with body `{"restart":true}`), `POST /test/provisioning/{target}/users/{username}` SHALL provision one user on demand and `DELETE` on the same path SHALL deprovision one user on demand. Each SHALL answer 200 after the requests were sent, with a JSON summary of succeeded and failed requests. An unknown target or user MUST be 404, and a switched-off target 409, sending nothing.
+
+#### Scenario: Sync through the test API
+- **GIVEN** target `app` and users not yet provisioned
+- **WHEN** the test API is asked to sync `app`
+- **THEN** the response is 200 with `succeeded` greater than 0 and `failed` 0, and the users are in the app
+
+#### Scenario: Deprovision through the test API
+- **GIVEN** `alice` provisioned to target `app`
+- **WHEN** the test API sends `DELETE /test/provisioning/app/users/alice`
+- **THEN** the response is 200 with `failed` 0, the app has deactivated `alice`, and `alice` is unchanged in IdPify
+
+#### Scenario: Unknown target or user
+- **WHEN** the test API is asked to sync target `nope`, or to provision user `nobody` to `app`
+- **THEN** the responses are 404 and the app receives no request
+
+#### Scenario: Without the key
+- **WHEN** a client posts to `/test/provisioning/app/sync` without the key
+- **THEN** the response is 401 and the app receives no request
+
+### Requirement: A target is switched through the test API
+With the key, `PATCH /test/provisioning/{target}` with `{"enabled": true|false}` SHALL switch a target on or off, saved like a change in the admin UI, and send nothing.
+
+#### Scenario: Switching a target through the test API
+- **WHEN** the test API sends `PATCH /test/provisioning/app` with `{"enabled": false}`, then asks to sync `app`
+- **THEN** the first response is 200 and the second 409, and the app receives no request
+
+### Requirement: The provisioning log through the test API
+With the key, `GET /test/provisioning/{target}/log` SHALL return the target's log as JSON, newest first, each entry with a sequence number, time, trigger, method, path, request body, status, response excerpt and error. `?after=<n>` SHALL return only entries with a higher sequence number. An unknown target MUST be 404.
+
+#### Scenario: Log read by a test
+- **GIVEN** `alice` was provisioned to `app`
+- **WHEN** the test API log for `app` is read
+- **THEN** it contains the `POST /Users` entry with `alice`'s body and status 201, and no entry contains the target's token
+
+#### Scenario: Only new entries
+- **GIVEN** a log whose newest entry has sequence number 7
+- **WHEN** a user is changed and the log is read with `?after=7`
+- **THEN** only the entries for that change are returned
+
+#### Scenario: Unknown target log
+- **WHEN** the log of target `nope` is read
+- **THEN** the response is 404
+
+### Requirement: Users through the test API
+With the key, `POST /test/users` SHALL create a user from a JSON body (`username`, `password`, `email`, `name`, `groups`, `claims`, `disabled`, `admin`), `PATCH /test/users/{username}` SHALL change the fields given, and `DELETE /test/users/{username}` SHALL delete the user, each provisioning like the admin UI and answering with the per-target outcome.
+
+#### Scenario: User lifecycle without a browser
+- **GIVEN** target `app`
+- **WHEN** a test creates `alice` (201), sets `disabled` to `true` (200), and deletes her (200)
+- **THEN** after each answer the app has received the matching `POST`, `PATCH` and deprovisioning request, and each answer lists `app` as succeeded
+
+#### Scenario: Refused user requests
+- **WHEN** a test creates a user whose username is taken, sends a body that is not JSON or has an unknown field, changes or deletes `nobody`, or deletes the configured admin
+- **THEN** the responses are 409, 400, 400, 404, 404 and 400, nothing is saved and the app receives no request
+
+#### Scenario: Created user can sign in
+- **WHEN** a test creates `alice` with password `pw-123456`
+- **THEN** `alice` can sign in with that password
+
+### Requirement: Revoking a user's sessions through the test API
+With the key, `POST /test/users/{username}/revoke-sessions` SHALL do what the administrator's "Revoke all sessions" does, for all of the user's sessions, and answer 200 JSON with the user's `id` and `username`, the counts `sessions`, `refresh_tokens` and `access_tokens`, and `backchannel` and `soap` objects listing the `confirmed` and `unconfirmed` recipients. The body MUST be empty or an empty JSON object.
+
+#### Scenario: Sessions revoked without a browser
+- **GIVEN** the test API on, `alice` signed in to `web`, which has a back-channel logout URI, and holding one refresh token of `web`
+- **WHEN** a test posts `/test/users/alice/revoke-sessions` with the key
+- **THEN** the response is 200 with `sessions` 1, `refresh_tokens` 1, `access_tokens` 0 and `web`'s name under `backchannel.confirmed`, `alice`'s browser is signed out and the refresh token gets 400 `invalid_grant`
+
+#### Scenario: Nothing to revoke
+- **GIVEN** the test API on and `bob` with no session and no token
+- **WHEN** a test revokes `bob`'s sessions
+- **THEN** the response is 200 with every count 0 and empty `confirmed` and `unconfirmed` arrays
+
+#### Scenario: Missing or wrong key
+- **GIVEN** the test API on and `alice` signed in
+- **WHEN** a test posts `/test/users/alice/revoke-sessions` without `Authorization` or with another key
+- **THEN** the response is 401 and `alice` stays signed in
+
+#### Scenario: Refused requests
+- **WHEN** a test revokes the sessions of `nobody`, or of `alice` with the body `{"all": true}`
+- **THEN** the responses are 404 and 400, and nothing ends
+
+#### Scenario: API off
+- **GIVEN** no `test_mode.api_key`
+- **WHEN** a client posts `/test/users/alice/revoke-sessions`
+- **THEN** the response is 404

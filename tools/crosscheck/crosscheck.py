@@ -1,0 +1,375 @@
+"""Independent cross-checks for idpify's hand-written crypto/formats.
+
+Verifies output produced by the Go tests with independent implementations:
+  * SAML signatures   -> lxml (libxml2) exclusive C14N + `cryptography`
+  * SAML encryption   -> `cryptography` RSA-OAEP + AES-GCM/CBC as declared, then inner signature
+  * Encrypted IDs     -> EncryptedID / EncryptedAttribute decrypted the same way, signature over the encrypted form
+  * Key rotation      -> assertion checked with the first certificate of the metadata
+  * SOAP logout       -> SOAP 1.1 envelopes parsed with lxml, the signed LogoutRequest /
+                         LogoutResponse in the Body verified with the metadata certificate
+  * JWT algorithms    -> keys rebuilt from the JWKS with `cryptography`; RS256 (PKCS#1 v1.5),
+                         PS256 (PSS, MGF1-SHA256, salt 32) and ES256 (raw r||s turned into DER);
+                         the server's tokens and its alg_none, alg_hs256 (HMAC keyed with a PEM
+                         built here from n and e) and wrong_alg fault tokens
+  * QR codes          -> OpenCV QRCodeDetector
+
+Usage (from the repo root):  sh tools/crosscheck/run.sh
+Requires: python3 with lxml, cryptography, opencv-python (cv2), numpy.
+"""
+import base64, copy, glob, hashlib, hmac, json, os, re, sys
+from lxml import etree
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+DS = "http://www.w3.org/2000/09/xmldsig#"
+XENC = "http://www.w3.org/2001/04/xmlenc#"
+XENC11 = "http://www.w3.org/2009/xmlenc11#"
+SAML = "urn:oasis:names:tc:SAML:2.0:assertion"
+failures = 0
+
+
+def report(name, ok, detail=""):
+    global failures
+    print(f"{'PASS' if ok else 'FAIL'}  {name}{('  ' + detail) if detail else ''}")
+    if not ok:
+        failures += 1
+
+
+def c14n(el):
+    return etree.tostring(el, method="c14n", exclusive=True, with_comments=False)
+
+
+def verify_enveloped(el, pubkey):
+    """Verify an enveloped RSA-SHA256 signature that is a direct child of el."""
+    sig = el.find(f"{{{DS}}}Signature")
+    if sig is None:
+        return "no signature"
+    ref = sig.find(f".//{{{DS}}}Reference").get("URI")[1:]
+    if ref != el.get("ID"):
+        return "reference does not point at element"
+    cp = copy.deepcopy(el)
+    cp.remove(cp.find(f"{{{DS}}}Signature"))
+    import hashlib
+    digest = base64.b64encode(hashlib.sha256(c14n(cp)).digest()).decode()
+    if digest != sig.find(f".//{{{DS}}}DigestValue").text:
+        return "digest mismatch"
+    si = c14n(sig.find(f"{{{DS}}}SignedInfo"))
+    sv = base64.b64decode(sig.find(f"{{{DS}}}SignatureValue").text)
+    try:
+        pubkey.verify(sv, si, padding.PKCS1v15(), hashes.SHA256())
+    except Exception:
+        return "bad signature"
+    return "ok"
+
+
+def idp_pubkey(xml_bytes):
+    der = base64.b64decode(re.search(rb"<ds:X509Certificate>([^<]+)", xml_bytes).group(1))
+    return x509.load_der_x509_certificate(der).public_key()
+
+
+def check_signed_response(path, label):
+    x = open(path, "rb").read()
+    root = etree.fromstring(x)
+    pub = idp_pubkey(x)
+    if root.find(f"{{{DS}}}Signature") is not None:
+        report(f"{label}: Response signature", verify_enveloped(root, pub) == "ok")
+    a = root.find(f"{{{SAML}}}Assertion")
+    report(f"{label}: Assertion signature", a is not None and verify_enveloped(a, pub) == "ok")
+    tampered = etree.fromstring(x.replace(b"</saml:NameID>", b"x</saml:NameID>", 1))
+    ta = tampered.find(f"{{{SAML}}}Assertion")
+    report(f"{label}: tampering detected", verify_enveloped(ta, pub) != "ok")
+
+
+HASHES = {
+    "http://www.w3.org/2000/09/xmldsig#sha1": hashes.SHA1,
+    "http://www.w3.org/2001/04/xmlenc#sha256": hashes.SHA256,
+    XENC11 + "mgf1sha1": hashes.SHA1,
+    XENC11 + "mgf1sha256": hashes.SHA256,
+}
+KEY_BYTES = {XENC + "aes128-cbc": 16, XENC + "aes256-cbc": 32, XENC11 + "aes128-gcm": 16, XENC11 + "aes256-gcm": 32}
+
+
+def decrypt_element(wrapper, key):
+    """Decrypt an EncryptedAssertion/EncryptedID/EncryptedAttribute with the
+    algorithms it declares. The EncryptedKey may sit in EncryptedData's
+    KeyInfo or next to EncryptedData. Returns (element, algorithms)."""
+    data = wrapper.find(f"{{{XENC}}}EncryptedData")
+    assert data.get("Type") == XENC + "Element", data.get("Type")
+    method = data.find(f"{{{XENC}}}EncryptionMethod").get("Algorithm")
+    eks = data.findall(f"{{{DS}}}KeyInfo/{{{XENC}}}EncryptedKey") + wrapper.findall(f"{{{XENC}}}EncryptedKey")
+    assert len(eks) == 1, len(eks)
+    km = eks[0].find(f"{{{XENC}}}EncryptionMethod")
+    transport = km.get("Algorithm")
+    dm = km.find(f"{{{DS}}}DigestMethod")
+    digest = HASHES[dm.get("Algorithm")] if dm is not None else hashes.SHA1
+    if transport == XENC + "rsa-oaep-mgf1p":
+        mgf = hashes.SHA1
+    elif transport == XENC11 + "rsa-oaep":
+        m = km.find(f"{{{XENC11}}}MGF")
+        mgf = HASHES[m.get("Algorithm")] if m is not None else hashes.SHA1
+    else:
+        raise ValueError("key transport " + transport)
+    ek = base64.b64decode(eks[0].find(f"{{{XENC}}}CipherData/{{{XENC}}}CipherValue").text)
+    aes = key.decrypt(ek, padding.OAEP(mgf=padding.MGF1(mgf()), algorithm=digest(), label=None))
+    assert len(aes) == KEY_BYTES[method], (method, len(aes))
+    raw = base64.b64decode(data.find(f"{{{XENC}}}CipherData/{{{XENC}}}CipherValue").text)
+    if method.endswith("-gcm"):
+        plain = AESGCM(aes).decrypt(raw[:12], raw[12:], None)
+    else:
+        d = Cipher(algorithms.AES(aes), modes.CBC(raw[:16])).decryptor()
+        padded = d.update(raw[16:]) + d.finalize()
+        plain = padded[:-padded[-1]]
+    return etree.fromstring(plain), (method, transport)
+
+
+def check_encrypted(path, keypath):
+    x = open(path, "rb").read()
+    root = etree.fromstring(x)
+    pub = idp_pubkey(x)
+    report("encrypted: Response signature", verify_enveloped(root, pub) == "ok")
+    key = serialization.load_pem_private_key(open(keypath, "rb").read(), None)
+    a, _ = decrypt_element(root.find(f"{{{SAML}}}EncryptedAssertion"), key)
+    report("encrypted: decrypts to an Assertion", a.tag == f"{{{SAML}}}Assertion")
+    report("encrypted: inner Assertion signature", verify_enveloped(a, pub) == "ok")
+
+
+def check_encrypted_ids(encdir):
+    """Responses whose NameID and attributes are encrypted, with and without
+    assertion encryption, for every algorithm combination."""
+    files = sorted(glob.glob(os.path.join(encdir, "ids-*.xml")))
+    report("encrypted ids: responses generated", len(files) == 16, f"{len(files)} files")
+    key = serialization.load_pem_private_key(open(os.path.join(encdir, "ids-sp.key"), "rb").read(), None)
+    pub = x509.load_pem_x509_certificate(open(os.path.join(encdir, "ids-idp.crt"), "rb").read()).public_key()
+    want = json.load(open(os.path.join(encdir, "ids-expected.json")))
+    for f in files:
+        label = "encrypted ids: " + os.path.basename(f)[4:-4]
+        x = open(f, "rb").read()
+        root = etree.fromstring(x)
+        if root.find(f"{{{DS}}}Signature") is not None:
+            report(label + ": Response signature", verify_enveloped(root, pub) == "ok")
+        algs = set()
+        a = root.find(f"{{{SAML}}}Assertion")
+        if a is None:
+            a, al = decrypt_element(root.find(f"{{{SAML}}}EncryptedAssertion"), key)
+            algs.add(al)
+        report(label + ": Assertion signature over the encrypted form", verify_enveloped(a, pub) == "ok")
+        clear = a.findall(f".//{{{SAML}}}NameID") + a.findall(f".//{{{SAML}}}Attribute")
+        report(label + ": no NameID or Attribute in the clear", not clear and b"alice@x.test" not in x)
+        eid = a.findall(f"{{{SAML}}}Subject/{{{SAML}}}EncryptedID")
+        ok = len(eid) == 1
+        if ok:
+            n, al = decrypt_element(eid[0], key)
+            algs.add(al)
+            ok = n.tag == f"{{{SAML}}}NameID" and n.text == want["nameid"] and n.get("Format") == want["nameid_format"]
+        report(label + ": EncryptedID decrypts to the NameID", ok)
+        got = {}
+        encs = a.findall(f"{{{SAML}}}AttributeStatement/{{{SAML}}}EncryptedAttribute")
+        for e in encs:
+            at, al = decrypt_element(e, key)
+            algs.add(al)
+            if at.tag == f"{{{SAML}}}Attribute":
+                got[at.get("Name")] = [v.text or "" for v in at.findall(f"{{{SAML}}}AttributeValue")]
+        report(label + ": EncryptedAttributes decrypt to the attributes", len(encs) == len(want["attributes"]) and got == want["attributes"])
+        report(label + ": one algorithm pair throughout", len(algs) == 1, " ".join(sorted(a.rsplit("#", 1)[1] for a in next(iter(algs)))))
+
+
+MD = "urn:oasis:names:tc:SAML:2.0:metadata"
+
+
+def check_rotation(rotdir):
+    """After a key rotation the metadata lists two signing certificates; the
+    assertion must verify with the first (current) and not the second."""
+    md = etree.fromstring(open(os.path.join(rotdir, "metadata.xml"), "rb").read())
+    certs = md.findall(f"{{{MD}}}IDPSSODescriptor/{{{MD}}}KeyDescriptor[@use='signing']/{{{DS}}}KeyInfo/{{{DS}}}X509Data/{{{DS}}}X509Certificate")
+    report("rotation: metadata lists two signing certificates", len(certs) == 2)
+    if len(certs) != 2:
+        return
+    keys = [x509.load_der_x509_certificate(base64.b64decode(c.text)).public_key() for c in certs]
+    a = etree.fromstring(open(os.path.join(rotdir, "response.xml"), "rb").read()).find(f"{{{SAML}}}Assertion")
+    report("rotation: assertion verifies with the first certificate", a is not None and verify_enveloped(a, keys[0]) == "ok")
+    report("rotation: assertion does not verify with the second", a is not None and verify_enveloped(a, keys[1]) == "bad signature")
+
+
+SOAP = "http://schemas.xmlsoap.org/soap/envelope/"
+SAMLP = "urn:oasis:names:tc:SAML:2.0:protocol"
+SUCCESS = "urn:oasis:names:tc:SAML:2.0:status:Success"
+
+
+def soap_body_element(x):
+    """Parse a SOAP 1.1 envelope; return the single element in its Body,
+    or a string saying what is wrong."""
+    root = etree.fromstring(x, etree.XMLParser(resolve_entities=False, no_network=True))
+    if root.tag != f"{{{SOAP}}}Envelope":
+        return "root is " + root.tag
+    kids = [c for c in root if isinstance(c.tag, str)]
+    if [c.tag for c in kids] != [f"{{{SOAP}}}Body"]:
+        return "Envelope children: " + ", ".join(c.tag for c in kids)
+    body = kids[0]
+    if (body.text or "").strip():
+        return "text in Body"
+    els = [c for c in body if isinstance(c.tag, str)]
+    if len(els) != 1:
+        return f"{len(els)} elements in Body"
+    return els[0]
+
+
+def check_soap(soapdir):
+    """The SOAP LogoutRequest the IdP sent and its SOAP LogoutResponse:
+    envelope structure, schema order, signature with the metadata's
+    certificate, and that changing the NameID or the status breaks it."""
+    md = etree.fromstring(open(os.path.join(soapdir, "metadata.xml"), "rb").read())
+    idp = md.find(f"{{{MD}}}IDPSSODescriptor")
+    der = base64.b64decode(idp.find(f"{{{MD}}}KeyDescriptor[@use='signing']/{{{DS}}}KeyInfo/{{{DS}}}X509Data/{{{DS}}}X509Certificate").text)
+    pub = x509.load_der_x509_certificate(der).public_key()
+    slo = [(e.get("Binding").rsplit(":", 1)[1], e.get("Location")) for e in idp.findall(f"{{{MD}}}SingleLogoutService")]
+    report("soap: metadata lists Redirect, POST, then SOAP logout services",
+           [b for b, _ in slo] == ["HTTP-Redirect", "HTTP-POST", "SOAP"] and slo[2][1] == slo[0][1] + "/soap", str(slo))
+    for kind, tag, tamper in (
+        ("request", "LogoutRequest", (b">alice@x.test</saml:NameID>", b">mallory@x.test</saml:NameID>")),
+        ("response", "LogoutResponse", (SUCCESS.encode(), b"urn:oasis:names:tc:SAML:2.0:status:Responder")),
+    ):
+        x = open(os.path.join(soapdir, kind + ".xml"), "rb").read()
+        el = soap_body_element(x)
+        ok = not isinstance(el, str) and el.tag == f"{{{SAMLP}}}{tag}"
+        report(f"soap {kind}: one {tag} in the Body of a SOAP 1.1 Envelope", ok, "" if ok else str(el if isinstance(el, str) else el.tag))
+        if not ok:
+            continue
+        kids = [c.tag for c in el if isinstance(c.tag, str)]
+        order = kids[:2] == [f"{{{SAML}}}Issuer", f"{{{DS}}}Signature"]
+        if kind == "request":
+            order = order and kids[2:] == [f"{{{SAML}}}NameID", f"{{{SAMLP}}}SessionIndex"] and el.get("Destination", "").startswith("http")
+        else:
+            st = el.find(f"{{{SAMLP}}}Status/{{{SAMLP}}}StatusCode")
+            order = order and kids[2:] == [f"{{{SAMLP}}}Status"] and el.get("InResponseTo") and st is not None and st.get("Value") == SUCCESS
+        report(f"soap {kind}: schema order and content", bool(order), " ".join(k.split("}")[1] for k in kids))
+        report(f"soap {kind}: signature verifies with the metadata certificate", verify_enveloped(el, pub) == "ok")
+        assert x.count(tamper[0]) == 1, (kind, tamper[0])
+        bad = soap_body_element(x.replace(*tamper))
+        report(f"soap {kind}: tampering detected", verify_enveloped(bad, pub) != "ok")
+
+
+def b64u(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def jwk_public_key(k):
+    """Rebuild a public key from a JWK's public members only."""
+    if k["kty"] == "RSA":
+        return rsa.RSAPublicNumbers(int.from_bytes(b64u(k["e"]), "big"), int.from_bytes(b64u(k["n"]), "big")).public_key()
+    assert k["kty"] == "EC" and k["crv"] == "P-256", k
+    x, y = b64u(k["x"]), b64u(k["y"])
+    assert len(x) == 32 and len(y) == 32, k
+    return ec.EllipticCurvePublicNumbers(int.from_bytes(x, "big"), int.from_bytes(y, "big"), ec.SECP256R1()).public_key()
+
+
+def jws_verifies(token, alg, pub):
+    """Verify a compact JWS with alg and pub, as a standard verifier does."""
+    h, p, s = token.split(".")
+    data, sig = (h + "." + p).encode(), b64u(s)
+    try:
+        if alg == "RS256":
+            pub.verify(sig, data, padding.PKCS1v15(), hashes.SHA256())
+        elif alg == "PS256":
+            pub.verify(sig, data, padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32), hashes.SHA256())
+        elif alg == "ES256":
+            if len(sig) != 64:
+                return False
+            der = encode_dss_signature(int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big"))
+            pub.verify(der, data, ec.ECDSA(hashes.SHA256()))
+        else:
+            return False
+        return True
+    except (InvalidSignature, TypeError, AttributeError):
+        return False
+
+
+def jws_header(token):
+    return json.loads(b64u(token.split(".")[0]))
+
+
+def check_jwt_algs(jwtdir):
+    """Tokens signed with RS256, PS256 and ES256 verify with the key their
+    kid names, rebuilt from the JWKS, under the JWK's alg; and not under
+    another algorithm."""
+    keys = json.load(open(os.path.join(jwtdir, "jwks.json")))["keys"]
+    report("jwt: JWKS has keys of all three algorithms", sorted({k["alg"] for k in keys}) == ["ES256", "PS256", "RS256"],
+           " ".join(k["alg"] for k in keys))
+    report("jwt: no private members in the JWKS", all(not ({"d", "p", "q", "dp", "dq", "qi", "k"} & set(k)) for k in keys))
+    by_kid = {k["kid"]: k for k in keys}
+    toks = json.load(open(os.path.join(jwtdir, "tokens.json")))
+    for i, t in enumerate(toks):
+        h = jws_header(t["Token"])
+        k = by_kid.get(h.get("kid"))
+        ok = k is not None and h["alg"] == t["Alg"] == k["alg"] and jws_verifies(t["Token"], h["alg"], jwk_public_key(k))
+        label = f"jwt: {t['Alg']} token {i}{' (r or s padded)' if t.get('padded') else ''} verifies with its JWKS key"
+        report(label, ok)
+        other = {"RS256": "PS256", "PS256": "RS256", "ES256": "RS256"}[t["Alg"]]
+        if k is not None and k["kty"] == "RSA":
+            report(f"jwt: {t['Alg']} token {i} does not verify as {other}", not jws_verifies(t["Token"], other, jwk_public_key(k)))
+    padded = [t for t in toks if t.get("padded")]
+    report("jwt: an ES256 signature with a leading zero byte was checked", len(padded) > 0 and all(
+        (lambda s: s[0] == 0 or s[32] == 0)(b64u(t["Token"].split(".")[2])) for t in padded))
+
+
+def check_jwt_server(sdir):
+    """Tokens issued by the server with PS256 and ES256 enabled, and the
+    algorithm fault tokens: each is checked the way an app's verifier sees it."""
+    keys = json.load(open(os.path.join(sdir, "jwks.json")))["keys"]
+    by_kid = {k["kid"]: k for k in keys}
+    rs = next(k for k in keys if k["alg"] == "RS256")
+    rs_pem = jwk_public_key(rs).public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    toks = json.load(open(os.path.join(sdir, "tokens.json")))
+    report("jwt server: tokens written", len(toks) == 12, str(len(toks)))
+    for t in toks:
+        tok, h = t["Token"], jws_header(t["Token"])
+        label = f"jwt server: {t['Client']} {t['Name']}{' fault ' + t['Fault'] if t['Fault'] else ''}"
+        k = by_kid.get(h.get("kid"))
+        if not t["Fault"]:
+            report(f"{label}: {t['client_alg']} verifies with its JWKS key",
+                   k is not None and h["alg"] == t["client_alg"] == k["alg"] and jws_verifies(tok, h["alg"], jwk_public_key(k)))
+        elif t["Fault"] == "alg_none":
+            report(f"{label}: alg none, no kid, empty signature", h.get("alg") == "none" and "kid" not in h and tok.endswith(".") and tok.count(".") == 2)
+            report(f"{label}: verifies with no published key", not any(jws_verifies(tok, a, jwk_public_key(x)) for x in keys for a in ("RS256", "PS256", "ES256")))
+        elif t["Fault"] == "alg_hs256":
+            hb, pb, sb = tok.split(".")
+            mac = hmac.new(rs_pem, (hb + "." + pb).encode(), hashlib.sha256).digest()
+            report(f"{label}: HS256 under the RS256 kid", h.get("alg") == "HS256" and h.get("kid") == rs["kid"])
+            report(f"{label}: HMAC keyed with the RS256 key's PEM matches", hmac.compare_digest(mac, b64u(sb)))
+        elif t["Fault"] == "wrong_alg":
+            ok = k is not None and h["alg"] != t["client_alg"] and jws_verifies(tok, h["alg"], jwk_public_key(k))
+            report(f"{label}: {h.get('alg')} instead of {t['client_alg']}, validly signed by the published key {k and k['alg']}", ok)
+            if k is not None and k["kty"] == "RSA" and h["alg"] != k["alg"]:
+                report(f"{label}: does not verify with the JWK's own alg {k['alg']}", not jws_verifies(tok, k["alg"], jwk_public_key(k)))
+    print("     rs256 PEM used as HMAC key: " + rs_pem.decode().splitlines()[1][:24] + "...")
+
+
+def check_qr(qrdir):
+    import cv2
+    det = cv2.QRCodeDetector()
+    files = sorted(glob.glob(os.path.join(qrdir, "s*.pbm")))
+    report("qr: samples generated", len(files) > 0, f"{len(files)} files")
+    for f in files:
+        img = cv2.imread(f, cv2.IMREAD_GRAYSCALE)
+        val, _, _ = det.detectAndDecode(img)
+        want = open(f[:-4] + ".txt").read()
+        report(f"qr: {os.path.basename(f)} decodes", val == want, f"{len(want)} bytes")
+
+
+if __name__ == "__main__":
+    out = sys.argv[1]
+    check_signed_response(os.path.join(out, "unit.xml"), "unit response")
+    check_signed_response(os.path.join(out, "e2e.xml"), "e2e response")
+    check_encrypted(os.path.join(out, "enc", "resp.xml"), os.path.join(out, "enc", "sp.key"))
+    check_encrypted_ids(os.path.join(out, "enc"))
+    check_rotation(os.path.join(out, "rot"))
+    check_soap(os.path.join(out, "soap"))
+    check_jwt_algs(os.path.join(out, "jwt"))
+    check_jwt_server(os.path.join(out, "jwt", "server"))
+    check_qr(os.path.join(out, "qr"))
+    print(f"\n{'all checks passed' if failures == 0 else f'{failures} check(s) FAILED'}")
+    sys.exit(1 if failures else 0)

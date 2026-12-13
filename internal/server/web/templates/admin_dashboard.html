@@ -1,0 +1,58 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <h1 class="ma-page-title">Overview</h1>
+  <p class="ma-page-desc">What this identity provider holds, and the endpoints your applications need.</p>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="app-grid app-grid--stats">
+  <a class="ma-card ma-stat" href="/admin/users"><div class="ma-stat-top"><span class="ma-stat-label">Users</span><span class="ma-stat-icon">{{icon "users"}}</span></div><div class="ma-stat-value">{{index .D "Users"}}</div></a>
+  <a class="ma-card ma-stat" href="/admin/clients"><div class="ma-stat-top"><span class="ma-stat-label">OIDC clients</span><span class="ma-stat-icon">{{icon "app"}}</span></div><div class="ma-stat-value">{{index .D "Clients"}}</div></a>
+  <a class="ma-card ma-stat" href="/admin/sps"><div class="ma-stat-top"><span class="ma-stat-label">SAML providers</span><span class="ma-stat-icon">{{icon "shield"}}</span></div><div class="ma-stat-value">{{index .D "SPs"}}</div></a>
+  <a class="ma-card ma-stat" href="/admin/sessions"><div class="ma-stat-top"><span class="ma-stat-label">Active sessions</span><span class="ma-stat-icon">{{icon "clock"}}</span></div><div class="ma-stat-value">{{index .D "Sessions"}}</div></a>
+</div>
+<div class="app-grid">
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">OpenID Connect</h2></div></div>
+  <div class="ma-card-body">
+    <dl class="app-kv app-kv--stacked">{{range index .D "OIDC"}}<dt>{{.Label}}</dt><dd class="app-inline"><code>{{.Value}}</code>{{template "copy" .Value}}</dd>{{end}}{{range index .D "ProfileRows"}}<dt>{{.Label}}</dt><dd class="app-inline"><code>{{.Value}}</code>{{template "copy" .Value}}</dd>{{end}}</dl>
+  </div>
+</section>
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">SAML 2.0</h2></div>
+    <div class="ma-card-actions"><a class="ma-btn ma-btn--secondary ma-btn--sm" href="/saml/metadata?download=1">{{icon "download" 16}}Download metadata</a></div></div>
+  <div class="ma-card-body">
+    <dl class="app-kv app-kv--stacked">{{range index .D "SAML"}}<dt>{{.Label}}</dt><dd class="app-inline"><code>{{.Value}}</code>{{template "copy" .Value}}</dd>{{end}}</dl>
+    <details><summary>Signing certificate (base64 DER)</summary><pre class="app-wrap">{{index .D "Cert"}}</pre></details>
+  </div>
+</section>
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Signing keys</h2><p class="ma-card-desc">Sign tokens and SAML messages. SAML uses the RS256 key.</p></div></div>
+  <div class="ma-card-body">
+    <dl class="app-kv">{{range index .D "AlgKeys"}}
+      <dt>Algorithm</dt><dd><span class="ma-badge">{{.Alg}}</span></dd>
+      <dt>Current key ID</dt><dd class="app-inline"><code>{{.Current}}</code>{{template "copy" .Current}}</dd>
+      <dt>Previous key ID</dt><dd>{{if .Previous}}<span class="app-inline"><code>{{.Previous}}</code>{{template "copy" .Previous}}</span>{{else}}<span class="app-muted">None</span>{{end}}</dd>
+    {{end}}</dl>
+    <p class="app-small app-muted">Rotate to test how your apps pick up a new key: every algorithm gets one, and both keys stay published until you retire the previous ones.</p>
+  </div>
+  <div class="ma-card-footer">
+    {{with index .D "Keys"}}{{if .previous}}<form method="post" action="/admin/keys/retire" data-confirm="Retire the previous signing {{if gt (len (index $.D "AlgKeys")) 1}}keys{{else}}key{{end}}?" data-confirm-text="{{if gt (len (index $.D "AlgKeys")) 1}}They are{{else}}It is{{end}} removed from the JWKS and the SAML metadata. Tokens signed with {{if gt (len (index $.D "AlgKeys")) 1}}them{{else}}it{{end}} stop working." data-confirm-action="Retire key"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="ma-btn ma-btn--ghost ma-btn--sm">Retire previous key</button></form>{{end}}{{end}}
+    <form method="post" action="/admin/keys/rotate" data-confirm="Rotate the signing {{if gt (len (index .D "AlgKeys")) 1}}keys{{else}}key{{end}}?" data-confirm-text="{{if gt (len (index .D "AlgKeys")) 1}}Every algorithm gets a new key, which signs from now on.{{else}}A new key signs from now on.{{end}} Apps that cached the old key keep working until it is retired." data-confirm-action="Rotate key"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">{{icon "key" 16}}Rotate key</button></form>
+  </div>
+</section>
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Instance</h2></div></div>
+  <div class="ma-card-body">
+    <dl class="app-kv">
+      <dt>Config admin</dt><dd><code>{{index .D "AdminName"}}</code> <span class="app-small app-muted">— password set in the config file</span></dd>
+      <dt>Emulation profile</dt><dd>{{index .D "Profile"}}{{if index .D "Emulating"}} <span class="app-small app-muted">— protocol compatibility, not affiliated with the provider</span>{{end}}</dd>
+      <dt>Storage</dt><dd>{{if index .D "InMemory"}}In memory (lost on restart){{else}}<code>{{index .D "DataDir"}}</code>{{end}}</dd>
+      <dt>WebAuthn RP ID</dt><dd><code>{{index .D "RPID"}}</code></dd>
+      <dt>Allowed origins</dt><dd>{{range index .D "Origins"}}<code>{{.}}</code> {{end}}</dd>
+      {{with index .D "TestMode"}}<dt>Test mode</dt><dd>{{if .MagicOTP}}magic OTP <code>{{.MagicOTP}}</code>{{end}} {{if .ShowTOTPCodes}}TOTP codes shown on MFA page{{end}}{{if not (or .MagicOTP .ShowTOTPCodes)}}off{{end}}</dd>{{end}}
+    </dl>
+  </div>
+</section>
+</div>
+{{end}}

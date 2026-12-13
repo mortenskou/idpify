@@ -1,0 +1,15 @@
+e2e:
+  image: alpine:3
+  services:
+    - name: ghcr.io/mortenskou/idpify:1.0.0
+      alias: idp
+      variables:
+        IDPIFY_CONFIG: |
+          {
+            "issuer": "http://idp:8080",
+            "in_memory": true,
+            "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+            "test_mode": {"api_kee": "x"}
+          }
+  script:
+    - echo done

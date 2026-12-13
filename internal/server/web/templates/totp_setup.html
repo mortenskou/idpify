@@ -1,0 +1,28 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <nav class="ma-crumbs" aria-label="Breadcrumb"><a href="/account">Your account</a>{{icon "chevronRight" 14}}<span aria-current="page">Authenticator app</span></nav>
+  <h1 class="ma-page-title">Set up an authenticator app</h1>
+  <p class="ma-page-desc">Scan the code, then enter the 6-digit code the app shows to turn it on.</p>
+</div></div>
+{{end}}
+{{define "content"}}
+<section class="ma-card app-narrow">
+  <form method="post" action="/account/totp">
+    <div class="ma-card-body app-stack">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="app-qrbox">
+        <div class="app-qr">{{qr .D.OTPAuthURI}}</div>
+        <p class="app-small">Scan this with your authenticator app (1Password, Google Authenticator, Authy…). On a phone, <a href="{{.D.OTPAuthURI}}">open it directly in the app</a>. Can't scan? Enter this key:</p>
+        <div class="app-secret"><code>{{.D.Secret}}</code>{{template "copy" .D.Secret}}</div>
+      </div>
+      <details><summary>Show the otpauth:// URI</summary><pre class="app-wrap">{{.D.OTPAuthURI}}</pre></details>
+      <div class="ma-field">
+        <label class="ma-label" for="code">6-digit code</label>
+        <input class="ma-input app-code-input" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required autofocus>
+      </div>
+      {{if .D.TestCode}}{{template "testcode" .D.TestCode}}{{end}}
+    </div>
+    <div class="ma-card-footer"><a class="ma-btn ma-btn--ghost" href="/account">Cancel</a><button class="ma-btn ma-btn--primary">Turn on authenticator app</button></div>
+  </form>
+</section>
+{{end}}

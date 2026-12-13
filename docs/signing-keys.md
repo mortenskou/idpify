@@ -1,0 +1,62 @@
+# Signing keys
+
+How the signing keys are rotated, which algorithm signs which token, and the algorithm faults.
+
+- [Rotating the signing key](#rotating-the-signing-key)
+- [Signing algorithms](#signing-algorithms)
+- [Algorithm faults](#algorithm-faults)
+
+IdPify signs tokens and SAML messages with keys it generates (or that you configure with `signing.key`, `signing.certificate` and `signing.keys`), and publishes them in `/jwks` and the SAML metadata.
+
+## Rotating the signing key
+
+Real identity providers rotate their signing keys, and apps that cache the JWKS or the SAML metadata often break when they do. IdPify rotates when your test says so, with the [test API](test-api.md) or the "Signing keys" card on the admin overview:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $IDP_TEST_API_KEY" http://localhost:8080/test/keys/rotate
+curl -s -X POST -H "Authorization: Bearer $IDP_TEST_API_KEY" http://localhost:8080/test/keys/retire
+```
+
+- **After a rotation** a new key signs every token, assertion, SAML response and logout message. The JWKS (`/jwks`) and the SAML metadata list both keys, the new one first, so tokens and responses signed just before still verify. Rotating again drops the oldest key: there are never more than two. With [several algorithms](#signing-algorithms) enabled, every algorithm gets a new key at once and keeps its old one as the previous key; the JWKS then lists the current keys first (RS256, PS256, ES256), then the previous ones. The SAML metadata only ever has the RS256 certificates.
+- **After retiring** only the current key of each algorithm is published. Every algorithm that still has a previous key loses it, also when another has none (after a restart with a configured `signing.key`, RS256 has lost its rotation while generated PS256 and ES256 keys kept theirs); only when no algorithm has a previous key does retiring change nothing. Access tokens and ID token hints signed with the retired key are refused (userinfo 401, introspection `active: false`), so you can test that your app refetches the JWKS or metadata and stops trusting the old key.
+- **Key IDs** are derived from each key, so a key keeps its `kid` across restarts.
+- **Caching:** `/jwks` may be cached for 5 minutes (`Cache-Control: public, max-age=300`). That is part of what you are testing; rotate before your app first fetches it if you want an immediate miss.
+- **Storage:** with a generated key and a `data_dir`, the rotation survives a restart (the previous key is in `signing_key_previous.pem` and `signing_cert_previous.pem`, retiring deletes them). The keys of other algorithms are saved the same way (`signing_key_es256_previous.pem`, `signing_key_ps256_previous.pem`). In memory, or with a configured `signing.key` or `signing.keys` entry, a rotation of that key lasts until the next start, which returns to the configured key; nothing is written to the data directory for it. If any key file can't be written, no algorithm changes. `/test/reset` leaves the keys as they are.
+- **Fault `unknown_kid`:** a client with this fault gets tokens validly signed with the current key but carrying a `kid` that is in no published key set, to test that your app refuses a key it can't find even after refetching the JWKS.
+
+Example: [`examples/oidc-key-rotation`](../examples/oidc-key-rotation/).
+
+## Signing algorithms
+
+Tokens are signed with RS256 unless you ask for more. Many providers and profiles use other algorithms (FAPI 2.0 allows only PS256, ES256 and EdDSA; Okta, Auth0, Keycloak and Ping let a client choose), and an app that has only seen RS256 can break on its first ES256 token. Turn PS256 and ES256 on in the configuration:
+
+```json
+"signing": {"algorithms": ["RS256", "ES256", "PS256"]}
+```
+
+- **Keys:** each algorithm has its own key: RS256 and PS256 separate 2048-bit RSA keys, ES256 a P-256 key. The JWKS lists every key with its `alg`, the current keys first in the order RS256, PS256, ES256, so a client that takes the first key still gets the RS256 one. Discovery lists the enabled algorithms in `id_token_signing_alg_values_supported`.
+- **Storage:** generated keys live next to the RS256 key in `data_dir`, as `signing_key_ps256.pem` and `signing_key_es256.pem` (PKCS#8, owner-readable). With `in_memory` they are new on every start. Files of an algorithm you turn off are left on disk and not loaded, so turning it on again brings the same key back.
+- **Configured keys:** `signing.keys` gives a PEM file per algorithm (`{"ES256": "ec.pem"}`), used as it is, also in memory, and never written. A key of the wrong type (an RSA key for ES256, a P-384 key, RSA under 2048 bits) or a missing file stops startup naming the algorithm and the file.
+- **Per client:** `id_token_signed_response_alg` picks the algorithm of a client's ID tokens, and `access_token_signed_response_alg` that of the access tokens addressed to it. Both default to RS256 and are set in the configuration or on the admin client form; [dynamic registration](oidc.md#dynamic-client-registration) accepts and returns `id_token_signed_response_alg` (an algorithm that is not enabled, or `none`, gets `invalid_client_metadata`).
+- **Which token uses which:**
+
+  | Token | Algorithm |
+  |---|---|
+  | ID token | the requesting client's `id_token_signed_response_alg` |
+  | Access token for the client itself (code flow, refresh, `client_credentials`, device flow, `/test/token`) | the requesting client's `access_token_signed_response_alg` |
+  | Access token for an API (`api://api-b/read`, token exchange, on-behalf-of) | the API's `access_token_signed_response_alg`: the API decides, since it is the one that validates it |
+  | Back-channel logout token | the receiving client's `id_token_signed_response_alg` |
+
+- **An algorithm turned off:** a configured client that uses it stops startup. So does a client saved in the admin UI or registered with it, with a message naming the client: tokens never quietly fall back to RS256. Turn the algorithm on again, change the client while it is on, or edit `store.json`.
+- **SAML stays RSA:** assertions, responses, logout messages and the metadata use the RS256 key and its certificate with RSA-SHA256, whatever is enabled for tokens.
+- **IdPify's own checks:** userinfo, introspection, ID token hints and token exchange accept a token only when the published key its `kid` names has the token's `alg`. `none` and HMAC are never accepted.
+
+## Algorithm faults
+
+Three client [faults](configuration.md#clients) issue ID and access tokens with wrong algorithms, so you can test the classic algorithm attacks against your app. The claims are correct, `at_hash` matches the access token the client gets, and IdPify's own userinfo refuses all three.
+
+| Fault | What the tokens are | What your app should do |
+|---|---|---|
+| `alg_none` | Unsigned: header `{"alg":"none","typ":...}` without `kid`, and an empty third part. | Refuse it. Never accept `none`, whatever the header says. |
+| `alg_hs256` | `alg` `HS256` with the RS256 key's `kid`, an HMAC-SHA256 keyed with the PEM of the current RS256 public key (`-----BEGIN PUBLIC KEY-----`, 64-character lines, final newline, as most libraries write the JWK). A verifier that takes the algorithm from the header and the "key" as bytes accepts it: the key-confusion attack. | Refuse it. Take the algorithm from your configuration or the JWK, never from the token, and never use a public key as an HMAC secret. |
+| `wrong_alg` | Validly signed by a published key, but not with the client's algorithm: for an RS256 client a PS256 (RSA-PSS) signature by the RS256 key under its `kid`; for PS256, a PKCS#1 v1.5 (RS256) signature by the PS256 key under its `kid`; for ES256, an ordinary RS256 token (the access token, which IdPify's endpoints must refuse too, gets the PSS signature by the RS256 key instead). | Refuse it: accept only the algorithm the client registered (or the JWK declares), not any algorithm your library supports. |

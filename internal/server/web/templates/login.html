@@ -1,0 +1,26 @@
+{{define "header"}}
+<div>
+  <h1>Sign in</h1>
+  {{if .D.AppName}}<p class="app-lead">to continue to <strong>{{.D.AppName}}</strong></p>{{end}}
+</div>
+{{end}}
+{{define "content"}}
+<form method="post" action="/login" class="app-stack">
+  <input type="hidden" name="flow" value="{{.D.FlowID}}">
+  <div class="ma-field">
+    <label class="ma-label" for="username">Username</label>
+    <input class="ma-input" id="username" name="username" value="{{.D.Username}}" autocomplete="username webauthn" autocapitalize="none" spellcheck="false" required autofocus>
+  </div>
+  <div class="ma-field">
+    <label class="ma-label" for="password">Password</label>
+    <input class="ma-input" id="password" type="password" name="password" autocomplete="current-password" required>
+  </div>
+  <button class="ma-btn ma-btn--lg ma-btn--primary app-block">Sign in</button>
+</form>
+<div class="app-divider"><span>or</span></div>
+<div class="app-stack app-stack--tight">
+  <button class="ma-btn ma-btn--lg ma-btn--secondary app-block" type="button" data-passkey-login data-flow="{{.D.FlowID}}">{{icon "key" 18}}Sign in with a passkey</button>
+  {{template "jserror"}}
+</div>
+{{if .D.AppName}}<form method="post" action="/login/cancel" class="app-center"><input type="hidden" name="flow" value="{{.D.FlowID}}"><button class="ma-btn ma-btn--ghost ma-btn--sm" type="submit">Cancel and return to the app</button></form>{{end}}
+{{end}}

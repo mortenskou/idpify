@@ -1,0 +1,20 @@
+# Keeps the pinned action hashes, the Docker base image and the examples' Compose images current.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+  # The third-party images of the examples' Compose files, pinned by digest.
+  # IdPify's own version in the examples is set by hand at a release.
+  - package-ecosystem: docker-compose
+    directories:
+      - /examples/*
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: ghcr.io/mortenskou/idpify

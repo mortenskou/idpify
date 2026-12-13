@@ -1,0 +1,33 @@
+{{define "header"}}
+<div>
+  <h1>Set up two-step verification</h1>
+  <p class="app-lead">{{if .D.AppName}}<strong>{{.D.AppName}}</strong> requires{{else}}Your account requires{{end}} a second factor. Add one to continue.</p>
+</div>
+{{end}}
+{{define "content"}}
+{{if .D.TOTP}}
+<section class="app-stack">
+  <h2>Authenticator app</h2>
+  <div class="app-qrbox">
+    <div class="app-qr">{{qr .D.OTPAuthURI}}</div>
+    <p class="app-small">Scan with your authenticator app, or <a href="{{.D.OTPAuthURI}}">open it on this device</a>. Can't scan? Enter this key:</p>
+    <div class="app-secret"><code>{{.D.Secret}}</code>{{template "copy" .D.Secret}}</div>
+  </div>
+  <form method="post" action="/login/enroll/totp" class="app-stack">
+    <input type="hidden" name="flow" value="{{.D.FlowID}}">
+    <div class="ma-field">
+      <label class="ma-label" for="code">Enter the 6-digit code it shows</label>
+      <input class="ma-input app-code-input" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required>
+    </div>
+    {{if .D.TestCode}}{{template "testcode" .D.TestCode}}{{end}}
+    <button class="ma-btn ma-btn--lg ma-btn--primary app-block">Verify and continue</button>
+  </form>
+</section>
+<div class="app-divider"><span>or</span></div>
+{{end}}
+<div class="app-stack app-stack--tight">
+  <button class="ma-btn ma-btn--lg {{if .D.TOTP}}ma-btn--secondary{{else}}ma-btn--primary{{end}} app-block" type="button" data-passkey-enroll data-flow="{{.D.FlowID}}">{{icon "key" 18}}Create a passkey instead</button>
+  {{template "jserror"}}
+</div>
+<form method="post" action="/login/cancel" class="app-center"><input type="hidden" name="flow" value="{{.D.FlowID}}"><button class="ma-btn ma-btn--ghost ma-btn--sm" type="submit">Cancel sign-in</button></form>
+{{end}}

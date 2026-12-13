@@ -1,0 +1,57 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  {{if ne .D.State "list"}}<nav class="ma-crumbs" aria-label="Breadcrumb"><a href="/account/sign-in-requests">Sign-in requests</a>{{icon "chevronRight" 14}}<span aria-current="page">{{.D.Req.AppName}}</span></nav>{{end}}
+  <h1 class="ma-page-title">{{.Title}}</h1>
+  {{if eq .D.State "list"}}<p class="ma-page-desc">Apps that asked to sign you in from somewhere else, such as a call centre or a checkout. Allow only the ones you started.</p>
+  {{else if eq .D.State "review"}}<p class="ma-page-desc"><strong>{{.D.Req.AppName}}</strong> is asking to sign you in. {{.D.Req.TimeLeft}}.</p>{{end}}
+</div></div>
+{{end}}
+{{define "content"}}
+{{if eq .D.State "list"}}
+<div class="ma-table-wrap">
+{{if .D.Requests}}
+<div class="ma-table-scroll"><table class="ma-table">
+<thead><tr><th scope="col">App</th><th scope="col">Message</th><th scope="col">Expires</th><th scope="col"><span class="ma-sr">Actions</span></th></tr></thead>
+<tbody>
+{{range .D.Requests}}
+<tr>
+  <td><span class="ma-cell-primary">{{.AppName}}</span><div class="ma-cell-secondary">Asked {{ago .CreatedAt}}</div></td>
+  <td>{{or .BindingMessage "—"}}</td>
+  <td><span class="ma-badge ma-badge--warning"><span class="ma-badge-dot"></span>{{.TimeLeft}}</span></td>
+  <td class="ma-td-actions"><a class="ma-btn ma-btn--secondary ma-btn--sm" href="/account/sign-in-requests/{{.ID}}">Review</a></td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{else}}
+<div class="ma-empty"><span class="ma-empty-icon">{{icon "inbox" 24}}</span><h2 class="ma-empty-title">No sign-in requests</h2><p class="ma-empty-desc">When an app asks to sign you in from somewhere else, the request waits here until you answer it or it expires.</p></div>
+{{end}}
+</div>
+{{else if eq .D.State "review"}}
+<div class="app-grid app-grid--form">
+<form method="post" class="ma-card" action="/account/sign-in-requests/{{.D.Req.ID}}">
+  <div class="ma-card-body app-stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <dl class="app-kv">
+      <dt>App</dt><dd>{{.D.Req.AppName}}</dd>
+      <dt>Message</dt><dd>{{if .D.Req.BindingMessage}}<strong>{{.D.Req.BindingMessage}}</strong>{{else}}<span class="app-muted">None</span>{{end}}</dd>
+      <dt>Asked</dt><dd>{{ago .D.Req.CreatedAt}}</dd>
+    </dl>
+    <div class="ma-alert ma-alert--warning" role="note">{{icon "alert" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-text">Allow only if you started this sign-in yourself{{if .D.Req.BindingMessage}} and the app shows the same message{{end}}.</div></div></div>
+    {{if .D.Scopes}}
+    <div class="app-stack app-stack--tight">
+      <p><strong>{{.D.Req.AppName}}</strong> would like to:</p>
+      <input type="hidden" name="scope_choice" value="1">
+      {{template "scopes" .D.Scopes}}
+      <p class="app-small app-muted">Uncheck anything you don't want to share. You can withdraw this later on your account page.</p>
+    </div>
+    {{end}}
+  </div>
+  <div class="ma-card-footer"><button class="ma-btn ma-btn--secondary" name="decision" value="deny">Deny</button><button class="ma-btn ma-btn--primary" name="decision" value="allow">Allow</button></div>
+</form>
+</div>
+{{else if eq .D.State "allowed"}}
+<div class="ma-alert ma-alert--success" role="status">{{icon "checkCircle" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-title">{{.D.Req.AppName}} is signed in.</div><div class="ma-alert-text">You can return to the app. <a href="/account/sign-in-requests">Back to sign-in requests</a></div></div></div>
+{{else}}
+<div class="ma-alert ma-alert--info" role="status">{{icon "info" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-title">The request was denied.</div><div class="ma-alert-text">{{.D.Req.AppName}} was not signed in. <a href="/account/sign-in-requests">Back to sign-in requests</a></div></div></div>
+{{end}}
+{{end}}

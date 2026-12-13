@@ -1,0 +1,63 @@
+# End-to-end tests against IdPify with the Entra ID profile, for apps that
+# use Microsoft Entra ID. IdPify runs as a service container configured by
+# IDPIFY_CONFIG. The secrets come from the variable group idp-test-secrets
+# (Pipelines, Library): IDP_ADMIN_PASSWORD and IDP_CLIENT_SECRET, both secret.
+trigger:
+  - main
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  - group: idp-test-secrets
+  - name: IDP_TENANT_ID
+    value: 6f1c2e4a-0b9d-4c3e-8a7f-123456789abc
+
+resources:
+  containers:
+    - container: idp
+      image: ghcr.io/mortenskou/idpify:1.0.0
+      ports:
+        - 8080:8080
+      env:
+        # Secret variables reach a container only when mapped here.
+        IDP_ADMIN_PASSWORD: $(IDP_ADMIN_PASSWORD)
+        IDP_CLIENT_SECRET: $(IDP_CLIENT_SECRET)
+        IDPIFY_CONFIG: |
+          {
+            "issuer": "http://localhost:8080",
+            "in_memory": true,
+            "emulate": {"profile": "entra", "entra": {"tenant_id": "6f1c2e4a-0b9d-4c3e-8a7f-123456789abc"}},
+            "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+            "test_mode": {"password_grant": true},
+            "users": [
+              {"id": "2b0c6a4e-1f3d-4e5a-9b8c-7d6e5f4a3b2c", "username": "alice", "password": "alice-pass",
+               "email": "alice@example.test", "name": "Alice Example", "claims": {"roles": ["Reader"]}}
+            ],
+            "clients": [
+              {"client_id": "orders-api", "client_secret": "${IDP_CLIENT_SECRET}", "name": "Orders API", "api_scopes": ["Orders.Read"]},
+              {"client_id": "app", "client_secret": "${IDP_CLIENT_SECRET}", "name": "Example app", "redirect_uris": ["http://localhost:3000/callback"]}
+            ]
+          }
+
+services:
+  idp: idp
+
+steps:
+  - checkout: self
+  # The image has no shell for a health check of its own: poll from here.
+  - script: |
+      for i in $(seq 1 30); do
+        curl -sf http://localhost:8080/healthz && exit 0
+        sleep 1
+      done
+      echo "IdPify did not answer /healthz" >&2
+      exit 1
+    displayName: Wait for IdPify
+  - script: sh tests.sh
+    displayName: Tests
+    env:
+      IDP_CLIENT_SECRET: $(IDP_CLIENT_SECRET)
+  - script: docker logs "$(docker ps -q --filter ancestor=ghcr.io/mortenskou/idpify:1.0.0)"
+    displayName: IdPify log
+    condition: failed()

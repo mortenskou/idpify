@@ -1,0 +1,10 @@
+{
+  "issuer": "http://localhost:${IDP_PORT:-8080}",
+  "listen": "127.0.0.1:${IDP_PORT:-8080}",
+  "in_memory": true,
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "clients": [
+    {"client_id": "orders", "client_secret": "${IDP_ORDERS_SECRET}", "name": "Orders API", "api_scopes": ["read", "write"]},
+    {"client_id": "reporting", "client_secret": "${IDP_REPORTING_SECRET}", "name": "Reporting service"}
+  ]
+}

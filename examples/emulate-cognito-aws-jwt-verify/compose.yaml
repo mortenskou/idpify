@@ -1,0 +1,42 @@
+# IdPify as the Cognito user pool's host, and a Node container that runs
+# verify.mjs. run.sh makes the TLS certificate and starts both:
+#   CERT_DIR=<folder with tls.crt and tls.key> docker compose --env-file example.env up -d idp
+#   CERT_DIR=... docker compose --env-file example.env run --rm verify
+services:
+  idp:
+    # run.sh sets IDPIFY_IMAGE to test another build.
+    image: ${IDPIFY_IMAGE:-ghcr.io/mortenskou/idpify:1.0.0}
+    volumes:
+      - ./config.json:/idp/config.json:ro
+      - ${CERT_DIR:-./certs}:/idp/certs:ro
+    environment:
+      IDP_ADMIN_PASSWORD: ${IDP_ADMIN_PASSWORD}
+      IDP_CLIENT_SECRET: ${IDP_CLIENT_SECRET}
+      IDP_TEST_API_KEY: ${IDP_TEST_API_KEY}
+    # For run.sh's readiness check, on the host only.
+    ports:
+      - 127.0.0.1:8443:443
+    networks:
+      default:
+        # The verifier builds this host name into the issuer and the key URL
+        # itself; on this network it is IdPify.
+        aliases:
+          - cognito-idp.us-east-1.amazonaws.com
+
+  verify:
+    image: node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
+    profiles:
+      - test
+    depends_on:
+      - idp
+    volumes:
+      - .:/src:ro
+      - ${CERT_DIR:-./certs}:/certs:ro
+    environment:
+      NODE_EXTRA_CA_CERTS: /certs/tls.crt
+      IDP_TEST_API_KEY: ${IDP_TEST_API_KEY}
+    # Installs into a copy, so nothing is written to this folder.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - cp /src/package.json /src/package-lock.json /src/verify.mjs /tmp/ && cd /tmp && npm ci && node verify.mjs

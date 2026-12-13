@@ -1,0 +1,63 @@
+# IdPify, oauth2-proxy in front of an app, and the app (whoami, which prints
+# the request it gets). Start with: docker compose --env-file example.env up -d
+# The browser opens http://app.localtest.me:4180.
+services:
+  idp:
+    # run.sh sets IDPIFY_IMAGE to test another build.
+    image: ${IDPIFY_IMAGE:-ghcr.io/mortenskou/idpify:1.0.0}
+    volumes:
+      - ./config.json:/idp/config.json:ro
+    environment:
+      IDP_ADMIN_PASSWORD: ${IDP_ADMIN_PASSWORD}
+      IDP_CLIENT_SECRET: ${IDP_CLIENT_SECRET}
+    # Only the host reaches the test IdP.
+    ports:
+      - 127.0.0.1:8080:8080
+    networks:
+      default:
+        # The issuer's host name. On the host it resolves to 127.0.0.1,
+        # on this network to this container: one name for both.
+        aliases:
+          - idp.localtest.me
+
+  proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+    depends_on:
+      - idp
+    # oauth2-proxy reads discovery when it starts and stops if IdPify is not
+    # up yet: it is restarted until it is.
+    restart: on-failure
+    environment:
+      OAUTH2_PROXY_PROVIDER: oidc
+      OAUTH2_PROXY_OIDC_ISSUER_URL: http://idp.localtest.me:8080
+      OAUTH2_PROXY_CLIENT_ID: oauth2-proxy
+      OAUTH2_PROXY_CLIENT_SECRET: ${IDP_CLIENT_SECRET}
+      OAUTH2_PROXY_CODE_CHALLENGE_METHOD: S256
+      OAUTH2_PROXY_REDIRECT_URL: http://app.localtest.me:4180/oauth2/callback
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET}
+      # Plain http for a local test; keep the default (true) with https.
+      OAUTH2_PROXY_COOKIE_SECURE: "false"
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_UPSTREAMS: http://app:80/
+    ports:
+      - 127.0.0.1:4180:4180
+    networks:
+      default:
+        aliases:
+          - app.localtest.me
+
+  app:
+    image: traefik/whoami:v1.12.0@sha256:c4717a8d1f0134a7444e24f881160e033991f23027c6c5a9a3f8fd22e70d1d44
+
+  # The scripted sign-in, run by run.sh: docker compose run --rm signin
+  signin:
+    image: curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
+    profiles:
+      - test
+    volumes:
+      - ./signin.sh:/signin.sh:ro
+    entrypoint:
+      - /bin/sh
+      - /signin.sh

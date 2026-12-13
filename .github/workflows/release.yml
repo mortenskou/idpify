@@ -1,0 +1,111 @@
+# Publishes a release when a tag vMAJOR.MINOR.PATCH[-PRERELEASE] is pushed:
+# the CI checks run first, then the image is pushed to ghcr.io, then the
+# GitHub release is created with the archives and SHA256SUMS. Only the two
+# publishing jobs get write access. See "Releasing" in CLAUDE.md.
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    needs: [checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # Published binaries are built from the tagged source only.
+          cache: false
+      - name: The tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Version and image tags
+        id: meta
+        run: |
+          git tag --list 'v*' > "$RUNNER_TEMP/tags.txt"
+          go run ./tools/release meta -tag "$GITHUB_REF_NAME" -image "ghcr.io/${GITHUB_REPOSITORY,,}" -existing-tags "$RUNNER_TEMP/tags.txt" >> "$GITHUB_OUTPUT"
+      - name: Build and push the image
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          IMAGE_TAGS: ${{ steps.meta.outputs.image_tags }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          set --
+          for t in $(echo "$IMAGE_TAGS" | tr ',' ' '); do set -- "$@" --tag "$t"; done
+          docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="$VERSION" "$@" --push .
+          first="${IMAGE_TAGS%%,*}"
+          docker buildx imagetools inspect "$first" | tee "$RUNNER_TEMP/inspect.txt"
+          grep -q 'linux/amd64' "$RUNNER_TEMP/inspect.txt"
+          grep -q 'linux/arm64' "$RUNNER_TEMP/inspect.txt"
+          test "$(docker run --rm "$first" -version)" = "idpify $VERSION"
+
+  release:
+    needs: [checks, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # Published binaries are built from the tagged source only.
+          cache: false
+      - name: The tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Version
+        id: meta
+        run: |
+          git tag --list 'v*' > "$RUNNER_TEMP/tags.txt"
+          go run ./tools/release meta -tag "$GITHUB_REF_NAME" -image "ghcr.io/${GITHUB_REPOSITORY,,}" -existing-tags "$RUNNER_TEMP/tags.txt" >> "$GITHUB_OUTPUT"
+      - name: Build the archives and checksums
+        run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          go run ./tools/release build -tag "$GITHUB_REF_NAME" -out dist
+          (cd dist && sha256sum -c SHA256SUMS)
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          LATEST: ${{ steps.meta.outputs.latest }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          {
+            echo "## Install"
+            echo
+            echo '```sh'
+            echo "docker pull $image:$VERSION"
+            echo "go install github.com/$GITHUB_REPOSITORY@$GITHUB_REF_NAME"
+            echo '```'
+            echo
+            echo "Or download an archive below and check it with \`sha256sum -c SHA256SUMS\`."
+          } > "$RUNNER_TEMP/notes.md"
+          set -- --latest="$LATEST"
+          if [ "$PRERELEASE" = true ]; then set -- "$@" --prerelease; fi
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --generate-notes --notes-file "$RUNNER_TEMP/notes.md" "$@"

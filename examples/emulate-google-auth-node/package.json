@@ -1,0 +1,8 @@
+{
+  "name": "idpify-example-google-auth-node",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "google-auth-library": "11.4.0"
+  }
+}

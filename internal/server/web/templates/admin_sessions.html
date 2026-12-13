@@ -1,0 +1,29 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <h1 class="ma-page-title">Sessions</h1>
+  <p class="ma-page-desc">Everyone who is signed in right now. Sessions are held in memory and end when the server restarts.</p>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="ma-table-wrap">
+{{if .D}}
+<div class="ma-table-scroll"><table class="ma-table">
+<thead><tr><th scope="col">User</th><th scope="col">Methods</th><th scope="col">Signed in</th><th scope="col">Last seen</th><th scope="col">IP address</th><th scope="col">Apps</th><th scope="col"><span class="ma-sr">Actions</span></th></tr></thead>
+<tbody>
+{{range .D}}
+<tr>
+  <td><div class="app-inline">{{if .User}}<a class="ma-cell-primary" href="/admin/users/{{.User.ID}}">{{.User.Username}}</a>{{else}}<span class="app-muted">Deleted user</span>{{end}}{{if .Mine}}<span class="ma-badge ma-badge--success"><span class="ma-badge-dot"></span>You</span>{{end}}</div></td>
+  <td><div class="app-inline">{{range .S.AMR}}<span class="ma-badge">{{.}}</span>{{end}}</div></td>
+  <td>{{ago .S.AuthTime}}</td>
+  <td>{{ago .S.LastSeen}}</td>
+  <td class="ma-cell-mono">{{.S.IP}}</td>
+  <td class="ma-cell-secondary">{{range .S.Apps}}<div>{{.}}</div>{{end}}</td>
+  <td class="ma-td-actions">{{if not .Mine}}<form method="post" action="/admin/sessions/{{.S.Handle}}/revoke" data-confirm="Revoke this session?" data-confirm-text="{{if .User}}{{.User.Username}}{{else}}The user{{end}} is signed out of this identity provider immediately." data-confirm-action="Revoke session"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="ma-btn ma-btn--ghost ma-btn--sm">Revoke</button></form>{{end}}</td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{else}}
+<div class="ma-empty"><span class="ma-empty-icon">{{icon "inbox" 24}}</span><h2 class="ma-empty-title">No sessions</h2><p class="ma-empty-desc">Sessions appear here when someone signs in.</p></div>
+{{end}}
+</div>
+{{end}}

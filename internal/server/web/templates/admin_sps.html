@@ -1,0 +1,28 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <h1 class="ma-page-title">SAML providers</h1>
+  <p class="ma-page-desc">Service providers that sign users in with SAML 2.0. Give them this identity provider's metadata: <a href="/saml/metadata">{{.Issuer}}/saml/metadata</a></p>
+</div><div class="ma-page-actions"><a class="ma-btn ma-btn--primary" href="/admin/sps/new">{{icon "plus" 18}}New service provider</a></div></div>
+{{end}}
+{{define "content"}}
+<div class="ma-table-wrap">
+{{if .D}}
+<div class="ma-table-scroll"><table class="ma-table">
+<thead><tr><th scope="col">Service provider</th><th scope="col">ACS URLs</th><th scope="col">Features</th><th scope="col">Second factor</th><th scope="col">Fault</th><th scope="col"><span class="ma-sr">Actions</span></th></tr></thead>
+<tbody>
+{{range .D}}
+<tr>
+  <td><div class="ma-cell-primary"><a href="/admin/sps/{{.Key}}">{{or .Name .EntityID}}</a></div><div class="ma-cell-mono">{{.EntityID}}</div></td>
+  <td class="ma-cell-secondary">{{range .ACSURLs}}<div>{{.}}</div>{{end}}</td>
+  <td><div class="app-inline">{{if .SLOURL}}<span class="ma-badge">SLO</span>{{end}}{{if or .EncryptAssertions .EncryptNameID .EncryptAttributes}}<span class="ma-badge">Encrypted</span>{{end}}{{if .RequireSignedRequests}}<span class="ma-badge">Signed requests</span>{{end}}</div></td>
+  <td>{{.MFA}}</td>
+  <td>{{if .Fault}}<span class="ma-badge ma-badge--warning"><span class="ma-badge-dot"></span>{{.Fault}}</span>{{else}}<span class="app-muted">—</span>{{end}}</td>
+  <td class="ma-td-actions"><a class="ma-btn ma-btn--ghost ma-btn--sm" href="/saml/idp-init?sp={{.EntityID}}" target="_blank" rel="noopener">Start login</a></td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{else}}
+<div class="ma-empty"><span class="ma-empty-icon">{{icon "inbox" 24}}</span><h2 class="ma-empty-title">No service providers yet</h2><p class="ma-empty-desc">Applications that use SAML appear here. Create one by pasting its metadata or entering its entity ID and ACS URL.</p><div class="ma-empty-action"><a class="ma-btn ma-btn--secondary" href="/admin/sps/new">Create service provider</a></div></div>
+{{end}}
+</div>
+{{end}}

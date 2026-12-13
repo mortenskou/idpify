@@ -1,0 +1,70 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <nav class="ma-crumbs" aria-label="Breadcrumb"><a href="/admin/users">Users</a>{{icon "chevronRight" 14}}<span aria-current="page">{{if .D.IsNew}}New user{{else}}{{.D.Edit.Username}}{{end}}</span></nav>
+  <h1 class="ma-page-title">{{if .D.IsNew}}New user{{else}}{{.D.Edit.Username}}{{end}}</h1>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="app-grid app-grid--form">
+<form method="post" class="ma-card" action="{{if .D.IsNew}}/admin/users/new{{else}}/admin/users/{{.D.Edit.ID}}{{end}}">
+  <div class="ma-card-body app-stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{if .D.Edit.Managed}}<div class="ma-alert ma-alert--info" role="status">{{icon "info" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-title">This is the admin from the config file</div><div class="ma-alert-text">Change its username, password, admin access and MFA policy there.</div></div></div>{{end}}
+    <div class="ma-field"><label class="ma-label" for="username">Username</label><input class="ma-input" id="username" name="username" value="{{.D.Edit.Username}}" autocomplete="off" required {{if .D.Edit.Managed}}readonly{{end}} autocapitalize="none" spellcheck="false"></div>
+    <div class="app-two">
+      <div class="ma-field"><label class="ma-label" for="name">Display name</label><input class="ma-input" id="name" name="name" value="{{.D.Edit.Name}}"></div>
+      <div class="ma-field"><label class="ma-label" for="email">Email</label><input class="ma-input" id="email" type="email" name="email" value="{{.D.Edit.Email}}"></div>
+    </div>
+    <div class="ma-field"><label class="ma-label" for="groups">Groups</label><input class="ma-input" id="groups" name="groups" value="{{.D.Groups}}" placeholder="engineering, admins"><span class="ma-hint">Comma-separated. Sent as the <code>groups</code> claim and SAML attribute.</span></div>
+    {{if not .D.Edit.Managed}}
+    <div class="ma-field"><label class="ma-label" for="password">{{if .D.IsNew}}Password{{else}}New password{{end}}</label><input class="ma-input" id="password" type="password" name="password" autocomplete="new-password" {{if .D.IsNew}}required{{end}}>{{if not .D.IsNew}}<span class="ma-hint">Leave empty to keep the current password.</span>{{end}}</div>
+    {{end}}
+    <div class="ma-field"><label class="ma-label" for="claims">Custom claims (JSON object)</label>
+      <textarea class="ma-input app-textarea" id="claims" name="claims" rows="5" spellcheck="false" placeholder='{"department": "R&D", "roles": ["editor"]}'>{{.D.ClaimsJSON}}</textarea>
+      <span class="ma-hint">Added to ID tokens, userinfo and SAML attributes.</span></div>
+    <div class="ma-field"><label class="ma-label" for="totp_secret">Fixed TOTP seed (optional)</label><input class="ma-input" id="totp_secret" name="totp_secret" spellcheck="false" placeholder="JBSWY3DPEHPK3PXP"><span class="ma-hint">Base32. Enrolls TOTP with a known secret so automated tests can compute codes.</span></div>
+    {{if not .D.Edit.Managed}}
+    <div class="app-stack app-stack--tight">
+      {{template "check" dict "Name" "mfa_required" "Checked" (eq .D.Edit.MFA "required") "Label" "Require a second factor" "Desc" "The user must set one up at the next sign-in."}}
+      {{template "check" dict "Name" "admin" "Checked" .D.Edit.Admin "Label" "Administrator" "Desc" "Can open the admin pages."}}
+      {{template "check" dict "Name" "disabled" "Checked" .D.Edit.Disabled "Label" "Disabled" "Desc" "Cannot sign in."}}
+    </div>
+    {{end}}
+  </div>
+  <div class="ma-card-footer"><a class="ma-btn ma-btn--ghost" href="/admin/users">Cancel</a><button class="ma-btn ma-btn--primary">{{if .D.IsNew}}Create user{{else}}Save user{{end}}</button></div>
+</form>
+
+{{if not .D.IsNew}}
+<div class="app-stack">
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Second factors</h2></div></div>
+  <div class="ma-card-body app-stack">
+    <div class="app-row"><div class="ma-cell-primary">Authenticator app</div>{{if .D.Edit.TOTPEnabled}}<span class="ma-badge ma-badge--success"><span class="ma-badge-dot"></span>On</span>{{else}}<span class="ma-badge">Off</span>{{end}}</div>
+    {{if .D.Edit.Passkeys}}
+    <ul class="app-list">{{range .D.Edit.Passkeys}}
+      <li class="app-row"><div><div class="ma-cell-primary">{{.Name}}</div><div class="ma-cell-secondary">alg {{.Alg}} · {{if .UserVerified}}UV{{else}}no UV{{end}} · used {{ago .LastUsed}}</div></div>
+      <form method="post" action="/admin/users/{{$.D.Edit.ID}}/passkeys/{{.ID}}/delete" data-confirm="Remove this passkey?" data-confirm-text="{{$.D.Edit.Username}} can no longer sign in with {{.Name}}." data-confirm-action="Remove passkey"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="ma-btn ma-btn--ghost ma-btn--sm">Remove</button></form></li>
+    {{end}}</ul>
+    {{else}}<p class="app-small app-muted">No passkeys.</p>{{end}}
+    <form method="post" action="/admin/users/{{.D.Edit.ID}}/reset-mfa" data-confirm="Reset two-step verification?" data-confirm-text="The authenticator app and all passkeys of {{.D.Edit.Username}} are removed." data-confirm-action="Reset two-step verification">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">Reset two-step verification</button>
+    </form>
+  </div>
+</section>
+<section class="ma-card">
+  <div class="ma-card-header"><div><h2 class="ma-card-title">Details</h2></div></div>
+  <div class="ma-card-body app-stack">
+    <dl class="app-kv"><dt>Subject</dt><dd><code>{{.D.Edit.ID}}</code></dd><dt>Created</dt><dd>{{fmtTime .D.Edit.CreatedAt}}</dd><dt>Last sign-in</dt><dd>{{fmtTime .D.Edit.LastLogin}}</dd></dl>
+    <form method="post" action="/admin/users/{{.D.Edit.ID}}/revoke-sessions" data-confirm="Revoke all sessions of {{.D.Edit.Username}}?" data-confirm-text="They are signed out everywhere and every refresh token they hold stops working, also if they are disabled and enabled again. Access tokens already issued stay valid until they expire." data-confirm-action="Revoke all sessions">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">Revoke all sessions</button>
+    </form>
+    {{if not .D.Edit.Managed}}
+    <form method="post" action="/admin/users/{{.D.Edit.ID}}/delete" data-confirm="Delete {{.D.Edit.Username}}?" data-confirm-text="The user and their second factors are permanently deleted, and their sessions end." data-confirm-action="Delete user">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">Delete user</button>
+    </form>{{end}}
+  </div>
+</section>
+</div>
+{{end}}
+</div>
+{{end}}

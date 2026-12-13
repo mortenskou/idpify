@@ -1,0 +1,11 @@
+{{define "header"}}
+<div>
+  <h1>You're signed out</h1>
+  <p class="app-lead">Your session on this identity provider has ended.</p>
+</div>
+{{end}}
+{{define "content"}}
+{{with .D}}{{template "logoutapps" .}}{{end}}
+{{template "frames" .Frames}}
+<a class="ma-btn ma-btn--lg ma-btn--primary app-block" href="/login">Sign in again</a>
+{{end}}

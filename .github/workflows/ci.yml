@@ -1,0 +1,154 @@
+# The checks every change must pass (the Commands section of CLAUDE.md).
+# Also called by release.yml, so a release is built only from a commit that
+# passes them.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: go vet
+        run: go vet ./...
+      - name: Tests with the race detector
+        run: go test -race -count=1 ./...
+      - name: Release tool tests (they build binaries, so not under -race)
+        run: go test -count=1 ./tools/release
+      - name: Every spec scenario has a test
+        run: sh tools/spectrace.sh --main
+
+  crosscheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the pinned Python packages
+        run: python3 -m pip install --require-hashes -r tools/crosscheck/requirements.txt
+      - name: Independent cross-check
+        run: sh tools/crosscheck/run.sh
+
+  openspec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Validate specs and open changes
+        env:
+          DO_NOT_TRACK: "1"
+        run: npx --yes @fission-ai/openspec@2.3.0 validate --all --strict
+
+  examples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Interpreters only, for the syntax check of the library examples;
+      # no Python or Node package is installed.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Build the binary and the image from this commit
+        run: |
+          go build -o "$RUNNER_TEMP/idpify" .
+          docker build --build-arg VERSION=0.0.0-examples -t idpify:examples .
+      - name: Run the examples (strict, so a skipped example fails)
+        env:
+          EXAMPLES_STRICT: "1"
+          IDPIFY_IMAGE: idpify:examples
+        run: IDPIFY_BIN="$RUNNER_TEMP/idpify" sh tools/examples.sh
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Release build (dry run)
+        run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          v="0.0.0-ci.${GITHUB_RUN_NUMBER}"
+          go run ./tools/release build -tag "v$v" -out dist
+          (cd dist && sha256sum -c SHA256SUMS)
+          tar -xzf "dist/idpify_${v}_linux_amd64.tar.gz" -C dist
+          test "$("dist/idpify_${v}_linux_amd64/idpify" -version)" = "idpify $v"
+      - name: Image build for both platforms (not pushed)
+        run: |
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION=0.0.0-ci .
+          docker buildx build --platform linux/amd64 --build-arg VERSION=0.0.0-ci --load -t idpify:ci .
+          test "$(docker run --rm idpify:ci -version)" = "idpify 0.0.0-ci"
+      - name: Image with IDPIFY_CONFIG
+        run: |
+          docker run -d --name idp-env -p 8080:8080 \
+            -e IDPIFY_CONFIG='{"issuer": "http://localhost:8080", "admin": {"username": "admin", "password": "ci-only"}, "in_memory": true}' \
+            idpify:ci
+          for i in $(seq 1 50); do
+            test "$(curl -sf http://localhost:8080/healthz)" = ok && break
+            sleep 0.2
+          done
+          test "$(curl -sf http://localhost:8080/healthz)" = ok || { docker logs idp-env; exit 1; }
+          docker rm -f idp-env
+      - name: Image with a mounted file
+        run: |
+          dir="$(mktemp -d)"
+          chmod 755 "$dir"
+          printf '%s' '{"issuer": "http://file.test:8080", "admin": {"username": "admin", "password": "ci-only"}, "in_memory": true}' > "$dir/config.json"
+          chmod 644 "$dir/config.json"
+          docker run -d --name idp-file -p 8080:8080 -v "$dir":/idp idpify:ci
+          for i in $(seq 1 50); do
+            test "$(curl -sf http://localhost:8080/healthz)" = ok && break
+            sleep 0.2
+          done
+          test "$(curl -sf http://localhost:8080/healthz)" = ok || { docker logs idp-file; exit 1; }
+          curl -sf http://localhost:8080/.well-known/openid-configuration | grep -q '"issuer":"http://file.test:8080"'
+          docker rm -f idp-file
+          code=0
+          docker run --rm -v "$dir":/idp -e IDPIFY_CONFIG="$(cat "$dir/config.json")" idpify:ci -config /idp/config.json > "$dir/out" 2>&1 || code=$?
+          test "$code" = 1
+          grep -- '-config' "$dir/out" | grep -q IDPIFY_CONFIG

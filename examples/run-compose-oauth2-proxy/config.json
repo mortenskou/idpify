@@ -1,0 +1,13 @@
+{
+  "issuer": "http://idp.localtest.me:8080",
+  "in_memory": true,
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "users": [
+    {"id": "alice-1", "username": "alice", "password": "alice-pass", "email": "alice@example.test", "name": "Alice Example"}
+  ],
+  "clients": [
+    {"client_id": "oauth2-proxy", "client_secret": "${IDP_CLIENT_SECRET}", "name": "Example app",
+     "redirect_uris": ["http://app.localtest.me:4180/oauth2/callback"],
+     "post_logout_redirect_uris": ["http://app.localtest.me:4180/"]}
+  ]
+}

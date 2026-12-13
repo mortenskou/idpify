@@ -1,0 +1,100 @@
+{
+  "issuer": "http://localhost:8080",
+  "listen": ":8080",
+  "data_dir": "./data",
+  "in_memory": false,
+
+  "admin": {
+    "username": "admin",
+    "password": "change-me-now",
+    "email": "admin@example.test",
+    "name": "IdP Admin",
+    "mfa": ""
+  },
+
+  "webauthn": {
+    "rp_id": "localhost",
+    "rp_name": "IdPify",
+    "origins": ["http://localhost:8080"]
+  },
+
+  "tokens": {
+    "access_token_ttl": "1h",
+    "id_token_ttl": "1h",
+    "refresh_token_ttl": "24h",
+    "session_ttl": "8h"
+  },
+
+  "device_flow": {
+    "enabled": false,
+    "interval": "5s",
+    "code_lifetime": "15m"
+  },
+
+  "ciba": {
+    "enabled": false,
+    "interval": "5s",
+    "request_lifetime": "5m"
+  },
+
+  "test_mode": {
+    "magic_otp": "",
+    "show_totp_codes": false
+  },
+
+  "users": [
+    {
+      "username": "alice",
+      "password": "alice-password",
+      "email": "alice@example.test",
+      "name": "Alice Andersen",
+      "groups": ["engineering", "admins"],
+      "claims": { "department": "R&D" }
+    },
+    {
+      "username": "bob",
+      "password": "bob-password",
+      "email": "bob@example.test",
+      "name": "Bob Berg",
+      "groups": ["sales"],
+      "mfa": "required",
+      "totp_secret": "JBSWY3DPEHPK3PXP"
+    }
+  ],
+
+  "clients": [
+    {
+      "client_id": "demo-app",
+      "client_secret": "demo-secret",
+      "name": "Demo web app",
+      "redirect_uris": ["http://localhost:3000/callback"],
+      "post_logout_redirect_uris": ["http://localhost:3000/"],
+      "mfa": "optional"
+    },
+    {
+      "client_id": "demo-spa",
+      "public": true,
+      "name": "Demo SPA (PKCE)",
+      "redirect_uris": ["http://localhost:5173/callback"],
+      "mfa": "required"
+    }
+  ],
+
+  "service_providers": [
+    {
+      "entity_id": "http://localhost:4000/saml/metadata",
+      "name": "Demo SAML app",
+      "acs_urls": ["http://localhost:4000/saml/acs"],
+      "nameid_format": "email",
+      "mfa": "optional",
+      "slo_url": "http://localhost:4000/saml/slo",
+      "slo_binding": "redirect",
+      "encrypt_assertions": false,
+      "encrypt_nameid": false,
+      "encrypt_attributes": false,
+      "encryption_method": "aes256-gcm",
+      "key_transport": "rsa-oaep-mgf1p",
+      "encryption_certificate": ""
+    }
+  ]
+}

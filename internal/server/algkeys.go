@@ -1,0 +1,238 @@
+package server
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/mortenskou/idpify/internal/config"
+	"github.com/mortenskou/idpify/internal/jose"
+)
+
+// Keys of the signing algorithms besides RS256 (PS256, ES256, enabled in
+// signing.algorithms). Each has its own key, generated and kept in the data
+// directory like the RS256 key (signing_key_<alg>.pem and, after a
+// rotation, signing_key_<alg>_previous.pem; no certificates, since SAML
+// uses only the RS256 key), or configured in signing.keys and then used as
+// given and never written.
+
+// algKeyFile and algPrevKeyFile name the key files of alg.
+func algKeyFile(alg string) string { return "signing_key_" + strings.ToLower(alg) + ".pem" }
+func algPrevKeyFile(alg string) string {
+	return "signing_key_" + strings.ToLower(alg) + "_previous.pem"
+}
+
+// generateAlgKey makes a new key for alg: RSA 2048 for PS256 (and RS256),
+// P-256 for ES256.
+func generateAlgKey(alg string) (*jose.Signer, error) {
+	var key crypto.Signer
+	var err error
+	if alg == jose.ES256 {
+		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	} else {
+		key, err = rsa.GenerateKey(rand.Reader, 2048)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return jose.NewSignerAlg(alg, key)
+}
+
+// parseAlgKeyPEM reads a private key for alg from PEM: PKCS#8, or SEC 1
+// (EC PRIVATE KEY) for ES256 and PKCS#1 (RSA PRIVATE KEY) for PS256, and
+// checks that it fits alg.
+func parseAlgKeyPEM(b []byte, alg string) (*jose.Signer, error) {
+	blk, _ := pem.Decode(b)
+	if blk == nil {
+		return nil, fmt.Errorf("no PEM block")
+	}
+	var parsed any
+	var err error
+	switch {
+	case blk.Type == "EC PRIVATE KEY" && alg == jose.ES256:
+		parsed, err = x509.ParseECPrivateKey(blk.Bytes)
+	case blk.Type == "RSA PRIVATE KEY" && alg != jose.ES256:
+		parsed, err = x509.ParsePKCS1PrivateKey(blk.Bytes)
+	default:
+		parsed, err = x509.ParsePKCS8PrivateKey(blk.Bytes)
+	}
+	if err != nil {
+		return nil, err
+	}
+	key, ok := parsed.(crypto.Signer)
+	if !ok {
+		return nil, fmt.Errorf("not a signing key (%T)", parsed)
+	}
+	return jose.NewSignerAlg(alg, key)
+}
+
+// algKeyPEM is a signer's private key as PKCS#8 PEM.
+func algKeyPEM(s *jose.Signer) ([]byte, error) {
+	var key any = s.Key
+	if s.EC != nil {
+		key = s.EC
+	}
+	b, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: b}), nil
+}
+
+// sameKey reports whether two signers hold the same key.
+func sameKey(a, b *jose.Signer) bool {
+	if a.EC != nil {
+		return b.EC != nil && a.EC.Equal(b.EC)
+	}
+	return b.Key != nil && a.Key.Equal(b.Key)
+}
+
+// loadAlgKeys returns the keys of every enabled algorithm besides RS256,
+// and which of them are configured (not saved). dir is the data directory,
+// "" in memory.
+func loadAlgKeys(cfg *config.Config, dir string) (map[string]jose.Pair, map[string]bool, error) {
+	pairs, configured := map[string]jose.Pair{}, map[string]bool{}
+	for _, alg := range cfg.SigningAlgorithms() {
+		if alg == jose.RS256 {
+			continue
+		}
+		if path := cfg.Signing.Keys[alg]; path != "" {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return nil, nil, fmt.Errorf("signing.keys: %s key: %w", alg, err)
+			}
+			s, err := parseAlgKeyPEM(b, alg)
+			if err != nil {
+				return nil, nil, fmt.Errorf("signing.keys: %s key %s: %v", alg, path, err)
+			}
+			pairs[alg], configured[alg] = jose.Pair{Current: s}, true
+			continue
+		}
+		p, err := loadOrCreateAlgKey(dir, alg)
+		if err != nil {
+			return nil, nil, err
+		}
+		pairs[alg] = p
+	}
+	return pairs, configured, nil
+}
+
+// loadOrCreateAlgKey reads alg's current and previous keys from dir, or
+// generates a current key and saves it there. A file that cannot be used
+// stops startup and is left alone; a previous key equal to the current one
+// (a rotation cut short) is ignored.
+func loadOrCreateAlgKey(dir, alg string) (jose.Pair, error) {
+	if dir == "" {
+		s, err := generateAlgKey(alg)
+		return jose.Pair{Current: s}, err
+	}
+	read := func(name string) (*jose.Signer, error) {
+		path := filepath.Join(dir, name)
+		b, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s signing key %s: %w", alg, path, err)
+		}
+		s, err := parseAlgKeyPEM(b, alg)
+		if err != nil {
+			return nil, fmt.Errorf("%s signing key %s: %v", alg, path, err)
+		}
+		return s, nil
+	}
+	cur, err := read(algKeyFile(alg))
+	if err != nil {
+		return jose.Pair{}, err
+	}
+	if cur == nil {
+		if cur, err = generateAlgKey(alg); err != nil {
+			return jose.Pair{}, err
+		}
+		b, err := algKeyPEM(cur)
+		if err != nil {
+			return jose.Pair{}, err
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return jose.Pair{}, err
+		}
+		if err := writeFileAtomic(filepath.Join(dir, algKeyFile(alg)), b, 0o600); err != nil {
+			return jose.Pair{}, fmt.Errorf("%s signing key: %w", alg, err)
+		}
+	}
+	prev, err := read(algPrevKeyFile(alg))
+	if err != nil {
+		return jose.Pair{}, err
+	}
+	if prev != nil && sameKey(prev, cur) {
+		prev = nil
+	}
+	return jose.Pair{Current: cur, Previous: prev}, nil
+}
+
+// normalizeAlg stores RS256, the default, as empty.
+func normalizeAlg(alg string) string {
+	if alg == jose.RS256 {
+		return ""
+	}
+	return alg
+}
+
+// algOr returns alg, or RS256 when it is empty.
+func algOr(alg string) string {
+	if alg == "" {
+		return jose.RS256
+	}
+	return alg
+}
+
+// checkStoredClientAlgs refuses to start when a stored client (saved in the
+// admin UI or registered) uses an algorithm that is no longer enabled: its
+// tokens must never quietly fall back to RS256.
+func (s *Server) checkStoredClientAlgs() error {
+	for _, c := range s.store.Clients() {
+		for _, a := range [][2]string{{"id_token_signed_response_alg", c.IDTokenAlg}, {"access_token_signed_response_alg", c.AccessTokenAlg}} {
+			if !s.cfg.AlgorithmEnabled(a[1]) {
+				return fmt.Errorf("client %q has %s %s, which is not enabled: enable %s in signing.algorithms, or change the client (in the admin UI while %s is enabled, or in store.json)",
+					c.ID, a[0], a[1], a[1], a[1])
+			}
+		}
+	}
+	return nil
+}
+
+// rsaPublicPEM is the PEM of an RSA public key exactly as pem.EncodeToMemory
+// writes a PKIX PUBLIC KEY block (64-character lines, final newline): what
+// most libraries produce from the JWK, and the HMAC key of the alg_hs256
+// fault.
+func rsaPublicPEM(key *rsa.PrivateKey) []byte {
+	der, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+}
+
+// signWrongAlg signs for the wrong_alg fault: validly, with a published
+// key, but with an algorithm other than alg (the client's). RS256 becomes
+// a PSS signature by the RS256 key under its kid; PS256 a PKCS#1 v1.5
+// signature by the PS256 key under its kid; ES256 a normal RS256 token,
+// except for an access token, which the identity provider's own endpoints
+// must refuse too, and which therefore gets the PSS signature by the RS256
+// key.
+func signWrongAlg(keys *keySnapshot, alg string, claims map[string]any, typ string, access bool) (string, error) {
+	switch {
+	case alg == jose.RS256 || alg == jose.ES256 && access:
+		rs := keys.current.signer
+		return (&jose.Signer{Key: rs.Key, Alg: jose.PS256, KID: rs.KID}).Sign(claims, typ)
+	case alg == jose.PS256:
+		ps := keys.others[jose.PS256].Current
+		return (&jose.Signer{Key: ps.Key, Alg: jose.RS256, KID: ps.KID}).Sign(claims, typ)
+	}
+	return keys.set.SignAlg(jose.RS256, claims, typ)
+}

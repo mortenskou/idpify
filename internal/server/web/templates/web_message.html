@@ -1,0 +1,11 @@
+{{define "header"}}
+<div>
+  <h1>Returning to the application…</h1>
+  <p class="app-lead">You can close this window.</p>
+</div>
+{{end}}
+{{define "content"}}
+<form data-web-message data-target-origin="{{index .D "Origin"}}" hidden>
+  {{range $k, $v := index .D "Fields"}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
+</form>
+{{end}}

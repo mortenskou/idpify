@@ -1,0 +1,42 @@
+# Test API
+
+The test-mode password grant and the test API, which skip the sign-in pages in automated tests.
+
+**The password grant and the test API skip the sign-in pages. Turn them on only in test environments.** Both are off unless the configuration turns them on.
+
+**Password grant.** With `test_mode.password_grant: true` the token endpoint accepts the resource owner password credentials grant, which most OAuth libraries support. MSAL's `acquire_token_by_username_password` works too with the [Entra profile](profiles.md#replacing-entra-id), with IdPify on port 443 (see [HTTPS in CI](ci.md#https-in-ci)).
+
+```sh
+curl -s -u app:app-secret -d grant_type=password -d username=alice -d password=alice-pass \
+  -d scope="openid profile offline_access" http://localhost:8080/token
+```
+
+It follows the sign-in rules: a disabled user, and any sign-in that would ask for a second factor (the client or user requires MFA, or the user has one and the client's policy is not `none`), get `invalid_grant`, as in Entra ID. Use the test API for tokens with a second factor.
+
+**Test API.** With `test_mode.api_key` set, every request sends `Authorization: Bearer <api_key>`; without the key setting the paths are 404, and a wrong key gets 401. The server logs a warning at start when the API is on.
+
+| Endpoint | Does |
+|---|---|
+| `POST /test/reset` | Returns to the state of a fresh start: users, clients and service providers are exactly those in the configuration file, and every session, sign-in in progress, code, device code, refresh token, pending request, CIBA request, pushed authorization request, used DPoP proof and DPoP nonce is gone. The signing key stays, so tokens already issued still verify. Users without a fixed `id` get a new one. Answers 204, or 500 with nothing changed if the store can't be saved. |
+| `POST /test/keys/rotate` | Makes a new key the signing key and keeps the old one published as the previous key (see [Rotating the signing key](signing-keys.md#rotating-the-signing-key)). Answers 200 `{"current": "<kid>", "previous": "<kid>", "keys": {"RS256": {"current": "<kid>", "previous": "<kid>"}, ...}}` (`current` and `previous` are the RS256 key's; `keys` has every [enabled algorithm](signing-keys.md#signing-algorithms)), or 500 with nothing changed if the keys can't be saved. |
+| `POST /test/keys/retire` | Stops publishing the previous key of every algorithm that has one. Answers 200 `{"current": "<kid>"}`; when no algorithm has a previous key nothing changes. |
+| `GET /test/ciba?username=<name>` | With [CIBA](oidc.md#ciba) on: the user's requests that wait for an answer, newest first, as a JSON array of `{"auth_req_id", "client_id", "scope", "binding_message", "expires_at"}`. Unknown user: 404. |
+| `POST /test/ciba/approve` | With CIBA on: answers a request with Allow, as the user would on the account page, pings included, but without consent and without a session (no `sid`). JSON body: `auth_req_id` and optionally `amr` (default `["pwd"]`, or `["pwd", "otp"]` when the client, the user or `acr_values=mfa` needs a second factor). Answers 204; `amr` that does not meet that need, or bad JSON: 400 `invalid_request`; an unknown, expired or answered request: 404. |
+| `POST /test/ciba/deny` | With CIBA on: answers a request with Deny. JSON body: `auth_req_id`. Answers 204, or 404 as for approve. |
+| `POST /test/users/{username}/revoke-sessions` | Does what the administrator's **Revoke all sessions** does: ends every session of the user, each one notified like an administrator's revocation (a [logout token](oidc.md#back-channel-logout) to each client with a back-channel logout URI, a [SOAP LogoutRequest](saml.md#soap-single-logout) to each SAML provider with a SOAP logout URL; no front-channel logout), revokes every refresh token issued to the user for good under every profile, and removes the user's opaque access tokens. JWT access and ID tokens stay valid until they expire. The body is empty or `{}`. Answers 200 `{"id", "username", "sessions", "refresh_tokens", "access_tokens", "backchannel": {"confirmed": [], "unconfirmed": []}, "soap": {"confirmed": [], "unconfirmed": []}}`: the counts of what this call ended, and the client names and SAML entity IDs that confirmed or did not (arrays, never `null`). The configured admin is allowed. Unknown user: 404; a body with any member: 400. |
+| `POST /test/token` | Tokens for a configured client and user without signing in. JSON body: `client_id` and `username` (required), `scope` (default `openid`), `amr` (default `["pwd"]`; any of `pwd`, `otp`, `hwk`, `user`), `nonce`, `dpop_jkt` (a [DPoP](oidc.md#dpop) key's thumbprint: the access token is bound to that key, with `token_type` `DPoP`), `audience` (only with the [Auth0 profile](profiles.md#replacing-auth0): the API, as Auth0's `audience` parameter). The response is the token endpoint's, with a refresh token when `scope` includes `offline_access` (the default `openid` gives none); two factors in `amr` give `acr: "mfa"`. The client's `fault` applies. Unknown client or user: 404; disabled user, unknown `amr`, a `dpop_jkt` that is not 43 base64url characters, `audience` without the Auth0 profile or bad JSON: 400. |
+
+Creating, changing and deleting users through the test API is described under [Provisioning](provisioning.md). Setting `disabled` to `true` with `PATCH /test/users/{username}`, or `DELETE /test/users/{username}`, ends the user's sessions as the admin pages do: each client with a back-channel logout URI gets a logout token and each SAML provider with a SOAP logout URL a LogoutRequest, before the answer.
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $IDP_TEST_API_KEY" http://localhost:8080/test/reset
+curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: application/json" \
+  -d '{"client_id": "app", "username": "bob", "scope": "openid profile offline_access", "amr": ["pwd", "otp"]}' \
+  http://localhost:8080/test/token
+# CIBA without a browser: find alice's request and allow it
+ID=$(curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" "http://localhost:8080/test/ciba?username=alice" | jq -r '.[0].auth_req_id')
+curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: application/json" \
+  -d "{\"auth_req_id\": \"$ID\"}" http://localhost:8080/test/ciba/approve
+# Sign alice out everywhere and revoke her refresh tokens
+curl -s -X POST -H "Authorization: Bearer $IDP_TEST_API_KEY" http://localhost:8080/test/users/alice/revoke-sessions
+```
