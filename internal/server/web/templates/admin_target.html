@@ -28,6 +28,9 @@
         <div class="ma-input-wrap ma-select"><select class="ma-input" id="patch_style" name="patch_style">{{range .D.Styles}}<option value="{{.Value}}" {{if eq .Value $.D.T.PatchStyle}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
         <span class="ma-hint">Your SCIM server should accept both.</span></div>
     </div>
+    <div class="ma-field"><label class="ma-label" for="external_id">External ID</label>
+      <div class="ma-input-wrap ma-select"><select class="ma-input" id="external_id" name="external_id">{{range .D.ExternalIDs}}<option value="{{.Value}}" {{if eq .Value $.D.T.ExternalID}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+      <span class="ma-hint">What externalId carries. The mail nickname is the user's mail_nickname claim, else the username up to its @.</span></div>
     <div class="ma-field"><label class="ma-label" for="fault">Fault injection</label>
       <div class="ma-input-wrap ma-select"><select class="ma-input" id="fault" name="fault">{{range .D.Faults}}<option value="{{.Value}}" {{if eq .Value $.D.T.Fault}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
       <span class="ma-hint">Breaks authentication on purpose, to check that the app refuses unauthenticated requests.</span></div>

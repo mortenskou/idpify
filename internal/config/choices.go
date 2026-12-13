@@ -34,6 +34,7 @@ var (
 		aliases: []string{saml.EncAES256GCM, saml.EncAES128GCM, saml.EncAES256CBC, saml.EncAES128CBC}}
 	scimDeprovision = choice{field: "deprovision", accepted: []string{DeprovisionDisable, DeprovisionDelete}}
 	scimPatchStyles = choice{field: "patch_style", accepted: []string{PatchStandard, PatchEntra}}
+	scimExternalIDs = choice{field: "external_id", accepted: []string{ExternalIDMailNickname, ExternalIDObjectID}}
 	scimFaults      = choice{field: "fault", accepted: []string{SCIMWrongToken, SCIMNoToken}}
 	keyTransports   = choice{field: "key_transport", accepted: []string{"rsa-oaep-mgf1p", "rsa-oaep"},
 		aliases: []string{saml.KeyRSAOAEPMGF1P, saml.KeyRSAOAEP11}}

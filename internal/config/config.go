@@ -199,6 +199,9 @@ type ProvisioningSeed struct {
 	Deprovision string `json:"deprovision"`
 	// PatchStyle is "standard" (default) or "entra".
 	PatchStyle string `json:"patch_style"`
+	// ExternalID is what externalId carries: "mail_nickname" (default) or
+	// "object_id".
+	ExternalID string `json:"external_id"`
 	// Fault is "wrong_token" or "no_token".
 	Fault string `json:"fault"`
 }
@@ -213,8 +216,13 @@ const (
 	DeprovisionDelete  = "delete"
 	PatchStandard      = "standard"
 	PatchEntra         = "entra"
-	SCIMWrongToken     = "wrong_token"
-	SCIMNoToken        = "no_token"
+	// ExternalIDMailNickname sends the mail nickname as externalId, as
+	// Entra's default mapping does; ExternalIDObjectID the user ID (Entra's
+	// object ID under the Entra profile).
+	ExternalIDMailNickname = "mail_nickname"
+	ExternalIDObjectID     = "object_id"
+	SCIMWrongToken         = "wrong_token"
+	SCIMNoToken            = "no_token"
 )
 
 // ValidSCIMBaseURL is the rule for a provisioning target's base URL, in the
@@ -245,7 +253,7 @@ func (c *Config) checkProvisioning() error {
 			return fmt.Errorf("%s: base_url %q must be an absolute http or https URL without user info, query or fragment", entry, p.BaseURL)
 		}
 		p.BaseURL = strings.TrimRight(p.BaseURL, "/")
-		for _, err := range []error{scimDeprovision.check(entry, p.Deprovision), scimPatchStyles.check(entry, p.PatchStyle), scimFaults.check(entry, p.Fault)} {
+		for _, err := range []error{scimDeprovision.check(entry, p.Deprovision), scimPatchStyles.check(entry, p.PatchStyle), scimExternalIDs.check(entry, p.ExternalID), scimFaults.check(entry, p.Fault)} {
 			if err != nil {
 				return err
 			}

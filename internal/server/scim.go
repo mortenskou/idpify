@@ -470,18 +470,23 @@ func groupPath(id string) string { return "/Groups/" + url.PathEscape(id) }
 
 // scimPaths are the mapped attribute paths, in the order operations are
 // sent.
-var scimPaths = []string{"userName", "active", "displayName", "name.formatted", "name.givenName", "name.familyName", scimEmail, "externalId",
-	scimEntURN + ":employeeNumber", scimEntURN + ":department", scimEntURN + ":costCenter", scimEntURN + ":organization", scimEntURN + ":division"}
+var scimPaths = []string{"userName", "active", "displayName", "name.formatted", "name.givenName", "name.familyName", "title", scimEmail, "externalId",
+	scimEntURN + ":employeeNumber", scimEntURN + ":department", scimEntURN + ":costCenter", scimEntURN + ":organization", scimEntURN + ":division", scimManager}
+
+// scimManager is the enterprise extension's manager: a reference to the
+// manager's resource in the app, by its app-side ID.
+const scimManager = scimEntURN + ":manager"
 
 // scimEnterprise are the enterprise extension's attributes taken from
 // claims of the same name.
 var scimEnterprise = []string{"employeeNumber", "department", "costCenter", "organization", "division"}
 
 // scimValues maps a user to SCIM attribute paths, as Entra's default
-// mapping does; empty values, and claims that are not strings, are left
-// out.
-func (s *Server) scimValues(u *store.User) map[string]any {
-	m := map[string]any{"userName": u.Username, "active": !u.Disabled, "externalId": s.profileExternalID(u)}
+// mapping does, for target t; empty values, and claims that are not
+// strings, are left out. manager is the app-side ID of the user's manager
+// ("" for none).
+func (s *Server) scimValues(u *store.User, t *store.ProvisioningTarget, manager string) map[string]any {
+	m := map[string]any{"userName": u.Username, "active": !u.Disabled, "externalId": s.scimExternalID(u, t)}
 	set := func(path, v string) {
 		if v != "" {
 			m[path] = v
@@ -495,11 +500,52 @@ func (s *Server) scimValues(u *store.User) map[string]any {
 	set("name.formatted", u.Name)
 	set("name.givenName", claim("given_name"))
 	set("name.familyName", claim("family_name"))
+	set("title", claim("job_title"))
 	set(scimEmail, u.Email)
 	for _, a := range scimEnterprise {
 		set(scimEntURN+":"+a, claim(a))
 	}
+	set(scimManager, manager)
 	return m
+}
+
+// scimExternalID is the user's externalId as the target says: the mail
+// nickname (the mail_nickname claim, else the username up to its "@"), as
+// Entra's default mapping sends, or the user ID (Entra's object ID under
+// the Entra profile).
+func (s *Server) scimExternalID(u *store.User, t *store.ProvisioningTarget) string {
+	if t.ExternalID == config.ExternalIDObjectID {
+		return s.profileExternalID(u)
+	}
+	if v, _ := u.Claims["mail_nickname"].(string); v != "" {
+		return v
+	}
+	nick, _, _ := strings.Cut(u.Username, "@")
+	return nick
+}
+
+// values maps a user for this run's target, with the app-side ID of the
+// manager the user's manager claim names, when the app has that user.
+func (r *scimRun) values(u *store.User) map[string]any {
+	return r.s.scimValues(u, r.t, r.managerID(u))
+}
+
+// managerID is the app-side ID of the user the manager claim names (a
+// username), or "" when it names nobody, the user themself, or a user the
+// target has no record of.
+func (r *scimRun) managerID(u *store.User) string {
+	name, _ := u.Claims["manager"].(string)
+	if name == "" {
+		return ""
+	}
+	m, err := r.s.store.UserByUsername(name)
+	if err != nil || m.ID == u.ID {
+		return ""
+	}
+	if rec := r.rec.Users[m.ID]; rec != nil {
+		return rec.ID
+	}
+	return ""
 }
 
 // scimUserResource is the user resource to create, from the mapped values.
@@ -508,6 +554,8 @@ func scimUserResource(vals map[string]any) map[string]any {
 	name, ent := map[string]any{}, map[string]any{}
 	for path, v := range vals {
 		switch {
+		case path == scimManager:
+			ent["manager"] = map[string]any{"value": v}
 		case strings.HasPrefix(path, scimEntURN+":"):
 			ent[strings.TrimPrefix(path, scimEntURN+":")] = v
 		case path == scimEmail:
@@ -578,6 +626,41 @@ func (r *scimRun) reconcileUserAndGroups(userID string) {
 // differs for a recorded one, and deprovision one that was deleted or left
 // the scope. A disabled user without a record is never created.
 func (r *scimRun) reconcileUser(userID string) {
+	before := r.rec.Users[userID]
+	r.reconcileUserOnly(userID)
+	after := r.rec.Users[userID]
+	if (before == nil) != (after == nil) || (before != nil && before.ID != after.ID) {
+		r.updateReports(userID, before)
+	}
+}
+
+// updateReports sends the manager reference again to the provisioned
+// users whose manager claim names this user, after the user's record at
+// the app appeared, changed or went away. before is the user's record
+// before the change, which names a deleted user.
+func (r *scimRun) updateReports(userID string, before *store.ProvisionedUser) {
+	name := ""
+	if u, err := r.s.store.User(userID); err == nil {
+		name = u.Username
+	} else if before != nil {
+		name, _ = before.Sent["userName"].(string)
+	}
+	if name == "" {
+		return
+	}
+	for _, v := range r.s.store.Users() {
+		if m, _ := v.Claims["manager"].(string); m != name || v.ID == userID {
+			continue
+		}
+		if rec := r.rec.Users[v.ID]; rec != nil && r.inScope(v) {
+			r.updateUser(v, rec)
+		}
+	}
+}
+
+// reconcileUserOnly is reconcileUser without the update of the user's
+// reports.
+func (r *scimRun) reconcileUserOnly(userID string) {
 	u, err := r.s.store.User(userID)
 	gone := err != nil
 	rec := r.rec.Users[userID]
@@ -599,7 +682,7 @@ func (r *scimRun) reconcileUser(userID string) {
 // last sent. A 404 means the app lost the user: the record is forgotten and
 // the user provisioned again.
 func (r *scimRun) updateUser(u *store.User, rec *store.ProvisionedUser) {
-	want := r.s.scimValues(u)
+	want := r.values(u)
 	ops := diffOps(rec.Sent, want)
 	if len(ops) == 0 {
 		return
@@ -681,7 +764,7 @@ func (r *scimRun) deprovisionUser(userID string, rec *store.ProvisionedUser, gon
 // createUser provisions a user the target has no record of: a lookup by
 // userName, then a POST, or adoption of the user the app already has.
 func (r *scimRun) createUser(u *store.User) {
-	want := r.s.scimValues(u)
+	want := r.values(u)
 	id, found, ok := r.lookup("/Users", "userName", u.Username, nil)
 	if !ok {
 		return
@@ -732,6 +815,10 @@ func (r *scimRun) patchBody(ops []scimOp) map[string]any {
 	out := []map[string]any{}
 	for _, o := range ops {
 		op, value := o.op, o.value
+		if o.path == scimManager {
+			out = append(out, r.managerOp(o, entra))
+			continue
+		}
 		if entra {
 			if op == "replace" && o.added {
 				op = "add"
@@ -751,6 +838,25 @@ func (r *scimRun) patchBody(ops []scimOp) map[string]any {
 		out = append(out, m)
 	}
 	return map[string]any{"schemas": []string{scimPatchOpURN}, "Operations": out}
+}
+
+// managerOp is the operation for the manager reference. Standard style
+// replaces the enterprise path with {"value": id}; Entra's style says Add
+// with the short path "manager" and a list holding $ref (the app's own
+// Users URL for the ID) and value, as Entra does. A removal is "remove"
+// ("Remove", path "manager", in Entra's style).
+func (r *scimRun) managerOp(o scimOp, entra bool) map[string]any {
+	switch {
+	case o.op == "remove" && entra:
+		return map[string]any{"op": "Remove", "path": "manager"}
+	case o.op == "remove":
+		return map[string]any{"op": "remove", "path": scimManager}
+	case entra:
+		id := fmt.Sprint(o.value)
+		return map[string]any{"op": "Add", "path": "manager",
+			"value": []map[string]any{{"$ref": strings.TrimSuffix(r.t.BaseURL, "/") + userPath(id), "value": id}}}
+	}
+	return map[string]any{"op": "replace", "path": scimManager, "value": map[string]any{"value": o.value}}
 }
 
 // ---- groups ----

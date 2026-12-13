@@ -240,6 +240,7 @@ func TestAdminProvisioningFormValuesLoad(t *testing.T) {
 	}
 	add("deprovision", deprovisionOptions)
 	add("patch_style", patchStyleOptions)
+	add("external_id", externalIDOptions)
 	add("fault", scimFaultOptions)
 	if _, err := config.Load(writeTestConfig(t, `{"admin": {"username": "admin", "password": "pw"}, "provisioning": [`+strings.Join(entries, ",")+`]}`)); err != nil {
 		t.Fatal(err)
