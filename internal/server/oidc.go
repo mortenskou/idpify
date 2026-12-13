@@ -569,7 +569,7 @@ func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Reque
 			s.oidcErrorRedirect(w, r, p, "server_error", "the client or the user no longer exists")
 			return
 		}
-		resp, oerr := s.buildTokens(c, u, p.Scope, p.Nonce, sess.Handle, sess.AuthTime, sess.AMR, tokenOpts{code: code, noAccessToken: !rt.token, lineage: lin, audience: p.Audience, org: p.Org})
+		resp, oerr := s.buildTokens(c, u, p.Scope, p.Nonce, sess.Handle, sess.AuthTime, sess.AMR, tokenOpts{code: code, noAccessToken: !rt.token, lineage: lin, audience: p.Audience, org: p.Org, front: true})
 		if oerr != nil {
 			s.oidcErrorRedirect(w, r, p, oerr.code, oerr.desc)
 			return
@@ -987,6 +987,9 @@ type tokenOpts struct {
 	// spaExpires is the fixed expiry of a single-page app's refresh tokens
 	// (refreshGrant.SPAExpires); zero for none.
 	spaExpires time.Time
+	// front says the tokens are returned by the authorization endpoint
+	// (implicit and hybrid responses), in the redirect URL.
+	front bool
 }
 
 // buildTokens makes the token response for every grant and for the
@@ -1151,6 +1154,7 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 	// No ID token for an on-behalf-of grant, as in Entra's answer.
 	if u != nil && !o.exchange && slices.Contains(strings.Fields(scope), "openid") {
 		claims := userClaims(u, scope)
+		emptyGroups(c, u, scope, claims)
 		maps.Copy(claims, map[string]any{
 			"iss": iss, "sub": sub, "azp": c.ID, "iat": iat.Unix(), "exp": idExp.Unix(),
 			"auth_time": authTime.Unix(), "amr": amr, "acr": acrFor(amr),
@@ -1176,7 +1180,7 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 				claims["nonce"] = nonce
 			}
 		}
-		idCtx := claimCtx{kind: claimsIDToken, user: u, client: c, scope: scope, lineage: lin, grant: o.grant, org: o.org}
+		idCtx := claimCtx{kind: claimsIDToken, user: u, client: c, scope: scope, lineage: lin, grant: o.grant, org: o.org, front: o.front}
 		s.profileClaims(idCtx, claims)
 		s.profileFault(idCtx, claims)
 		idToken, err := sign(algOr(c.IDTokenAlg), claims, "JWT")
@@ -1227,6 +1231,20 @@ func userClaims(u *store.User, scope string) map[string]any {
 	maps.Copy(m, u.Claims)
 	maps.Copy(m, standardClaims(u, scope))
 	return m
+}
+
+// emptyGroups adds "groups": [] for a user without groups when the client
+// asks for it (EmptyGroups) and scope would carry the claim.
+func emptyGroups(c *store.Client, u *store.User, scope string, m map[string]any) {
+	if c == nil || !c.EmptyGroups || len(u.Groups) > 0 {
+		return
+	}
+	if _, ok := m["groups"]; ok {
+		return
+	}
+	if sc := strings.Fields(scope); slices.Contains(sc, "groups") || slices.Contains(sc, "profile") {
+		m["groups"] = []string{}
+	}
 }
 
 // standardClaims returns the user's claims that scope allows: name and
@@ -1366,6 +1384,7 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 	if cid, _ := claims["client_id"].(string); cid != "" {
 		ctx.client, _ = s.store.Client(cid)
 	}
+	emptyGroups(ctx.client, u, scope, out)
 	s.profileClaims(ctx, out)
 	s.profileFault(ctx, out)
 	writeJSON(w, 200, out)

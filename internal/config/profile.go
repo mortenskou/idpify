@@ -22,6 +22,7 @@ var Profiles = []string{ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, 
 // ProfileFaults are the client faults that only one profile has, by
 // profile. A client in the file may name one only with that profile.
 var ProfileFaults = map[string][]string{
+	ProfileEntra:    {"entra_groups_overage"},
 	ProfileCognito:  {"cognito_wrong_token_use"},
 	ProfileOkta:     {"okta_scp_string", "okta_missing_groups"},
 	ProfileAuth0:    {"auth0_missing_audience", "auth0_missing_permission", "auth0_wrong_org"},

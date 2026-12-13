@@ -356,6 +356,9 @@ type ClientSeed struct {
 	// AllowAnyOrigin lets every origin except "null" call this client's
 	// CORS endpoints; for quick local tests.
 	AllowAnyOrigin bool `json:"allow_any_origin"`
+	// EmptyGroups sends "groups": [] for a user without groups wherever the
+	// scope would carry the claim, instead of leaving it out.
+	EmptyGroups bool `json:"empty_groups"`
 	// BackchannelTokenDeliveryMode is the client's CIBA delivery mode:
 	// "poll" (the default) or "ping", which needs
 	// BackchannelClientNotificationEndpoint. BackchannelUserCodeParameter

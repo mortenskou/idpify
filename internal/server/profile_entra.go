@@ -29,6 +29,7 @@ var entraProfile = profile{
 	// The SCIM externalId is the oid, so an app can join a provisioned
 	// user to the tokens it gets.
 	externalID: func(s *Server, u *store.User) string { return objectID(s.cfg.EntraTenantID(), u.ID) },
+	faults:     []option{{faultEntraGroupsOverage, "Entra: groups overage (a Graph pointer instead of the groups)"}},
 	// Entra has neither RFC 8693 token exchange nor CIBA, and no DPoP.
 	// Its discovery lists no grant types, and it has no introspection,
 	// revocation, registration or PAR endpoints.
@@ -73,6 +74,49 @@ func entraClaims(s *Server, c claimCtx, m map[string]any) {
 	if c.kind == claimsAccessToken && c.api != nil {
 		m["scp"], m["azp"] = c.scope, c.client.ID
 	}
+	if c.kind == claimsIDToken {
+		entraGroupsOverage(s, c, m)
+	}
+}
+
+// Entra's group limits: above them a token or assertion carries a pointer
+// to Microsoft Graph instead of the groups.
+const (
+	entraJWTGroupLimit   = 200 // tokens from the token endpoint
+	entraFrontGroupLimit = 5   // tokens in the redirect URL (implicit, hybrid)
+	entraSAMLGroupLimit  = 150
+)
+
+// entraGraphURL is the getMemberObjects URL Entra puts in its overage
+// pointers: Azure AD Graph, with the tenant ID and the object ID.
+func entraGraphURL(s *Server, u *store.User) string {
+	t := s.cfg.EntraTenantID()
+	return "https://graph.windows.net/" + t + "/users/" + objectID(t, u.ID) + "/getMemberObjects"
+}
+
+// entraGroupsOverage replaces an ID token's groups with Entra's overage
+// form when the user has more groups than the limit, or the client has the
+// entra_groups_overage fault: hasgroups in the redirect URL, else
+// _claim_names and _claim_sources.
+func entraGroupsOverage(s *Server, c claimCtx, m map[string]any) {
+	g, ok := m["groups"].([]string)
+	if !ok || len(g) == 0 {
+		return
+	}
+	limit := entraJWTGroupLimit
+	if c.front {
+		limit = entraFrontGroupLimit
+	}
+	if len(g) <= limit && (c.client == nil || c.client.Fault != faultEntraGroupsOverage) {
+		return
+	}
+	delete(m, "groups")
+	if c.front {
+		m["hasgroups"] = true
+		return
+	}
+	m["_claim_names"] = map[string]any{"groups": "src1"}
+	m["_claim_sources"] = map[string]any{"src1": map[string]any{"endpoint": entraGraphURL(s, c.user)}}
 }
 
 // entraRoutes are the Entra-shaped aliases. The paths are literal so that
@@ -137,6 +181,10 @@ func (s *Server) handleUserRealm(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// faultEntraGroupsOverage gives every user with groups Entra's overage
+// form of the groups claim.
+const faultEntraGroupsOverage = "entra_groups_overage"
+
 // Entra ID's claim URIs for SAML attributes.
 const (
 	entraObjectID    = "http://schemas.microsoft.com/identity/claims/objectidentifier"
@@ -146,6 +194,7 @@ const (
 	entraDisplayName = "http://schemas.microsoft.com/identity/claims/displayname"
 	entraGroups      = "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups"
 	entraRole        = "http://schemas.microsoft.com/ws/2008/06/identity/claims/role"
+	entraGroupsLink  = "http://schemas.microsoft.com/claims/groups.link"
 )
 
 // entraSAMLAttrs returns the user's attributes under Entra's claim URIs.
@@ -163,7 +212,10 @@ func entraSAMLAttrs(s *Server, u *store.User) []saml.Attribute {
 	if u.Name != "" {
 		attrs = append(attrs, saml.Attribute{Name: entraDisplayName, Values: []string{u.Name}})
 	}
-	if len(u.Groups) > 0 {
+	switch {
+	case len(u.Groups) > entraSAMLGroupLimit:
+		attrs = append(attrs, saml.Attribute{Name: entraGroupsLink, Values: []string{entraGraphURL(s, u)}})
+	case len(u.Groups) > 0:
 		attrs = append(attrs, saml.Attribute{Name: entraGroups, Values: u.Groups})
 	}
 	var roles []string
