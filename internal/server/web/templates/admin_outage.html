@@ -1,0 +1,36 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <nav class="ma-crumbs" aria-label="Breadcrumb"><a href="/admin/outages">Outages</a>{{icon "chevronRight" 14}}<span aria-current="page">{{.Title}}</span></nav>
+  <h1 class="ma-page-title">{{.Title}}</h1>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="app-grid app-grid--form">
+<form method="post" class="ma-card" action="/admin/outages/new">
+  <div class="ma-card-body app-stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <fieldset class="ma-field app-fieldset"><legend class="ma-label">Endpoints</legend>
+      <div class="app-two">{{range .D.Roles}}{{template "check" dict "Name" "endpoints" "Value" .Value "Checked" ($.D.RoleOn .Value) "Label" .Label}}{{end}}</div>
+      <span class="ma-hint">Each also covers the emulation profile's paths for the same endpoint. Sign-in, the admin pages and the test API are never affected.</span>
+    </fieldset>
+    <div class="ma-field"><label class="ma-label" for="mode">Mode</label>
+      <div class="ma-input-wrap ma-select"><select class="ma-input" id="mode" name="mode" data-outage-mode>{{range .D.Modes}}<option value="{{.Value}}" {{if eq .Value $.D.O.Mode}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+      <span class="ma-hint">Slow answer: the normal answer, late. Error status: a 5xx answer; the request is not handled. Connection dropped: closed with no answer. No answer: nothing until the app gives up, at most 5 minutes. Cut-off answer: the request is handled, and only the first half of the answer is sent.</span></div>
+    <div class="ma-field" data-outage-for="delay"><label class="ma-label" for="delay_ms">Delay (ms)</label><input class="ma-input" type="number" id="delay_ms" name="delay_ms" min="1" max="120000" value="{{.D.DelayMS}}" placeholder="2000"><span class="ma-hint">From 1 to 120000 (two minutes).</span></div>
+    <div class="app-two" data-outage-for="status">
+      <div class="ma-field"><label class="ma-label" for="status">Status</label>
+        <div class="ma-input-wrap ma-select"><select class="ma-input" id="status" name="status">{{range .D.Statuses}}<option value="{{.}}" {{if eq . $.D.O.Status}}selected{{end}}>{{.}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+        <span class="ma-hint">503 answers <code>temporarily_unavailable</code>, the others <code>server_error</code>.</span></div>
+      <div class="ma-field"><label class="ma-label" for="retry_after">Retry-After (seconds)</label><input class="ma-input" type="number" id="retry_after" name="retry_after" min="0" max="86400" value="{{.D.RetryAfter}}"><span class="ma-hint">Optional.</span></div>
+    </div>
+    <div class="app-two">
+      <div class="ma-field"><label class="ma-label" for="client_id">Client</label>
+        <div class="ma-input-wrap ma-select"><select class="ma-input" id="client_id" name="client_id"><option value="">All clients</option>{{range .D.Clients}}<option value="{{.Value}}" {{if eq .Value $.D.O.ClientID}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+        <span class="ma-hint">Only requests that name this client. Discovery, key sets and metadata name none.</span></div>
+      <div class="ma-field"><label class="ma-label" for="count">Requests</label><input class="ma-input" type="number" id="count" name="count" min="1" value="{{.D.Count}}"><span class="ma-hint">The outage ends after this many. Leave empty to keep it until you end it.</span></div>
+    </div>
+  </div>
+  <div class="ma-card-footer"><a class="ma-btn ma-btn--ghost" href="/admin/outages">Cancel</a><button class="ma-btn ma-btn--primary">Add outage</button></div>
+</form>
+</div>
+{{end}}

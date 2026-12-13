@@ -134,6 +134,12 @@ type Server struct {
 	// to reproduce a race; all nil outside tests. hookMu guards them.
 	hookMu sync.Mutex
 	hooks  testHooks
+	// outages are the outages in effect (outage.go).
+	outages outageList
+	// stopping is closed when the server begins to stop (Stopping), so
+	// requests an outage holds back end.
+	stopping     chan struct{}
+	stoppingOnce sync.Once
 
 	handler http.Handler
 }
@@ -241,7 +247,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 		sessions: newCache[*Session](), flows: newCache[*Flow](), pending: newCache[*Pending](),
 		codes: newCache[*codeGrant](), refresh: newCache[*refreshGrant](), logouts: newCache[*logoutState](),
 		devices: newCache[*deviceGrant](), userCodes: newCache[string](), ciba: newCache[*cibaRequest](), cibaIDs: newCache[string](), assertions: newCache[struct{}](), pushed: newCache[*pushedRequest](), dpopJTIs: newCache[struct{}](), dpopNonces: newCache[struct{}](), opaque: newCache[*opaqueGrant](), toolkitMFA: newCache[*toolkitPending](), now: time.Now,
-		scimLog: newSCIMLog(), done: make(chan struct{}),
+		scimLog: newSCIMLog(), done: make(chan struct{}), stopping: make(chan struct{}),
 	}
 	if prof.crossSiteSession && !cfg.Secure() {
 		log.Info("the session cookie is SameSite=Lax because the issuer is http: " + crossSiteNote + ", as SameSite=None cookies must be Secure")
@@ -269,6 +275,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	if s.handler, err = s.routes(); err != nil {
 		return nil, err
 	}
+	s.resetOutages()
 	go s.janitor()
 	return s, nil
 }
@@ -276,12 +283,18 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 // Close stops the server's background work and saves the sessions file
 // one last time. Call it after the HTTP server has shut down.
 func (s *Server) Close() {
+	s.Stopping()
 	s.closeOnce.Do(func() {
 		close(s.done)
 		s.saveSessions()
 		s.bclTransport.CloseIdleConnections()
 	})
 }
+
+// Stopping ends the requests outages hold back (delay and hang), so the
+// HTTP server's graceful shutdown need not wait for them. Call it before
+// shutting the HTTP server down; Close calls it too.
+func (s *Server) Stopping() { s.stoppingOnce.Do(func() { close(s.stopping) }) }
 
 // Handler returns the root HTTP handler.
 func (s *Server) Handler() http.Handler { return s.handler }
@@ -403,7 +416,7 @@ func (s *Server) rootMux() *http.ServeMux {
 	s.deviceRoutes(mux)
 	s.cibaRoutes(mux)
 	// SAML 2.0
-	mux.HandleFunc("GET /saml/metadata", s.handleSAMLMetadata)
+	mux.HandleFunc("GET /saml/metadata", s.outageWrap("saml_metadata", s.handleSAMLMetadata))
 	mux.HandleFunc("/saml/sso", s.handleSAMLSSO)
 	mux.HandleFunc("GET /saml/resume", s.handleSAMLResume)
 	mux.HandleFunc("GET /saml/idp-init", s.handleSAMLIdPInit)
@@ -447,6 +460,11 @@ func (s *Server) rootMux() *http.ServeMux {
 	mux.HandleFunc("GET /admin/sps/{key}", a(s.handleAdminSPForm))
 	mux.HandleFunc("POST /admin/sps/{key}", a(s.handleAdminSPSave))
 	mux.HandleFunc("POST /admin/sps/{key}/delete", a(s.handleAdminSPDelete))
+	mux.HandleFunc("GET /admin/outages", a(s.handleAdminOutages))
+	mux.HandleFunc("GET /admin/outages/new", a(s.handleAdminOutageForm))
+	mux.HandleFunc("POST /admin/outages/new", a(s.handleAdminOutageAdd))
+	mux.HandleFunc("POST /admin/outages/{id}/end", a(s.handleAdminOutageEnd))
+	mux.HandleFunc("POST /admin/outages/end-all", a(s.handleAdminOutagesEndAll))
 	mux.HandleFunc("GET /admin/provisioning", a(s.handleAdminTargets))
 	mux.HandleFunc("GET /admin/provisioning/new", a(s.handleAdminTargetForm))
 	mux.HandleFunc("POST /admin/provisioning/new", a(s.handleAdminTargetSave))
@@ -511,6 +529,11 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		sw := &statusWriter{ResponseWriter: w, status: 200}
 		defer func() {
 			if rec := recover(); rec != nil {
+				if rec == http.ErrAbortHandler {
+					// A deliberate abort (an outage's drop): net/http
+					// closes the connection without an answer.
+					panic(rec)
+				}
 				s.log.Error("panic", "err", rec, "path", r.URL.Path)
 				http.Error(sw, "internal error", http.StatusInternalServerError)
 			}
@@ -684,11 +707,13 @@ type page struct {
 }
 
 var funcs = template.FuncMap{
-	"icon":    icon,
-	"dict":    dict,
-	"initial": initial,
-	"join":    strings.Join,
-	"lines":   func(v []string) string { return strings.Join(v, "\n") },
+	"icon":       icon,
+	"dict":       dict,
+	"initial":    initial,
+	"join":       strings.Join,
+	"lines":      func(v []string) string { return strings.Join(v, "\n") },
+	"outageRole": func(r string) string { return outageRoleLabels[r] },
+	"outageMode": func(m string) string { return outageModeLabels[m] },
 	"fmtTime": func(t time.Time) string {
 		if t.IsZero() {
 			return "—"

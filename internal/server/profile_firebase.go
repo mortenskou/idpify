@@ -71,7 +71,7 @@ const faultFirebaseWrongProject = "firebase_wrong_project"
 // of the CORS table) answers none.
 func firebaseRoutes(s *Server) []route {
 	return append([]route{
-		{"GET " + firebaseCertMapPath, s.handleCertMap, ""},
+		{"GET " + firebaseCertMapPath, s.outageWrap("jwks", s.handleCertMap), ""},
 		{"GET " + firebaseJWKSPath, s.handleLongJWKS, "/jwks"},
 		{"GET /" + s.cfg.Firebase().ProjectID + "/.well-known/openid-configuration", s.firebaseDiscovery, "/.well-known/openid-configuration"},
 	}, s.toolkitRoutes()...)

@@ -1,0 +1,30 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <h1 class="ma-page-title">Outages</h1>
+  <p class="ma-page-desc">Make endpoints slow or unavailable on purpose, to test how your apps cope with a provider that is down. Kept in memory: a restart or a test API reset brings back only the outages in the configuration file.</p>
+</div><div class="ma-page-actions">
+  {{if .D.Outages}}<form method="post" action="/admin/outages/end-all"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--secondary">End all</button></form>{{end}}
+  <a class="ma-btn ma-btn--primary" href="/admin/outages/new">{{icon "plus" 18}}Add outage</a>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="ma-table-wrap">
+{{if .D.Outages}}
+<div class="ma-table-scroll"><table class="ma-table">
+<thead><tr><th scope="col">Endpoints</th><th scope="col">Mode</th><th scope="col">Client</th><th scope="col" class="ma-num">Requests left</th><th scope="col"><span class="ma-sr">Actions</span></th></tr></thead>
+<tbody>
+{{range .D.Outages}}
+<tr>
+  <td><div class="ma-cell-primary">{{range $i, $e := .Endpoints}}{{if $i}}, {{end}}{{outageRole $e}}{{end}}</div><div class="ma-cell-mono">{{.ID}}</div>{{if .Configured}}<div class="ma-cell-secondary">From the configuration file</div>{{end}}</td>
+  <td><span class="ma-badge ma-badge--warning"><span class="ma-badge-dot"></span>{{outageMode .Mode}}</span><div class="ma-cell-secondary">{{if eq .Mode "delay"}}{{.DelayMS}} ms{{else if eq .Mode "status"}}HTTP {{.Status}}{{with .RetryAfter}}, Retry-After {{.}} s{{end}}{{else if eq .Mode "hang"}}Up to 5 minutes{{else if eq .Mode "garbage"}}Handled, half the body sent{{else}}Closed with no answer{{end}}</div></td>
+  <td>{{if .ClientID}}<span class="ma-cell-mono">{{.ClientID}}</span>{{else}}<span class="app-muted">All clients</span>{{end}}</td>
+  <td class="ma-num">{{if lt .Remaining 0}}<span class="app-muted">Until ended</span>{{else}}{{.Remaining}}{{end}}</td>
+  <td class="ma-num"><form method="post" action="/admin/outages/{{.ID}}/end"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="ma-btn ma-btn--ghost ma-btn--sm">End</button></form></td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{else}}
+<div class="ma-empty"><span class="ma-empty-icon">{{icon "alert" 24}}</span><h2 class="ma-empty-title">No outages</h2><p class="ma-empty-desc">Every endpoint answers normally. Add an outage to make discovery, the key set, the token endpoint or another endpoint slow, answer 5xx, drop the connection or send a cut-off answer.</p><div class="ma-empty-action"><a class="ma-btn ma-btn--secondary" href="/admin/outages/new">Add outage</a></div></div>
+{{end}}
+</div>
+{{end}}

@@ -82,6 +82,7 @@ func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request, se
 	iss := s.cfg.Issuer
 	d := map[string]any{
 		"Users": len(s.store.Users()), "Clients": len(s.store.Clients()), "SPs": len(s.store.SPs()), "Sessions": n,
+		"Outages": len(s.listOutages()),
 		"OIDC": []option{
 			{iss + "/.well-known/openid-configuration", "Discovery"},
 			{s.oidcIssuer, "Issuer"},

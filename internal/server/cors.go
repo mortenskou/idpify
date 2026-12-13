@@ -60,6 +60,11 @@ func (s *Server) handleCORS(mux *http.ServeMux, root, path string, h http.Handle
 	if !ok {
 		return fmt.Errorf("%q is not an endpoint that answers CORS", root)
 	}
+	role, ok := rootRoles[root]
+	if !ok {
+		return fmt.Errorf("%q has no outage role", root)
+	}
+	h = s.outageWrap(role, h)
 	for _, m := range ep.methods {
 		mux.HandleFunc(m+" "+path, s.corsWrap(ep, h))
 	}
