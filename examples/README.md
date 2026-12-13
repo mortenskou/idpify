@@ -69,7 +69,7 @@ Small, complete examples of running IdPify by hand and in pipelines. Each folder
 
 ## Conventions
 
-- **Version.** The examples name IdPify `1.0.0`: the image `ghcr.io/mortenskou/idpify:1.0.0` and the release archives `idpify_1.0.0_<os>_<arch>.tar.gz`. Pin a version in your own setup too, never `latest`.
+- **Version.** The examples name IdPify `1.1.0`: the image `ghcr.io/mortenskou/idpify:1.1.0` and the release archives `idpify_1.1.0_<os>_<arch>.tar.gz`. Pin a version in your own setup too, never `latest`.
 - **Files.** `config.json` is the IdPify configuration. `example.env` holds test values for the settings the configuration takes from the environment (`${NAME}`). They start with `test-only-`: use your CI system's secret variables instead. `run.sh` runs the example from any folder and exits with an error when the expected result does not occur.
 - **Ports.** IdPify listens on `8080`, bound to `127.0.0.1`. Set `IDP_PORT` to use another port; the examples' configurations take it from there.
 - **Secrets.** Admin passwords, client secrets, the test API key, provisioning tokens and signing keys come from environment variables. Signing and TLS keys are made when the example runs and never committed. Test users' passwords are test data.

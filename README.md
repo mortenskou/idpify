@@ -233,6 +233,7 @@ The details are in [`docs`](docs/), one page per topic:
 - [Running in CI](docs/ci.md): a reproducible setup, service containers, HTTPS in CI and testing tips.
 - [Features, endpoints and standards](docs/reference.md): the full feature list (including the admin UI), every root endpoint, and the specifications IdPify implements.
 - [Versions and upgrades](docs/versioning.md): what a version number promises, what counts as a breaking change, pre-releases.
+- [Changelog](CHANGELOG.md): what changed in each release.
 - [Known limitations](docs/limitations.md): what IdPify does not do.
 - [Troubleshooting](docs/troubleshooting.md): common errors and what to do about them.
 - [Development](docs/development.md): the project layout, how SAML signing works without an XML library, adding an emulation profile, and the tests.

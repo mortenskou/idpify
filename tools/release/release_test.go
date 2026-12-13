@@ -230,7 +230,7 @@ func TestBuildArchives(t *testing.T) {
 			want = dir + "/" + exe
 		}
 		got := archiveFiles(t, filepath.Join(out, archiveName(tg)), want, bin)
-		wantNames := []string{dir + "/" + exe, dir + "/LICENSE", dir + "/README.md", dir + "/config.example.json"}
+		wantNames := []string{dir + "/" + exe, dir + "/LICENSE", dir + "/README.md", dir + "/CHANGELOG.md", dir + "/config.example.json"}
 		for _, page := range docPages(t) {
 			wantNames = append(wantNames, dir+"/docs/"+page)
 		}
@@ -278,6 +278,9 @@ func TestBuildArchivesCarryDocs(t *testing.T) {
 			if !packed[dir+"/docs/"+page] {
 				t.Errorf("%s: docs/%s missing", archiveName(tg), page)
 			}
+		}
+		if !packed[dir+"/CHANGELOG.md"] {
+			t.Errorf("%s: CHANGELOG.md missing", archiveName(tg))
 		}
 		readme, err := os.ReadFile(filepath.Join(extracted, "README.md"))
 		if err != nil {

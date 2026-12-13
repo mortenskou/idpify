@@ -1,0 +1,47 @@
+# Changelog
+
+What changed in each IdPify release, newest first. IdPify follows semantic versioning from 1.0.0: what counts as a breaking change is in [Versions and upgrades](https://idpify.net/docs/versioning). Each release's files, checksums and container images are on the [releases page](https://github.com/mortenskou/idpify/releases).
+
+## [1.1.0] - 2026-12-14
+
+IdPify 1.1.0 adds outages, so you can test how your app copes with a provider that is slow or down, and follows Entra ID more closely for large group memberships and SCIM provisioning.
+
+### Added
+
+- **Outages:** make discovery, the key set, the token, userinfo, introspection, revocation, PAR or device authorization endpoint, or the SAML metadata, slow (`delay`), answer 500 to 504 (`status`, with an optional `Retry-After`), drop the connection (`drop`), never answer (`hang`, at most 5 minutes) or send a cut-off answer (`garbage`). An outage covers the emulation profile's paths for the same endpoint, can be limited to one client and to a number of requests, and is started through the test API (`/test/outages`), an **Outages** page in the admin UI, or `outages` in the configuration file. See [Security testing with faults](https://idpify.net/docs/faults).
+- **Entra ID groups overage:** under the Entra profile, a user in more than 200 groups gets Entra's `_claim_names` and `_claim_sources` pointer to Microsoft Graph in the ID token instead of `groups`; more than 5 groups in a token returned by the authorization endpoint gives `hasgroups: true`, and more than 150 in a SAML assertion gives the `groups.link` attribute. The new Entra fault `entra_groups_overage` gives the overage form for any user with groups. See [Replacing Entra ID](https://idpify.net/docs/profiles).
+- **`empty_groups`**, a client setting: users without groups get `"groups": []` instead of no claim, to test that an app handles both.
+- **SCIM:** users are sent with `title` (from the `job_title` claim) and the enterprise `manager` (from a `manager` claim naming the manager's username, as a reference to the manager's resource in the app once the manager is there), as in Entra's default mapping. A new target setting, `external_id`, chooses what `externalId` carries. See [Provisioning (SCIM)](https://idpify.net/docs/provisioning).
+- This changelog. It is packed in the release archives, and a release without hand-written notes shows its section as the release notes.
+
+### Changed
+
+- **SCIM `externalId` is the mail nickname by default,** as in Entra's default mapping: the user's `mail_nickname` claim, else the username up to its `@`. It was the user ID (Entra's object ID under the Entra profile); set `"external_id": "object_id"` on a target to keep that. Users already provisioned get one PATCH replacing `externalId` on their next change.
+- Under the Entra profile, the overage rules above apply to existing users with that many groups, as they do in Entra.
+
+### Fixed
+
+- On phones, the admin UI's top navigation keeps the current page's item in view.
+
+## [1.0.1] - 2026-12-13
+
+A patch release for Windows users of the release archives.
+
+### Fixed
+
+- **A double-clicked `idpify.exe` no longer vanishes.** Started from Explorer, IdPify runs in a console window of its own, which Windows closed as soon as IdPify stopped, so an error such as a missing `config.json` was never seen. Now the window stays open with the message until you press Enter. Started from a terminal, in scripts and CI, and on Linux and macOS, nothing changes.
+
+### Documentation
+
+- The README shows how to check, unpack and start the Windows binary in PowerShell, and how to start any release binary with `config.example.json`.
+- Windows SmartScreen and macOS warn about the unsigned release binaries; the README and [Troubleshooting](https://idpify.net/docs/troubleshooting) explain how to allow them after checking the checksum.
+
+## [1.0.0] - 2026-12-13
+
+The first stable release: an identity provider for testing, CI and development, in one Go binary or container image with no third-party dependencies, set up by one JSON file.
+
+- **OpenID Connect and OAuth 2.0:** authorization code with PKCE, implicit and hybrid flows, PAR and signed requests, DPoP, the device flow, CIBA, token exchange (including Entra's on-behalf-of), refresh tokens, introspection, revocation, dynamic client registration, and front- and back-channel logout.
+- **SAML 2.0:** SP- and IdP-initiated sign-in over Redirect and POST, signed and encrypted assertions, and Single Logout over the front channel and SOAP.
+- **Sign-in like the real thing:** passwords, TOTP and passkeys, MFA per user, app or request, step-up and consent.
+- **Emulation profiles** for Microsoft Entra ID, Amazon Cognito, Okta, Auth0, Google and Firebase.
+- **Fault injection** for tokens and SAML responses, **SCIM 2.0 provisioning**, a **test API** for CI, and an **admin UI**.

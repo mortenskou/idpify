@@ -75,12 +75,12 @@ Every relative link in the README, the pages under `docs/`, the examples' README
 - **THEN** it fails naming both broken links, and not the one in the code block
 
 ### Requirement: Archives carry the documentation
-Every release archive SHALL hold the pages under `docs/` in a `docs` folder next to `README.md`, so that the README's links to them work in an unpacked archive. A build from a source tree without documentation pages MUST fail before any archive is written.
+Every release archive SHALL hold the pages under `docs/` in a `docs` folder next to `README.md`, and `CHANGELOG.md` next to `README.md`, so that the README's links to them work in an unpacked archive. A build from a source tree without documentation pages MUST fail before any archive is written.
 
 #### Scenario: Documentation packed
 - **GIVEN** the tag `v1.2.3` and the repository
 - **WHEN** a release build runs
-- **THEN** each archive holds every `docs/*.md` page under `docs/`, and every `docs/` link in the packed README names a packed page
+- **THEN** each archive holds every `docs/*.md` page under `docs/` and `CHANGELOG.md`, and every `docs/` link in the packed README names a packed page
 
 #### Scenario: Documentation missing
 - **GIVEN** a source tree without a `docs` folder
@@ -181,17 +181,22 @@ The release workflow MUST NOT restore a build or module cache: its `setup-go` st
 - **THEN** it fails naming that step's line
 
 ### Requirement: Hand-written release notes
-A release whose tag has a notes file in the repository SHALL use that file's text as its notes, followed by the install instructions for that version, and SHALL NOT add GitHub's generated list of pull requests. A release without a notes file SHALL keep the install instructions followed by the generated list. The repository checks MUST refuse a notes file that is not named after a tag the release workflow publishes, that is empty, or that holds a relative link, and SHALL name the file.
+A release's notes SHALL be the text of its tag's notes file, else of its version's changelog section, followed by the install instructions for that version, without GitHub's generated list of pull requests; a release with neither SHALL have the install instructions and the generated list. The repository checks MUST refuse, naming the file, a notes file that is not named after a tag the release workflow publishes, is empty, or holds a relative link.
 
 #### Scenario: Release with a notes file
 - **GIVEN** a notes file for `v1.0.0` with the text "IdPify 1.0.0 is the first stable release."
 - **WHEN** the release notes for `v1.0.0` are built
 - **THEN** they start with that text, carry `docker pull` and `go install` lines for version `1.0.0`, and the generated list is not asked for
 
+#### Scenario: Release from the changelog
+- **GIVEN** no notes file for `v1.1.0` and a changelog whose `## [1.1.0] - 2026-12-14` section says "Outages."
+- **WHEN** the release notes for `v1.1.0` are built
+- **THEN** they start with "Outages.", have no `## [1.1.0]` heading, carry the install lines for `1.1.0`, and the generated list is not asked for
+
 #### Scenario: Release without a notes file
-- **GIVEN** no notes file for `v1.0.1`
-- **WHEN** the release notes for `v1.0.1` are built
-- **THEN** they carry the `docker pull` and `go install` lines for version `1.0.1` and the generated list is asked for
+- **GIVEN** no notes file and no changelog section for `v1.0.2-rc.1`
+- **WHEN** the release notes for `v1.0.2-rc.1` are built
+- **THEN** they carry the `docker pull` and `go install` lines for version `1.0.2-rc.1` and the generated list is asked for
 
 #### Scenario: Notes file the workflow cannot publish
 - **GIVEN** notes files named `v0.9.0.md`, `notes.md` and an empty `v1.2.0.md`
@@ -462,3 +467,25 @@ The README SHALL have an Examples section that links the examples index, and eve
 - **GIVEN** a page under `docs/` linking `../examples/no-such-example/`
 - **WHEN** the repository checks run
 - **THEN** the check fails and names the page and the link
+
+### Requirement: A changelog lists every release
+The repository SHALL have a `CHANGELOG.md` whose sections are `## [X.Y.Z] - YYYY-MM-DD`, one per stable version, newest first, optionally preceded by `## [Unreleased]`. The repository checks MUST refuse a missing changelog, any other level-two heading, a version listed twice or out of order, an impossible date, a relative link, and a notes file whose version has no section, and SHALL name the problem.
+
+#### Scenario: The repository's changelog
+- **WHEN** the repository checks run on the repository
+- **THEN** the changelog passes and has a section for every notes file's version
+
+#### Scenario: Changelog problems
+- **GIVEN** a changelog with `## [1.0.0] - 2026-12-01` above `## [1.1.0] - 2026-12-14`, a section `## [1.0.1] - 2026-13-01`, a heading `## Version 2`, and a link to `docs/faults.md`
+- **WHEN** the repository checks run
+- **THEN** they fail and name the order, the date, the heading and the link
+
+#### Scenario: Notes file without a changelog section
+- **GIVEN** a notes file for `v1.2.0` and a changelog without a `1.2.0` section
+- **WHEN** the repository checks run
+- **THEN** they fail and name `v1.2.0.md`
+
+#### Scenario: No changelog
+- **GIVEN** a repository without `CHANGELOG.md`
+- **WHEN** the repository checks run
+- **THEN** they fail and name `CHANGELOG.md`

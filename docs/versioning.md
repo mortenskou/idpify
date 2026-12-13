@@ -17,7 +17,7 @@ IdPify follows [semantic versioning](https://semver.org) from 1.0.0, the first r
 - a **minor** release (1.4.0) adds things and keeps everything that worked working;
 - a **patch** release (1.4.2) only fixes.
 
-So pinning `1.4` (the image tag) or upgrading within major version 1 is safe for a setup that works today. Read the release notes before moving to a new major version. Only the newest release gets fixes (see [`SECURITY.md`](../SECURITY.md)).
+So pinning `1.4` (the image tag) or upgrading within major version 1 is safe for a setup that works today. Read the [changelog](../CHANGELOG.md) before moving to a new major version. Only the newest release gets fixes (see [`SECURITY.md`](../SECURITY.md)).
 
 ## What counts as a breaking change
 
@@ -42,7 +42,7 @@ These come in minor or patch releases:
 - fixes that make IdPify follow a standard more closely, or emulate its provider more faithfully;
 - security fixes.
 
-A fix can still change behaviour that a test happened to rely on, such as a claim that was wrong before. When a test may notice, the release notes say so.
+A fix can still change behaviour that a test happened to rely on, such as a claim that was wrong before. When a test may notice, the [changelog](../CHANGELOG.md) and the release notes say so under "Changed".
 
 ## Deprecations
 
