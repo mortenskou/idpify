@@ -202,7 +202,7 @@ func (s *Server) seedClient(st *store.Store, cs config.ClientSeed, overwrite boo
 		RequirePushedAuthorizationRequests: cs.RequirePushedAuthorizationRequests,
 		DPoPBoundAccessTokens:              cs.DPoPBoundAccessTokens, DPoPNonce: cs.DPoPNonce,
 		IDTokenAlg: normalizeAlg(cs.IDTokenAlg), AccessTokenAlg: normalizeAlg(cs.AccessTokenAlg),
-		AllowedOrigins: cs.AllowedOrigins, AllowAnyOrigin: cs.AllowAnyOrigin,
+		AllowedOrigins: cs.AllowedOrigins, AllowAnyOrigin: cs.AllowAnyOrigin, EmptyGroups: cs.EmptyGroups,
 		BackchannelTokenDeliveryMode:          normalizeDeliveryMode(cs.BackchannelTokenDeliveryMode),
 		BackchannelClientNotificationEndpoint: cs.BackchannelClientNotificationEndpoint}
 	if len(cs.JWKS) > 0 {

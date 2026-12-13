@@ -498,6 +498,7 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		BackchannelClientNotificationEndpoint: strings.TrimSpace(form.Get("backchannel_client_notification_endpoint")),
 		AllowedOrigins:                        splitList(form.Get("allowed_origins")),
 		AllowAnyOrigin:                        form.Get("allow_any_origin") == "on",
+		EmptyGroups:                           form.Get("empty_groups") == "on",
 	}
 	mode := form.Get("backchannel_token_delivery_mode")
 	c.BackchannelTokenDeliveryMode = normalizeDeliveryMode(mode)

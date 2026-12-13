@@ -141,6 +141,8 @@ type Client struct {
 	// every origin except "null" call them.
 	AllowedOrigins []string `json:"allowed_origins,omitempty"`
 	AllowAnyOrigin bool     `json:"allow_any_origin,omitempty"`
+	// EmptyGroups sends "groups": [] for users without groups.
+	EmptyGroups bool `json:"empty_groups,omitempty"`
 	// BackchannelTokenDeliveryMode is the client's CIBA delivery mode: ""
 	// for poll, "ping" to be notified at
 	// BackchannelClientNotificationEndpoint (kept, and ignored, on a poll

@@ -249,6 +249,9 @@ type claimCtx struct {
 	// org is the ID of the organization the user signed in through (tokens
 	// only; "" for none).
 	org string
+	// front says the token is returned by the authorization endpoint
+	// (implicit and hybrid responses).
+	front bool
 }
 
 // route is one profile endpoint. alias names the root path of the CORS
