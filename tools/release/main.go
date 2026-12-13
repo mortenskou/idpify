@@ -4,6 +4,7 @@
 //	go run ./tools/release build -tag v1.2.3 -out dist
 //	go run ./tools/release meta -tag v1.2.3 -image ghcr.io/mortenskou/idpify -existing-tags tags.txt
 //	go run ./tools/release notes -tag v1.2.3 -out notes.md
+//	go run ./tools/release assets -dir dist -names draft-assets.txt
 //
 // build validates the tag, cross-compiles static binaries for six platforms
 // with the version built in, packs them with LICENSE, README.md,
@@ -15,6 +16,9 @@
 // .github/release-notes/<tag>.md if there is one, then the install lines; it
 // prints generate=true when GitHub's generated list of pull requests should
 // follow, which is only without such a file.
+// assets compares the built files with a draft release's asset names and
+// fails naming each file found on only one side, so the release is published
+// only complete.
 package main
 
 import (
@@ -42,7 +46,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: release build|meta|notes [flags]")
+		fmt.Fprintln(stderr, "usage: release build|meta|notes|assets [flags]")
 		return 2
 	}
 	fs := flag.NewFlagSet("release "+args[0], flag.ContinueOnError)
@@ -117,8 +121,28 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if err == nil {
 			fmt.Fprintf(stdout, "generate=%t\n", generate)
 		}
+	case "assets":
+		dir := fs.String("dir", "dist", "directory of the built release files")
+		names := fs.String("names", "", "file with the draft release's asset names, one per line")
+		if fs.Parse(args[1:]) != nil {
+			return 2
+		}
+		if *names == "" {
+			fmt.Fprintln(stderr, "assets: -names is required")
+			return 2
+		}
+		b, rerr := os.ReadFile(*names)
+		if rerr != nil {
+			fmt.Fprintln(stderr, rerr)
+			return 1
+		}
+		var problems []string
+		problems, err = compareAssets(*dir, strings.Fields(string(b)))
+		if err == nil && len(problems) > 0 {
+			err = errors.New("the draft release does not hold exactly the built files:\n  " + strings.Join(problems, "\n  "))
+		}
 	default:
-		fmt.Fprintf(stderr, "unknown command %q, want build, meta or notes\n", args[0])
+		fmt.Fprintf(stderr, "unknown command %q, want build, meta, notes or assets\n", args[0])
 		return 2
 	}
 	if err != nil {
@@ -196,6 +220,43 @@ var (
 	markdownLinkRE = regexp.MustCompile(`\]\(\s*<?([^)\s>]+)`)
 	schemeRE       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
 )
+
+// ---- assets ----
+
+// compareAssets compares the regular files in dir, the release build's output,
+// with the asset names of a draft release, and returns one problem per name
+// found on only one side.
+func compareAssets(dir string, draft []string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	built := map[string]bool{}
+	for _, e := range entries {
+		if e.Type().IsRegular() {
+			built[e.Name()] = true
+		}
+	}
+	inDraft := map[string]bool{}
+	var problems []string
+	for _, name := range draft {
+		if inDraft[name] {
+			continue
+		}
+		inDraft[name] = true
+		if !built[name] {
+			problems = append(problems, name+": in the draft, not built")
+		}
+	}
+	var missing []string
+	for name := range built {
+		if !inDraft[name] {
+			missing = append(missing, name+": built, not in the draft")
+		}
+	}
+	sort.Strings(missing)
+	return append(problems, missing...), nil
+}
 
 // ---- tags ----
 

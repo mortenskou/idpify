@@ -174,6 +174,41 @@ func TestReleaseNotesStep(t *testing.T) {
 	}
 }
 
+// With immutable releases a published release cannot change, so the release
+// step publishes only a checked draft: it removes drafts of the tag that a
+// failed run left, creates a draft, compares the draft's uploaded assets with
+// the built files, and then publishes that draft by its ID.
+func TestReleaseDraftFirst(t *testing.T) {
+	t.Parallel()
+	s := workflowStep(t, "release.yml", "release", "Create the GitHub release")
+	if s == "" {
+		t.Fatal("release.yml: no step \"Create the GitHub release\" in the release job")
+	}
+	order := []string{
+		"-X DELETE",                     // drafts of this tag from a failed run
+		"gh release create",             // the new draft
+		`state == "uploaded"`,           // only finished uploads count
+		"go run ./tools/release assets", // compared with dist
+		"draft=false",                   // published only after the check
+	}
+	at := 0
+	for _, want := range order {
+		i := strings.Index(s[at:], want)
+		if i < 0 {
+			t.Fatalf("step lacks %q after %q:\n%s", want, s[:at], s)
+		}
+		at += i + len(want)
+	}
+	for _, l := range strings.Split(s, "\n") {
+		if strings.Contains(l, "gh release create") && (!strings.Contains(l, "--draft") || strings.Contains(l, "--latest")) {
+			t.Errorf("gh release create must make a draft and leave latest to the publish: %s", strings.TrimSpace(l))
+		}
+	}
+	if !strings.Contains(s, "make_latest") {
+		t.Errorf("the publish does not set make_latest:\n%s", s)
+	}
+}
+
 // The image is checked by running it in CI's package job, so these check
 // that the job has those steps.
 func TestImageSteps(t *testing.T) {
