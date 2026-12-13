@@ -269,6 +269,22 @@
   }
 
   // OIDC form_post / SAML HTTP-POST auto-submit.
+  // On a narrow screen the navigation is a row that scrolls sideways:
+  // keep the current page's item in view.
+  const current = document.querySelector(".ma-sidebar-nav [aria-current]");
+  if (current) current.scrollIntoView({ block: "nearest", inline: "nearest" });
+
+  // The outage form shows only the selected mode's settings. Without
+  // JavaScript every field is shown, and the server reads the mode's own.
+  document.querySelectorAll("select[data-outage-mode]").forEach((sel) => {
+    const show = () =>
+      sel.form.querySelectorAll("[data-outage-for]").forEach((el) => {
+        el.hidden = el.dataset.outageFor !== sel.value;
+      });
+    sel.addEventListener("change", show);
+    show();
+  });
+
   const auto = document.querySelector("form[data-autosubmit]");
   if (auto) auto.submit();
 })();

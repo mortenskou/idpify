@@ -3,6 +3,7 @@
 Every fault IdPify can inject, what your app must do about each, and a CI sketch that uses them. Why faults matter is under [Security testing in CI](../README.md#security-testing-in-ci).
 
 - [Faults and what your app must do](#faults-and-what-your-app-must-do)
+- [Outages](#outages)
 - [A CI sketch](#a-ci-sketch)
 
 ## Faults and what your app must do
@@ -44,6 +45,56 @@ The algorithm faults are described in detail under [Algorithm faults](signing-ke
 | `unsigned` | Neither the Response nor the Assertion signed | Require a signature. |
 
 **Other faults.** SCIM targets have `wrong_token` and `no_token` ([Provisioning (SCIM)](provisioning.md)). Each emulation profile adds faults for its own claims: Cognito's `token_use`, Okta's `scp` and `groups`, Auth0's audience, permissions and organization, Google's `hd`, `email_verified`, issuer form and refresh token, and Firebase's project. They are listed with each profile under [Emulation profiles](profiles.md). To test key rotation, use `/test/keys/rotate` and `/test/keys/retire` ([Rotating the signing key](signing-keys.md#rotating-the-signing-key)).
+
+## Outages
+
+The faults above break what IdPify answers. Outages break whether it answers, so you can test an app against a provider that is slow or down: discovery failing at start, the token endpoint failing in the middle of a sign-in, a key set that times out.
+
+An outage names one or more endpoints and a mode:
+
+| Endpoint | Paths |
+|---|---|
+| `discovery` | `/.well-known/openid-configuration`, `/.well-known/oauth-authorization-server` |
+| `jwks` | `/jwks` |
+| `token` | `/token` |
+| `userinfo` | `/userinfo` |
+| `introspect` | `/introspect` |
+| `revoke` | `/revoke` |
+| `par` | `/par` |
+| `device_authorization` | `/device_authorization` |
+| `saml_metadata` | `/saml/metadata` |
+
+Each endpoint also covers the active [emulation profile](profiles.md)'s paths for the same endpoint: Entra's tenant token path is `token`, Google's certificate map and Firebase's are `jwks`, and so on. Sign-in, `/authorize`, SAML SSO and logout, the account and admin pages and the test API are never affected.
+
+| Mode | What the app sees | Settings |
+|---|---|---|
+| `delay` | The normal answer, late. | `delay_ms`, from 1 to 120000 |
+| `status` | An HTTP error, `{"error": "temporarily_unavailable"}` for 503 and `{"error": "server_error"}` for the others. The request is not handled, so a code is not used up. | `status`: 500, 502, 503 or 504; optionally `retry_after` in seconds, sent as `Retry-After` |
+| `drop` | The connection closed with no answer. The request is not handled. | none |
+| `hang` | No answer until the app gives up, at most 5 minutes; then the connection is closed. The request is not handled. | none |
+| `garbage` | The status and headers of the real answer with only the first half of its body, so it is not valid JSON or XML. The request is handled: a code is used up, as when an answer is lost after the provider did the work. | none |
+
+Two settings fit every mode:
+
+- **`client_id`** limits the outage to requests that name that client. That is the user name of Basic authentication, the `client_id` of the form or JSON body, or at userinfo the client the access token was issued to. Discovery, key sets and metadata name no client, so a limited outage never affects them.
+- **`count`** ends the outage after that many affected requests. Without it, the outage lasts until it is ended.
+
+When several outages match a request, one limited to the client wins, else the one added first. Each affected request is logged with the outage's ID, the endpoint and the mode. The status body is the same under every profile: a real outage usually answers from a load balancer or gateway, not from the provider's own code.
+
+**Three ways to start one**, with the same settings and checks:
+
+- **The test API:** `POST /test/outages` with the outage as JSON, `GET` to list, `DELETE /test/outages/{id}` or `DELETE /test/outages` to end ([Test API](test-api.md)).
+- **The admin UI:** **Outages** in the sidebar lists the outages in effect, adds one and ends one or all. While any is active, the overview says so.
+- **The configuration file:** `outages`, a list of outages in effect from start ([Configuration](configuration.md)).
+
+Outages are kept in memory. A restart, and `/test/reset`, bring back exactly the ones in the configuration file, with their full counts.
+
+```sh
+# The token endpoint fails once with 503, in the middle of a sign-in
+curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: application/json" \
+  -d '{"endpoints": ["token"], "mode": "status", "status": 503, "retry_after": 5, "count": 1}' \
+  http://localhost:8080/test/outages
+```
 
 ## A CI sketch
 

@@ -175,6 +175,8 @@ type Config struct {
 	// Provisioning lists the SCIM 2.0 servers of apps that IdPify pushes its
 	// users and groups to.
 	Provisioning []ProvisioningSeed `json:"provisioning"`
+	// Outages make endpoints slow or unavailable from start (outage.go).
+	Outages []Outage `json:"outages"`
 }
 
 // ProvisioningSeed is a SCIM provisioning target: an app's SCIM server that
@@ -694,6 +696,9 @@ func (c *Config) applyDefaults() error {
 		return err
 	}
 	if err := c.checkIDs(); err != nil {
+		return err
+	}
+	if err := c.checkOutages(); err != nil {
 		return err
 	}
 	if err := c.checkProvisioning(); err != nil {

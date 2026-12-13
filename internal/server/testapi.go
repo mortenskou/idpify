@@ -32,6 +32,10 @@ func (s *Server) testAPIRoutes(mux *http.ServeMux) {
 		mux.HandleFunc("POST /test/ciba/deny", s.requireAPIKey(s.handleTestCIBAAnswer(false)))
 	}
 	s.provisioningAPIRoutes(mux)
+	mux.HandleFunc("POST /test/outages", s.requireAPIKey(s.handleTestOutageAdd))
+	mux.HandleFunc("GET /test/outages", s.requireAPIKey(s.handleTestOutageList))
+	mux.HandleFunc("DELETE /test/outages", s.requireAPIKey(s.handleTestOutageClear))
+	mux.HandleFunc("DELETE /test/outages/{id}", s.requireAPIKey(s.handleTestOutageDelete))
 }
 
 func (s *Server) requireAPIKey(next http.HandlerFunc) http.HandlerFunc {
@@ -83,6 +87,7 @@ func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
 	s.opaque.clear()
 	s.toolkitMFA.clear()
 	s.scimLog.clear()
+	s.resetOutages()
 	s.log.Info("test API reset")
 	w.WriteHeader(http.StatusNoContent)
 }

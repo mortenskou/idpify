@@ -152,6 +152,7 @@ func runIn(env environment, args []string, stdout, stderr io.Writer, stop <-chan
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	srv.Stopping()
 	_ = hs.Shutdown(ctx)
 	// After Shutdown no request is running, so the sessions saved now are
 	// the final ones.

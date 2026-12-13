@@ -5,6 +5,7 @@
 </div></div>
 {{end}}
 {{define "content"}}
+{{with index .D "Outages"}}<div class="ma-alert ma-alert--warning" role="status">{{icon "alert" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-title">{{.}} active outage{{if ne . 1}}s{{end}}: endpoints are slow or unavailable on purpose.</div><div class="ma-alert-text"><a href="/admin/outages">See or end them</a>.</div></div></div>{{end}}
 <div class="app-grid app-grid--stats">
   <a class="ma-card ma-stat" href="/admin/users"><div class="ma-stat-top"><span class="ma-stat-label">Users</span><span class="ma-stat-icon">{{icon "users"}}</span></div><div class="ma-stat-value">{{index .D "Users"}}</div></a>
   <a class="ma-card ma-stat" href="/admin/clients"><div class="ma-stat-top"><span class="ma-stat-label">OIDC clients</span><span class="ma-stat-icon">{{icon "app"}}</span></div><div class="ma-stat-value">{{index .D "Clients"}}</div></a>

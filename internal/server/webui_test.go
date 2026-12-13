@@ -260,6 +260,7 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 		"admin_user_sessions_revoked":             "/admin/users/" + alice.ID + "?msg=sessions-revoked&sessions=2&refresh=1&access=0",
 		"admin_user_sessions_revoked_unconfirmed": "/admin/users/" + alice.ID + "?msg=sessions-revoked-unconfirmed&sessions=1&refresh=0&access=0",
 		"admin_user_managed":                      "/admin/users/" + e.user("admin").ID,
+		"admin_outages_empty":                     "/admin/outages", "admin_outage_new": "/admin/outages/new",
 	} {
 		res, body = a.get(path)
 		if res.StatusCode != 200 {
@@ -267,7 +268,18 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 		}
 		add(name, body, res.StatusCode, true)
 	}
-	p.admin = map[string]string{"/account": "admin_account", "/admin": "admin_dashboard", "/admin/users": "admin_users",
+	// With an outage of every kind of detail.
+	for _, o := range []config.Outage{
+		{Endpoints: []string{"token", "userinfo"}, Mode: config.OutageStatus, Status: 503, RetryAfter: intp(30), ClientID: "web", Count: intp(3)},
+		{Endpoints: []string{"discovery"}, Mode: config.OutageDelay, DelayMS: 2500},
+	} {
+		if _, err := e.srv.addOutage(o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, body = a.get("/admin/outages")
+	add("admin_outages", body, res.StatusCode, true)
+	p.admin = map[string]string{"/admin/outages": "admin_outages", "/account": "admin_account", "/admin": "admin_dashboard", "/admin/users": "admin_users",
 		"/admin/clients": "admin_clients", "/admin/sps": "admin_sps", "/admin/provisioning": "admin_provisioning", "/admin/sessions": "admin_sessions"}
 	return e, p
 }
@@ -417,7 +429,7 @@ func TestWebUI(t *testing.T) {
 					active = append(active, m[2])
 				}
 			}
-			if strings.Join(listed, " ") != "/account /admin /admin/users /admin/clients /admin/sps /admin/provisioning /admin/sessions" {
+			if strings.Join(listed, " ") != "/account /admin /admin/users /admin/clients /admin/sps /admin/provisioning /admin/outages /admin/sessions" {
 				t.Errorf("%s: sidebar lists %v", name, listed)
 			}
 			if len(active) != 1 || active[0] != path {

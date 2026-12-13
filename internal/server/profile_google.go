@@ -112,10 +112,10 @@ func googleRoutes(s *Server) []route {
 		{"/v1/userinfo", s.handleUserinfo, "/userinfo"},
 		{"/oauth2/v3/userinfo", s.handleUserinfo, "/userinfo"},
 		{"GET /oauth2/v3/certs", s.handleLongJWKS, "/jwks"},
-		{"GET /oauth2/v1/certs", s.handleCertMap, ""},
+		{"GET /oauth2/v1/certs", s.outageWrap("jwks", s.handleCertMap), ""},
 		{"/tokeninfo", s.handleTokenInfo, ""},
 		{"/oauth2/v3/tokeninfo", s.handleTokenInfo, ""},
-		{"/o/oauth2/revoke", s.googleRevoke, ""},
+		{"/o/oauth2/revoke", s.outageWrap("revoke", s.googleRevoke), ""},
 	}
 }
 
