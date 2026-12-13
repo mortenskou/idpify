@@ -47,9 +47,9 @@ Some repository rules are tests in the root package (`repo_test.go`): `go.mod` r
 ### Releasing
 
 1. `main` is green and the version follows [`docs/versioning.md`](docs/versioning.md) (major for a breaking change, minor for additions, patch for fixes). For a stable tag, the examples name the version being tagged (`1.0.0` → the new version in `examples/`, one search and replace; `TestExampleVersionPinned` keeps them consistent). A release that needs its own words (the first one, a new major version) gets hand-written notes in `.github/release-notes/vX.Y.Z.md`, merged before the tag: the release then shows that text and the install lines instead of GitHub's generated list of pull requests. Links in it are full URLs (`go test ./tools/release` checks the files).
-2. `git tag -a v1.2.3 -m v1.2.3` on a commit of `main`, then `git push origin v1.2.3`.
+2. `git tag -s v1.2.3 -m v1.2.3` (signed) on a commit of `main`, then `git push origin v1.2.3`.
 3. Watch the "Release" run. Check the release page (six archives, `SHA256SUMS`, notes) and `docker run --rm ghcr.io/mortenskou/idpify:1.2.3 -version`.
-4. Never move or re-push a published tag: the Go module proxy keeps the first content forever. Fix a mistake with a new patch version. A run that failed before publishing anything may be retried by deleting and re-pushing the tag.
+4. Never move or re-push a published tag: the Go module proxy keeps the first content forever, and the repository has immutable releases, so a published release cannot change and a deleted one's tag name cannot be used again. Fix a mistake with a new patch version. The release step creates a draft, checks that it holds exactly the built files (`tools/release assets`) and only then publishes it; a run that failed before that leaves at most a draft (never public) and is retried with "Re-run failed jobs", which removes the old draft. The `v*` tag rule refuses deleting or moving tags, so a tag is never re-pushed.
 
 A tag with a `-alpha.N`, `-beta.N` or `-rc.N` suffix (`v1.0.0-rc.1`) is a pre-release; the release workflow refuses other suffixes and tags before 1.0.0. A pre-release gets an image tag with the full version only and is marked as pre-release on GitHub. Use one as a dry run of the whole pipeline. `go run ./tools/release build -tag v0.0.0-local.1 -out /tmp/dist` builds the release files locally.
 

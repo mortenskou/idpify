@@ -98,7 +98,18 @@ jobs:
           # the install lines; GitHub's generated list only without such a file.
           generate=$(go run ./tools/release notes -tag "$GITHUB_REF_NAME" -image "ghcr.io/${GITHUB_REPOSITORY,,}" \
             -repo "$GITHUB_REPOSITORY" -dir .github/release-notes -out "$RUNNER_TEMP/notes.md")
-          set -- --latest="$LATEST"
+          set --
           if [ "$PRERELEASE" = true ]; then set -- "$@" --prerelease; fi
           if [ "$generate" = generate=true ]; then set -- "$@" --generate-notes; fi
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" "$@"
+          # Releases are immutable once published, so publish only a checked draft.
+          # Drafts of this tag left by a failed run were never public: remove them.
+          drafts=".[] | select(.draft and .tag_name == \"$GITHUB_REF_NAME\") | .id"
+          for id in $(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq "$drafts"); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" "$@"
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq "$drafts")
+          if [ "$(echo "$ids" | wc -w)" -ne 1 ]; then echo "want one draft of $GITHUB_REF_NAME, found: $ids"; exit 1; fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/$ids" --jq '.assets[] | select(.state == "uploaded") | .name' > "$RUNNER_TEMP/assets.txt"
+          go run ./tools/release assets -dir dist -names "$RUNNER_TEMP/assets.txt"
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ids" -F draft=false -f make_latest="$LATEST" --jq '.html_url'
