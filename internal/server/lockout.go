@@ -40,6 +40,28 @@ func lockoutLength(lo *config.Lockout, n int) time.Duration {
 type lockoutState struct {
 	mu sync.Mutex
 	m  map[string]*lockEntry
+	// settings are the lockout settings in force, nil for none: the
+	// configured block, from the start and /test/reset, or those the test
+	// API set.
+	settings *config.Lockout
+}
+
+// current is the settings in force, nil for none.
+func (l *lockoutState) current() *config.Lockout {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.settings
+}
+
+// set puts lo in force. Without lockout (nil) no account is counted or
+// locked, so the counts and locks are cleared; otherwise they are kept.
+func (l *lockoutState) set(lo *config.Lockout) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.settings = lo
+	if lo == nil {
+		l.m = nil
+	}
 }
 
 // lockedFor is how much longer userID is locked at now (0 for not locked).
@@ -71,7 +93,7 @@ func (l *lockoutState) unlock(userID string) {
 // resets the count on success. A success is recorded only if the account
 // was not locked meanwhile, so a check that raced a lockout fails.
 func (s *Server) checkPassword(u *store.User, pw string) (ok bool, lockedFor time.Duration) {
-	lo := s.cfg.Lockout
+	lo := s.lockout.current()
 	if lo == nil {
 		return u.PasswordHash != "" && store.CheckPassword(u.PasswordHash, pw), 0
 	}

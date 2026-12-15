@@ -297,6 +297,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	}
 	s.resetOutages()
 	s.resetRateLimits()
+	s.lockout.set(cfg.Lockout)
 	go s.janitor()
 	if every, _ := cfg.KeyRotation(); every > 0 {
 		go s.rotationLoop()

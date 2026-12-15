@@ -854,3 +854,24 @@ With the key, `POST /test/users/{username}/revoke-sessions` SHALL do what the ad
 - **GIVEN** no `test_mode.api_key`
 - **WHEN** a client posts `/test/users/alice/revoke-sessions`
 - **THEN** the response is 404
+
+### Requirement: Clients through the test API
+With the key, `PATCH /test/clients/{client_id}` SHALL change the settings given of a stored client, using the configuration file's member names, with the admin form's checks; a refused change SHALL save nothing. The client's type and credentials SHALL NOT be changeable there. `/test/reset` SHALL restore the configured clients.
+
+#### Scenario: Fault switched per test
+- **GIVEN** client `app` without a fault
+- **WHEN** a test sends `{"fault": "expired"}` to `PATCH /test/clients/app`
+- **THEN** the answer is 204 and the next ID token for `app` is expired
+
+#### Scenario: Refused client changes
+- **WHEN** a test sends an unknown fault, an invalid allowed origin, a member that is not a setting (`client_secret`), a body that is not JSON, or changes client `nosuch`
+- **THEN** the answers are 400, 400, 400, 400 and 404, and the client is unchanged
+
+#### Scenario: Reset restores the client
+- **GIVEN** a test set `app`'s fault to `expired`
+- **WHEN** `/test/reset` is called
+- **THEN** the next ID token for `app` is valid
+
+#### Scenario: Without the key
+- **WHEN** `PATCH /test/clients/app` is called without the test API key
+- **THEN** the answer is 401 and the client is unchanged

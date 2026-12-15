@@ -39,10 +39,15 @@ func (l *Lockout) UnmarshalJSON(b []byte) error {
 }
 
 func (c *Config) checkLockout() error {
-	l := c.Lockout
-	if l == nil {
+	if c.Lockout == nil {
 		return nil
 	}
+	return c.Lockout.Check()
+}
+
+// Check checks the settings, as the configuration file's lockout block and
+// the test API's PUT /test/lockout give them.
+func (l *Lockout) Check() error {
 	if l.Attempts < 1 || l.Attempts > MaxLockoutAttempts {
 		return fmt.Errorf("lockout: attempts must be from 1 to %d, got %d", MaxLockoutAttempts, l.Attempts)
 	}

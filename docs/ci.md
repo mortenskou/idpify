@@ -52,7 +52,7 @@ A complete example (`IDP_ADMIN_PASSWORD`, `IDP_CLIENT_SECRET`, `IDP_TEST_API_KEY
 }
 ```
 
-Then start it with `idpify -config ci.json` and wait until `/healthz` answers. Alice's ID token then always has `"sub": "alice-1"`, and a SAML assertion for her always has the NameID `alice-1`. Call `POST /test/reset` between test cases (see [Test API](test-api.md)).
+Then start it with `idpify -config ci.json` and wait until `/healthz` answers. Alice's ID token then always has `"sub": "alice-1"`, and a SAML assertion for her always has the NameID `alice-1`. Call `POST /test/reset` between test cases (see [Test API](test-api.md)). Instead of a second client per fault (`app-expired`), a test can also switch the one client with `PATCH /test/clients/app` (`{"fault": "expired"}`), and lock an account or change the lockout settings through the same API; the reset restores the file's settings.
 
 Examples: [`examples/ci-seeding`](../examples/ci-seeding/) checks that two runs give the same `sub`, key ID and certificate; [`examples/ci-shell`](../examples/ci-shell/) is a start, wait, test and stop script for any CI.
 
