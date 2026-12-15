@@ -61,6 +61,7 @@ Everything is in one JSON file (or in [one environment variable](#configuration-
 | `test_mode.password_grant` | Accept `grant_type=password` at the token endpoint. See [Test API](test-api.md). |
 | `test_mode.api_key` | Turn on the [test API](test-api.md) under `/test/`, for requests that send this key (16 characters or more) as a bearer token. Take it from an environment variable. |
 | `users`, `clients`, `service_providers` | Seed data. How they are applied on start depends on `seed_mode`. Each username (in any letter case, and not the admin's), `client_id` and `entity_id` may appear once. |
+| `rate_limits` | [Rate limits](faults.md#rate-limits) in effect from start: a list of `{"endpoints": [...], "limit": 60, "window": "1m"}`, optionally with `client_id`. Checked at start like `outages` (`rate_limits[0]` names a bad one). A restart or `/test/reset` makes them the rate limits in effect again, with nothing counted. |
 | `outages` | [Outages](faults.md#outages) in effect from start: a list of `{"endpoints": [...], "mode": "...", ...}` with the settings described there. Checked at start: an invalid one stops it, naming its position (`outages[0]`) and the problem. A `client_id` must be one of `clients`. Unlike seed entries they are not stored: a restart or `/test/reset` makes them the outages in effect again. |
 | `provisioning` | [SCIM provisioning](provisioning.md) targets, seeded like clients (created when missing; set again with `seed_mode` `overwrite`). Their keys are listed in that section. |
 

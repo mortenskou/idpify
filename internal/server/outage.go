@@ -130,10 +130,14 @@ func (l *outageList) take(role, client string) (activeOutage, bool) {
 	return *a, true
 }
 
-// outageWrap answers requests of role as the outage in effect says, and
-// passes them to h when there is none.
+// outageWrap answers requests of role as the rate limits (ratelimit.go) and
+// the outage in effect say, and passes them to h when neither stops them.
 func (s *Server) outageWrap(role string, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Rate limits first: a refused request uses up no outage.
+		if s.rateLimit(w, r, role) {
+			return
+		}
 		client := ""
 		if s.outages.clientLimited(role) {
 			client = s.requestClient(r)

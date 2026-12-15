@@ -36,6 +36,10 @@ func (s *Server) testAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /test/outages", s.requireAPIKey(s.handleTestOutageList))
 	mux.HandleFunc("DELETE /test/outages", s.requireAPIKey(s.handleTestOutageClear))
 	mux.HandleFunc("DELETE /test/outages/{id}", s.requireAPIKey(s.handleTestOutageDelete))
+	mux.HandleFunc("POST /test/rate-limits", s.requireAPIKey(s.handleTestRateLimitAdd))
+	mux.HandleFunc("GET /test/rate-limits", s.requireAPIKey(s.handleTestRateLimitList))
+	mux.HandleFunc("DELETE /test/rate-limits", s.requireAPIKey(s.handleTestRateLimitClear))
+	mux.HandleFunc("DELETE /test/rate-limits/{id}", s.requireAPIKey(s.handleTestRateLimitDelete))
 }
 
 func (s *Server) requireAPIKey(next http.HandlerFunc) http.HandlerFunc {
@@ -89,6 +93,7 @@ func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
 	s.jwks.clear()
 	s.scimLog.clear()
 	s.resetOutages()
+	s.resetRateLimits()
 	s.log.Info("test API reset")
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -179,6 +179,9 @@ type Config struct {
 	Provisioning []ProvisioningSeed `json:"provisioning"`
 	// Outages make endpoints slow or unavailable from start (outage.go).
 	Outages []Outage `json:"outages"`
+
+	// RateLimits refuse requests over a number per window (ratelimit.go).
+	RateLimits []RateLimit `json:"rate_limits"`
 }
 
 // ProvisioningSeed is a SCIM provisioning target: an app's SCIM server that
@@ -738,6 +741,9 @@ func (c *Config) applyDefaults() error {
 		return err
 	}
 	if err := c.checkIDs(); err != nil {
+		return err
+	}
+	if err := c.checkRateLimits(); err != nil {
 		return err
 	}
 	if err := c.checkOutages(); err != nil {

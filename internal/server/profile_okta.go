@@ -21,6 +21,9 @@ import (
 var oktaProfile = profile{
 	name:  config.ProfileOkta,
 	label: "Okta",
+	// Okta's rate limit headers and its E0000047 error.
+	rateLimitHeaders: "X-Rate-Limit-",
+	rateLimitBody:    oktaRateLimitBody,
 	// Okta: suspending keeps app assignments; tokens are revoked only
 	// when an administrator clears the sessions with oauthTokens.
 	reenableKeepsRefresh: true,

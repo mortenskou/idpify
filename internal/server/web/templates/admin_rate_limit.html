@@ -1,0 +1,27 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <nav class="ma-crumbs" aria-label="Breadcrumb"><a href="/admin/rate-limits">Rate limits</a>{{icon "chevronRight" 14}}<span aria-current="page">{{.Title}}</span></nav>
+  <h1 class="ma-page-title">{{.Title}}</h1>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="app-grid app-grid--form">
+<form method="post" class="ma-card" action="/admin/rate-limits/new">
+  <div class="ma-card-body app-stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <fieldset class="ma-field app-fieldset"><legend class="ma-label">Endpoints</legend>
+      <div class="app-two">{{range .D.Roles}}{{template "check" dict "Name" "endpoints" "Value" .Value "Checked" ($.D.RoleOn .Value) "Label" .Label}}{{end}}</div>
+      <span class="ma-hint">Each also covers the emulation profile's paths for the same endpoint. Sign-in, the admin pages and the test API are never limited.</span>
+    </fieldset>
+    <div class="app-two">
+      <div class="ma-field"><label class="ma-label" for="limit">Requests</label><input class="ma-input" type="number" id="limit" name="limit" min="1" max="1000000" value="{{.D.Limit}}"><span class="ma-hint">Allowed per window, from 1 to 1000000.</span></div>
+      <div class="ma-field"><label class="ma-label" for="window">Window</label><input class="ma-input" id="window" name="window" value="{{.D.Window}}" spellcheck="false" autocapitalize="none" placeholder="1m"><span class="ma-hint">From 1s to 24h, such as 30s, 1m or 1h. Windows start on the clock: a 1m window on the minute.</span></div>
+    </div>
+    <div class="ma-field"><label class="ma-label" for="client_id">Client</label>
+      <div class="ma-input-wrap ma-select"><select class="ma-input" id="client_id" name="client_id"><option value="">Each client</option>{{range .D.Clients}}<option value="{{.Value}}" {{if eq .Value $.D.R.ClientID}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+      <span class="ma-hint">Each client is counted on its own; requests that name no client, such as discovery and key sets, share one count. Choose a client to limit only that one.</span></div>
+  </div>
+  <div class="ma-card-footer"><a class="ma-btn ma-btn--ghost" href="/admin/rate-limits">Cancel</a><button class="ma-btn ma-btn--primary">Add rate limit</button></div>
+</form>
+</div>
+{{end}}

@@ -4,6 +4,7 @@ Every fault IdPify can inject, what your app must do about each, and a CI sketch
 
 - [Faults and what your app must do](#faults-and-what-your-app-must-do)
 - [Outages](#outages)
+- [Rate limits](#rate-limits)
 - [A CI sketch](#a-ci-sketch)
 
 ## Faults and what your app must do
@@ -94,6 +95,28 @@ Outages are kept in memory. A restart, and `/test/reset`, bring back exactly the
 curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: application/json" \
   -d '{"endpoints": ["token"], "mode": "status", "status": 503, "retry_after": 5, "count": 1}' \
   http://localhost:8080/test/outages
+```
+
+## Rate limits
+
+Hosted providers answer 429 Too Many Requests to apps that poll, refresh or fetch too often. A rate limit makes IdPify do the same, so you can test that your app backs off, honours `Retry-After` and caches what it should.
+
+A rate limit names one or more of the [outage endpoints](#outages) (with the same profile paths), a number of requests `limit` (1 to 1000000) and a `window` (`"1s"` to `"24h"`), and optionally a `client_id`:
+
+- **Counting:** each client is counted on its own, as outages identify it; requests that name no client (discovery, key sets, metadata) share one count. With `client_id`, only that client's requests are counted and limited.
+- **Windows** start on the clock: a `1m` window on the minute, a `1h` window on the hour (UTC). Counts start again in each window.
+- **Over the limit:** 429 with `Retry-After`, the seconds until the window ends, and `{"error": "temporarily_unavailable", "error_description": "rate limit of 2 requests per 1m reached; retry after 50 seconds"}`. The request is not handled and not counted, so a code is not used up.
+- **Several limits** on an endpoint all count; a request over any of them is refused.
+- **Providers' forms:** under the [Okta profile](profiles.md#replacing-okta) the 429 body is Okta's `E0000047` error, and every answer of a limited endpoint carries `X-Rate-Limit-Limit`, `X-Rate-Limit-Remaining` and `X-Rate-Limit-Reset` (the window's end, in epoch seconds), as Okta's SDKs read them. Under the [Auth0 profile](profiles.md#replacing-auth0) the answers carry `x-ratelimit-limit`, `x-ratelimit-remaining` and `x-ratelimit-reset`; Auth0 doesn't document its 429 body for these endpoints, so it is IdPify's. Entra documents only the status and `Retry-After`, which every profile sends. With several limits the headers describe the one with the fewest requests left.
+- Rate limits come before outages: a refused request uses up no outage.
+
+**Three ways to set one**, as for outages: `POST /test/rate-limits` ([Test API](test-api.md)), **Rate limits** in the admin sidebar, or `rate_limits` in the configuration file ([Configuration](configuration.md)). They are kept in memory; a restart or `/test/reset` brings back exactly the configured ones, with nothing counted.
+
+```sh
+# At most 2 token requests a minute per client
+curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: application/json" \
+  -d '{"endpoints": ["token"], "limit": 2, "window": "1m"}' \
+  http://localhost:8080/test/rate-limits
 ```
 
 ## A CI sketch
