@@ -68,6 +68,8 @@ type Config struct {
 		Certificate string            `json:"certificate"`
 		Algorithms  []string          `json:"algorithms"`
 		Keys        map[string]string `json:"keys"`
+		// Rotation rotates the keys on a schedule; nil: only by hand.
+		Rotation *KeyRotation `json:"rotation"`
 	} `json:"signing"`
 
 	TLS struct {
@@ -534,6 +536,9 @@ func checkLifetimes(file []byte) error {
 		Tokens     map[string]Duration `json:"tokens"`
 		DeviceFlow map[string]any      `json:"device_flow"`
 		CIBA       map[string]any      `json:"ciba"`
+		Signing    struct {
+			Rotation map[string]any `json:"rotation"`
+		} `json:"signing"`
 	}
 	// The file has already been decoded once, so this cannot fail.
 	_ = json.Unmarshal(file, &raw)
@@ -549,6 +554,13 @@ func checkLifetimes(file []byte) error {
 				if d, err := time.ParseDuration(s); err == nil && d <= 0 {
 					return fmt.Errorf("device_flow.%s must be greater than zero, got %q", name, s)
 				}
+			}
+		}
+	}
+	if v, written := raw.Signing.Rotation["keep_previous"]; written {
+		if s, ok := v.(string); ok {
+			if d, err := time.ParseDuration(s); err == nil && d <= 0 {
+				return fmt.Errorf("signing.rotation.keep_previous must be greater than zero, got %q", s)
 			}
 		}
 	}
@@ -701,6 +713,9 @@ func (c *Config) applyDefaults() error {
 		return errors.New("signing.key and signing.certificate must be set together")
 	}
 	if err := c.checkSigning(); err != nil {
+		return err
+	}
+	if err := c.checkRotation(); err != nil {
 		return err
 	}
 	for _, cl := range c.Clients {
@@ -895,6 +910,61 @@ func CheckAPIScopes(names []string) error {
 
 // Secure reports whether the issuer uses https (controls cookie Secure flag).
 func (c *Config) Secure() bool { return strings.HasPrefix(c.Issuer, "https://") }
+
+// KeyRotation is signing.rotation: every algorithm's key is rotated Every,
+// and the previous keys retired KeepPrevious after each rotation.
+type KeyRotation struct {
+	Every        Duration `json:"every"`
+	KeepPrevious Duration `json:"keep_previous"`
+}
+
+// UnmarshalJSON decodes signing.rotation strictly, naming the setting in
+// its errors (the file's decoder names only the member).
+func (r *KeyRotation) UnmarshalJSON(b []byte) error {
+	type plain KeyRotation
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	var v plain
+	if err := d.Decode(&v); err != nil {
+		return fmt.Errorf("signing.rotation: %w", err)
+	}
+	*r = KeyRotation(v)
+	return nil
+}
+
+// MinRotation is the shortest signing.rotation.every.
+const MinRotation = time.Minute
+
+// KeyRotation gives the rotation schedule: every is 0 without one. keep is
+// keep_previous, by default the longer of the access and ID token
+// lifetimes, at most every, so tokens signed just before a rotation verify
+// until they expire.
+func (c *Config) KeyRotation() (every, keep time.Duration) {
+	r := c.Signing.Rotation
+	if r == nil {
+		return 0, 0
+	}
+	every, keep = r.Every.Duration, r.KeepPrevious.Duration
+	if keep == 0 {
+		keep = max(c.Tokens.AccessTokenTTL.Duration, c.Tokens.IDTokenTTL.Duration)
+	}
+	return every, min(keep, every)
+}
+
+// checkRotation checks signing.rotation.
+func (c *Config) checkRotation() error {
+	r := c.Signing.Rotation
+	if r == nil {
+		return nil
+	}
+	if r.Every.Duration < MinRotation {
+		return fmt.Errorf("signing.rotation.every must be at least %s, such as \"24h\"", MinRotation)
+	}
+	if r.KeepPrevious.Duration > r.Every.Duration {
+		return fmt.Errorf("signing.rotation.keep_previous (%s) must not be longer than every (%s): a rotation would drop a previous key that is still kept", r.KeepPrevious.Duration, r.Every.Duration)
+	}
+	return nil
+}
 
 // checkSigning refuses an unknown algorithm in signing.algorithms and a
 // key in signing.keys that is not for an enabled PS256 or ES256.

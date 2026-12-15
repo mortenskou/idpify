@@ -3,6 +3,7 @@
 How the signing keys are rotated, which algorithm signs which token, and the algorithm faults.
 
 - [Rotating the signing key](#rotating-the-signing-key)
+  - [Scheduled rotation](#scheduled-rotation)
 - [Signing algorithms](#signing-algorithms)
 - [Algorithm faults](#algorithm-faults)
 
@@ -10,7 +11,7 @@ IdPify signs tokens and SAML messages with keys it generates (or that you config
 
 ## Rotating the signing key
 
-Real identity providers rotate their signing keys, and apps that cache the JWKS or the SAML metadata often break when they do. IdPify rotates when your test says so, with the [test API](test-api.md) or the "Signing keys" card on the admin overview:
+Real identity providers rotate their signing keys, and apps that cache the JWKS or the SAML metadata often break when they do. IdPify rotates when your test says so, with the [test API](test-api.md) or the "Signing keys" card on the admin overview, and, if you set a [schedule](#scheduled-rotation), on its own:
 
 ```sh
 curl -s -X POST -H "Authorization: Bearer $IDP_TEST_API_KEY" http://localhost:8080/test/keys/rotate
@@ -25,6 +26,22 @@ curl -s -X POST -H "Authorization: Bearer $IDP_TEST_API_KEY" http://localhost:80
 - **Fault `unknown_kid`:** a client with this fault gets tokens validly signed with the current key but carrying a `kid` that is in no published key set, to test that your app refuses a key it can't find even after refetching the JWKS.
 
 Example: [`examples/oidc-key-rotation`](../examples/oidc-key-rotation/).
+
+### Scheduled rotation
+
+Hosted providers rotate on their own, and an app that fetched the JWKS once breaks days later. To find that in a long-running test or development setup, give the keys a schedule:
+
+```json
+"signing": {"rotation": {"every": "24h", "keep_previous": "2h"}}
+```
+
+- **`every`** (at least `1m`): every algorithm's key is rotated, as by hand, once that long has passed since the last rotation, or since the start when there was none. A rotation by hand restarts the schedule.
+- **`keep_previous`** (optional, at most `every`): the previous keys are retired that long after each rotation. The default is the longer of `tokens.access_token_ttl` and `tokens.id_token_ttl`, at most `every`, so a token signed just before a rotation verifies until it expires.
+- **Shown** on the admin overview's "Signing keys" card (the next rotation and, while a previous key is published, when it is retired) and in the test API's key answers as `next_rotation` and `previous_retires`.
+- **Restarts:** with generated keys in a `data_dir`, the time of the last rotation is kept in `signing_rotation.json`, so a restart keeps the schedule, and a rotation that fell due while the server was down happens within a second of the start. With a configured `signing.key` or in memory, the schedule starts again at each start.
+- **Failures:** a scheduled rotation or retirement whose keys can't be saved changes nothing, is logged, and is tried again a minute later.
+
+Without `signing.rotation` nothing rotates on its own, and a previous key from a rotation by hand stays until you retire it.
 
 ## Signing algorithms
 

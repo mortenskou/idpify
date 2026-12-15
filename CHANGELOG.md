@@ -2,6 +2,12 @@
 
 What changed in each IdPify release, newest first. IdPify follows semantic versioning from 1.0.0: what counts as a breaking change is in [Versions and upgrades](https://idpify.net/docs/versioning). Each release's files, checksums and container images are on the [releases page](https://github.com/mortenskou/idpify/releases).
 
+## [Unreleased]
+
+### Added
+
+- **Scheduled key rotation:** with `signing.rotation` (`{"every": "24h", "keep_previous": "2h"}`) IdPify rotates its signing keys on its own and retires the previous ones after a grace period, so apps that never refetch the JWKS fail in a long-running test as they would with a hosted provider. The admin overview and the test API show when the next rotation is due. See [Scheduled rotation](https://idpify.net/docs/signing-keys#scheduled-rotation).
+
 ## [1.2.0] - 2026-12-15
 
 IdPify 1.2.0 adds `client_secret_jwt` client authentication, and makes the Google and Firebase profiles refuse client algorithms Google never uses.

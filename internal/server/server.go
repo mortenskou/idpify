@@ -44,8 +44,11 @@ type Server struct {
 	// none) and keyCN the common name of their certificates. algDir is
 	// where generated keys of the other algorithms are saved ("" in
 	// memory), except those in algConfigured, which come from signing.keys.
-	keySnap       atomic.Pointer[keySnapshot]
-	keyMu         sync.Mutex
+	keySnap atomic.Pointer[keySnapshot]
+	keyMu   sync.Mutex
+	// rotationRetry holds back the rotation schedule after a failure
+	// (rotationTick), under keyMu.
+	rotationRetry time.Time
 	keyDir        string
 	keyCN         string
 	algDir        string
@@ -97,10 +100,11 @@ type Server struct {
 	// toolkitMFA holds the Identity Toolkit's sign-ins waiting for a
 	// second factor, by mfaPendingCredential (firebase_toolkit.go).
 	toolkitMFA *cache[*toolkitPending]
-	// now is the clock of the device flow's expiry and polling interval
-	// and of a refresh token's own expiry (refreshGrant.Expires), replaced
-	// in tests.
-	now func() time.Time
+	// clock is the clock of the device flow's expiry and polling interval
+	// and of a refresh token's own expiry (refreshGrant.Expires) and of the
+	// key rotation schedule, replaced in tests (setClock). Background work
+	// reads it too, hence atomic.
+	clock atomic.Pointer[func() time.Time]
 
 	// bclTimeout bounds each back-channel logout delivery (nanoseconds;
 	// tests shorten it), bclTransport is the transport of those requests.
@@ -226,10 +230,16 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	// directory; configured and in-memory keys rotate until the next start.
 	var previous *signingKey
 	keyDir := ""
+	rotated := time.Now()
 	if cfg.Signing.Key == "" && dataDir != "" {
 		keyDir = dataDir
 		if previous, err = loadPreviousKey(dataDir, u.Hostname(), key); err != nil {
 			return nil, err
+		}
+		if at, ok, err := loadRotated(dataDir); err != nil {
+			return nil, err
+		} else if ok {
+			rotated = at
 		}
 	}
 	others, algConfigured, err := loadAlgKeys(cfg, dataDir)
@@ -246,13 +256,15 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 		rp:       webauthn.RP{ID: cfg.WebAuthn.RPID, Name: cfg.WebAuthn.RPName, Origins: cfg.WebAuthn.Origins},
 		sessions: newCache[*Session](), flows: newCache[*Flow](), pending: newCache[*Pending](),
 		codes: newCache[*codeGrant](), refresh: newCache[*refreshGrant](), logouts: newCache[*logoutState](),
-		devices: newCache[*deviceGrant](), userCodes: newCache[string](), ciba: newCache[*cibaRequest](), cibaIDs: newCache[string](), assertions: newCache[struct{}](), pushed: newCache[*pushedRequest](), dpopJTIs: newCache[struct{}](), dpopNonces: newCache[struct{}](), opaque: newCache[*opaqueGrant](), toolkitMFA: newCache[*toolkitPending](), now: time.Now,
+		devices: newCache[*deviceGrant](), userCodes: newCache[string](), ciba: newCache[*cibaRequest](), cibaIDs: newCache[string](), assertions: newCache[struct{}](), pushed: newCache[*pushedRequest](), dpopJTIs: newCache[struct{}](), dpopNonces: newCache[struct{}](), opaque: newCache[*opaqueGrant](), toolkitMFA: newCache[*toolkitPending](),
 		scimLog: newSCIMLog(), done: make(chan struct{}), stopping: make(chan struct{}),
 	}
 	if prof.crossSiteSession && !cfg.Secure() {
 		log.Info("the session cookie is SameSite=Lax because the issuer is http: " + crossSiteNote + ", as SameSite=None cookies must be Secure")
 	}
-	s.keySnap.Store(newKeySnapshot(current, previous, others))
+	snap := newKeySnapshot(current, previous, others)
+	snap.rotated = rotated
+	s.keySnap.Store(snap)
 	s.bclTimeout.Store(int64(defaultBCLTimeout))
 	s.soapTimeout.Store(int64(defaultSOAPTimeout))
 	s.scimTimeout.Store(int64(defaultSCIMTimeout))
@@ -277,6 +289,9 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	}
 	s.resetOutages()
 	go s.janitor()
+	if every, _ := cfg.KeyRotation(); every > 0 {
+		go s.rotationLoop()
+	}
 	return s, nil
 }
 
@@ -298,6 +313,17 @@ func (s *Server) Stopping() { s.stoppingOnce.Do(func() { close(s.stopping) }) }
 
 // Handler returns the root HTTP handler.
 func (s *Server) Handler() http.Handler { return s.handler }
+
+// now is the server's clock: time.Now, or the one setClock gave.
+func (s *Server) now() time.Time {
+	if f := s.clock.Load(); f != nil {
+		return (*f)()
+	}
+	return time.Now()
+}
+
+// setClock replaces the server's clock (tests).
+func (s *Server) setClock(f func() time.Time) { s.clock.Store(&f) }
 
 func (s *Server) janitor() {
 	t := time.NewTicker(time.Minute)
