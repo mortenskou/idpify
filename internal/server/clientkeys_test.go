@@ -852,7 +852,9 @@ func TestRegisterUnsupportedKeyMetadata(t *testing.T) {
 	n := len(e.srv.store.Clients())
 	private := map[string]any{"keys": []any{with2(k.jwk(), "d", "AQAB")}}
 	for name, md := range map[string]map[string]any{
-		"jwks_uri":                     {"jwks_uri": "http://app.test/jwks", "token_endpoint_auth_method": "private_key_jwt"},
+		"jwks and jwks_uri":            {"jwks": json.RawMessage(jwksOf(k)), "jwks_uri": "http://app.test/jwks", "token_endpoint_auth_method": "private_key_jwt"},
+		"ftp jwks_uri":                 {"jwks_uri": "ftp://app.test/jwks", "token_endpoint_auth_method": "private_key_jwt"},
+		"jwks_uri with user info":      {"jwks_uri": "http://user@app.test/jwks", "token_endpoint_auth_method": "private_key_jwt"},
 		"private key":                  {"jwks": private},
 		"private_key_jwt without jwks": {"token_endpoint_auth_method": "private_key_jwt"},
 		"tls_client_auth":              {"token_endpoint_auth_method": "tls_client_auth"},

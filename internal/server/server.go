@@ -100,6 +100,8 @@ type Server struct {
 	// toolkitMFA holds the Identity Toolkit's sign-ins waiting for a
 	// second factor, by mfaPendingCredential (firebase_toolkit.go).
 	toolkitMFA *cache[*toolkitPending]
+	// jwks holds the key sets fetched from clients' jwks_uri (jwksuri.go).
+	jwks jwksCache
 	// clock is the clock of the device flow's expiry and polling interval
 	// and of a refresh token's own expiry (refreshGrant.Expires) and of the
 	// key rotation schedule, replaced in tests (setClock). Background work

@@ -6,6 +6,7 @@ The OpenID Connect and OAuth 2.0 features that have settings or rules worth know
 - [Consent](#consent)
 - [Implicit and hybrid flows](#implicit-and-hybrid-flows)
 - [Key-based clients](#key-based-clients)
+  - [Keys from a URL](#keys-from-a-url)
 - [Signed request objects](#signed-request-objects)
 - [Pushed authorization requests](#pushed-authorization-requests)
 - [DPoP](#dpop)
@@ -72,7 +73,7 @@ Discovery lists all six response types, the `fragment` mode and the `implicit` g
 
 ## Key-based clients
 
-Apps built for FAPI, Open Banking or Entra ID certificate credentials authenticate with a JWT signed by their private key instead of a secret (`private_key_jwt`, RFC 7523). IdPify keeps only the public keys, as an inline JWK set per client: in `config.json` (`jwks`), on the admin client form ("Public keys"), or in [registration](#dynamic-client-registration). Keys must be RSA of 2048 to 8192 bits or EC P-256; a set with a private part, an RSA key under 2048 or over 8192 bits, another curve, `use` `enc` or a repeated `kid` is refused with an error naming the key and the rule.
+Apps built for FAPI, Open Banking or Entra ID certificate credentials authenticate with a JWT signed by their private key instead of a secret (`private_key_jwt`, RFC 7523). IdPify keeps only the public keys, as an inline JWK set per client or the URL it publishes them at ([below](#keys-from-a-url)): in `config.json` (`jwks` or `jwks_uri`), on the admin client form ("Public keys" or "Public keys URL"), or in [registration](#dynamic-client-registration). Keys must be RSA of 2048 to 8192 bits or EC P-256; a set with a private part, an RSA key under 2048 or over 8192 bits, another curve, `use` `enc` or a repeated `kid` is refused with an error naming the key and the rule.
 
 **A key client.** Set `token_endpoint_auth_method` to `private_key_jwt` (client type "Private key JWT" on the admin form). Such a client has no secret, and a secret sent for it is refused. Secret clients may hold keys too, for request objects.
 
@@ -80,6 +81,15 @@ Apps built for FAPI, Open Banking or Entra ID certificate credentials authentica
 {"client_id": "api", "redirect_uris": ["http://localhost:3000/cb"], "token_endpoint_auth_method": "private_key_jwt",
  "jwks": {"keys": [{"kty": "RSA", "kid": "key-1", "n": "...", "e": "AQAB"}]}}
 ```
+
+### Keys from a URL
+
+Apps that publish their keys, and rotate them by publishing a new set, can name the URL instead: `"jwks_uri": "https://app.example/.well-known/jwks.json"` (an absolute http or https URL without user info or a fragment; a client has `jwks` or `jwks_uri`, never both).
+
+- **When:** IdPify fetches the set the first time it needs it (an assertion or a request object), not at startup.
+- **How:** a GET with a 5-second timeout that follows no redirects and reads at most 64 KiB. Only status 200 with a set that passes the rules for inline keys is used.
+- **Caching:** the set is kept for 5 minutes. A JWT signed with a key that isn't in it (an unknown `kid`, or no key that verifies) makes IdPify fetch again, at most once every 10 seconds per client, so an app's own key rotation works as with hosted providers. `/test/reset` forgets every fetched set.
+- **Failures:** the app gets `invalid_client` (or `invalid_request_object`) with one description whatever went wrong, so the endpoint can't be used to probe other hosts. The reason (status, connection error, a refused key) is in IdPify's log and on the client's admin page, with the time of the last fetch.
 
 **Making a key and an assertion.** With `openssl` and a few lines of Python (`cryptography` package):
 
@@ -145,7 +155,7 @@ A client with keys can send its authorization request as a JWT signed with one o
 
 Discovery lists `private_key_jwt`, `token_endpoint_auth_signing_alg_values_supported` (`["RS256","PS256","ES256","HS256"]`, HS256 for [secret-signed assertions](#secret-signed-assertions)) and `request_object_signing_alg_values_supported` (`["RS256","PS256","ES256"]`), `request_parameter_supported: true` and `request_uri_parameter_supported: false`.
 
-**Why no `jwks_uri` or `request_uri` by reference.** Both would make IdPify fetch URLs a client chooses: an SSRF path into the test network, and tests that depend on the network. Paste the public keys instead; every client library can export them.
+**Why no `request_uri` by reference.** It would make IdPify fetch a URL from the request itself, which anyone can send. Client keys can come from a URL ([Keys from a URL](#keys-from-a-url)), but that URL is part of the client's registration, and what it answers never reaches the caller.
 
 ## Pushed authorization requests
 
@@ -328,8 +338,8 @@ curl -s -X DELETE -H "Authorization: Bearer $RAT" http://localhost:8080/register
 - **Housekeeping:** registered clients stay until deleted, also across restarts with a `data_dir`. `/test/reset` removes them.
 - **Browser apps:** `allowed_origins` and `allow_any_origin`, checked like the [configuration settings](#browser-apps-cors) (400 `invalid_client_metadata` for a value that is not an origin, or `*` without `allow_any_origin`). Reads return them.
 - **CIBA:** `backchannel_token_delivery_mode` (`poll` or `ping`; `push` is refused), `backchannel_client_notification_endpoint` (required for `ping`), and `backchannel_user_code_parameter` (only `false`). With CIBA on, `grant_types` may list `urn:openid:params:grant-type:ciba` (not for a public client). `backchannel_authentication_request_signing_alg` is refused: signed CIBA requests are not supported. Reads return them. See [CIBA](#ciba).
-- **Keys:** `jwks` (inline public keys, checked like the `jwks` setting), `token_endpoint_auth_method` `private_key_jwt` (needs `jwks`; no secret is issued) or `client_secret_jwt` (a secret is issued, for [HS256 assertions](#secret-signed-assertions)), `require_signed_request_object`, `require_pushed_authorization_requests` and `dpop_bound_access_tokens` (see [DPoP](#dpop); `dpop_nonce` is not registration metadata and is ignored). Reads return them. `jwks_uri` is refused: IdPify fetches nothing.
-- **Not supported:** software statements, `jwks_uri`, and per-client restrictions: `grant_types` is checked and echoed, but a client can use every grant, like any other client.
+- **Keys:** `jwks` (inline public keys, checked like the `jwks` setting) or `jwks_uri` ([fetched](#keys-from-a-url); not both), `token_endpoint_auth_method` `private_key_jwt` (needs one of them; no secret is issued) or `client_secret_jwt` (a secret is issued, for [HS256 assertions](#secret-signed-assertions)), `require_signed_request_object`, `require_pushed_authorization_requests` and `dpop_bound_access_tokens` (see [DPoP](#dpop); `dpop_nonce` is not registration metadata and is ignored). Reads return them.
+- **Not supported:** software statements, and per-client restrictions: `grant_types` is checked and echoed, but a client can use every grant, like any other client.
 - **Open registration** lets anyone who can reach IdPify create clients. The server logs a warning at start. Outside a private test network, set `registration.initial_access_token`.
 
 ## Device flow

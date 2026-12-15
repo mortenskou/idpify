@@ -86,12 +86,9 @@ func (s *Server) authenticateAssertion(r *http.Request) (*store.Client, *oauthEr
 	var claims map[string]any
 	switch c.AuthMethod {
 	case config.AuthPrivateKeyJWT:
-		ks, err := jose.ParseClientKeys(c.JWKS)
-		if err != nil {
-			return fail("the client's key set is not usable: " + err.Error())
-		}
-		if _, claims, err = jose.VerifyClientJWT(tok, ks); err != nil {
-			return fail("client assertion: " + err.Error())
+		var msg string
+		if claims, msg = s.verifyClientJWT(c, tok); msg != "" {
+			return fail("client assertion: " + msg)
 		}
 	case config.AuthClientSecretJWT:
 		if _, claims, err = jose.VerifySecretJWT(tok, []byte(c.Secret)); err != nil {
