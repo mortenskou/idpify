@@ -914,10 +914,15 @@ func (c *Config) checkSigning() error {
 }
 
 // CheckClientAlg refuses a client's algorithm setting that is not enabled,
-// naming the setting and the enabled algorithms.
+// or not RS256 under the Google and Firebase profiles, naming the setting and
+// what to use instead.
 func (c *Config) CheckClientAlg(setting, alg string) error {
-	if c.AlgorithmEnabled(alg) {
+	if c.AlgorithmEnabled(alg) && (!c.rs256Profile() || alg == "" || alg == jose.RS256) {
 		return nil
+	}
+	if c.AlgorithmEnabled(alg) {
+		return fmt.Errorf("%s %q is not available under the %s profile, as %s signs with RS256 only; set RS256 or remove the setting",
+			setting, alg, c.Profile(), map[string]string{ProfileGoogle: "Google", ProfileFirebase: "Firebase"}[c.Profile()])
 	}
 	return fmt.Errorf("%s %q is not an enabled signing algorithm; use one of: %s (enable more in signing.algorithms)",
 		setting, alg, strings.Join(c.SigningAlgorithms(), ", "))
@@ -939,4 +944,21 @@ func (c *Config) SigningAlgorithms() []string {
 // means RS256.
 func (c *Config) AlgorithmEnabled(alg string) bool {
 	return alg == "" || alg == jose.RS256 || slices.Contains(c.Signing.Algorithms, alg)
+}
+
+// ClientAlgorithms returns the algorithms a client's ID token and access
+// token settings may name: the enabled ones, or only RS256 under the Google
+// and Firebase profiles, as Google signs with RS256 only.
+func (c *Config) ClientAlgorithms() []string {
+	if c.rs256Profile() {
+		return []string{jose.RS256}
+	}
+	return c.SigningAlgorithms()
+}
+
+// rs256Profile reports whether the profile signs clients' tokens with RS256
+// only.
+func (c *Config) rs256Profile() bool {
+	p := c.Profile()
+	return p == ProfileGoogle || p == ProfileFirebase
 }

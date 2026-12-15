@@ -91,3 +91,39 @@ func TestAlgorithmFaultNames(t *testing.T) {
 		}
 	}
 }
+
+// A web client with one algorithm setting, under an emulation profile.
+func profileClientAlg(emulate, member, alg, algs string) string {
+	return `{"emulate": ` + emulate + `, "signing": {"algorithms": ` + algs + `}, ` + minimalAdmin +
+		`, "clients": [{"client_id": "web", "client_secret": "s", "redirect_uris": ["http://a.test/cb"], "` + member + `": "` + alg + `"}]}`
+}
+
+// Spec: emulation-profiles / Config file client with PS256 under Google
+func TestGoogleClientAlgorithmRS256Only(t *testing.T) {
+	t.Parallel()
+	wantLoadErr(t, "google PS256", profileClientAlg(`{"profile": "google"}`, "id_token_signed_response_alg", "PS256", `["PS256"]`),
+		`"web"`, "id_token_signed_response_alg", "google", "RS256")
+	if _, err := Load(writeConfig(t, profileClientAlg(`{"profile": "google"}`, "id_token_signed_response_alg", "RS256", `["PS256"]`))); err != nil {
+		t.Errorf("google RS256: %v", err)
+	}
+}
+
+// Spec: emulation-profiles / Config file client with ES256 under Firebase
+func TestFirebaseClientAlgorithmRS256Only(t *testing.T) {
+	t.Parallel()
+	wantLoadErr(t, "firebase ES256", profileClientAlg(`{"profile": "firebase", "firebase": {"project_id": "demo-idpify"}}`, "access_token_signed_response_alg", "ES256", `["ES256"]`),
+		`"web"`, "access_token_signed_response_alg", "firebase", "RS256")
+}
+
+// Spec: emulation-profiles / Other profiles keep the algorithms
+// (loading; the token's alg is checked in internal/server)
+func TestEntraClientAlgorithmKept(t *testing.T) {
+	t.Parallel()
+	c, err := Load(writeConfig(t, profileClientAlg(`{"profile": "entra", "entra": {"tenant_id": "11111111-2222-3333-4444-555555555555"}}`, "id_token_signed_response_alg", "PS256", `["PS256"]`)))
+	if err != nil || c.Clients[0].IDTokenAlg != "PS256" {
+		t.Fatalf("entra PS256: %v", err)
+	}
+	if got := c.ClientAlgorithms(); len(got) != 2 {
+		t.Errorf("ClientAlgorithms %v", got)
+	}
+}

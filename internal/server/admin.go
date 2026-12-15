@@ -412,10 +412,10 @@ var algLabels = map[string]string{
 	jose.ES256: "ES256 — ECDSA P-256",
 }
 
-// algOptions are the enabled signing algorithms as select options.
+// algOptions are the algorithms a client may use, as select options.
 func (s *Server) algOptions() []option {
 	var out []option
-	for _, a := range s.cfg.SigningAlgorithms() {
+	for _, a := range s.cfg.ClientAlgorithms() {
 		out = append(out, option{a, algLabels[a]})
 	}
 	return out
@@ -567,6 +567,8 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 	for _, a := range [][2]string{{"ID token algorithm", c.IDTokenAlg}, {"Access token algorithm", c.AccessTokenAlg}} {
 		if !s.cfg.AlgorithmEnabled(a[1]) {
 			errMsg = fmt.Sprintf("%s %s is not enabled. Choose one of %s, or enable it in signing.algorithms.", a[0], a[1], strings.Join(s.cfg.SigningAlgorithms(), ", "))
+		} else if !slices.Contains(s.cfg.ClientAlgorithms(), algOr(a[1])) {
+			errMsg = fmt.Sprintf("%s %s is not available under the %s profile, which signs with RS256 only. Choose RS256.", a[0], a[1], s.cfg.Profile())
 		}
 	}
 	switch {

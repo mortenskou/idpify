@@ -409,7 +409,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m, err := parseMetadata(r, s.cfg.SigningAlgorithms(), s.cfg.CIBA.Enabled)
+	m, err := parseMetadata(r, s.cfg.ClientAlgorithms(), s.cfg.CIBA.Enabled)
 	if err != nil {
 		s.metadataFailed(w, err)
 		return
@@ -476,7 +476,7 @@ func (s *Server) handleRegistrationRead(w http.ResponseWriter, r *http.Request, 
 var errRegistrationGone = errors.New("the registration changed")
 
 func (s *Server) handleRegistrationUpdate(w http.ResponseWriter, r *http.Request, c *store.Client) {
-	m, err := parseMetadata(r, s.cfg.SigningAlgorithms(), s.cfg.CIBA.Enabled)
+	m, err := parseMetadata(r, s.cfg.ClientAlgorithms(), s.cfg.CIBA.Enabled)
 	if err != nil {
 		s.metadataFailed(w, err)
 		return
