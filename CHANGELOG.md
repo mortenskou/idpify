@@ -2,6 +2,12 @@
 
 What changed in each IdPify release, newest first. IdPify follows semantic versioning from 1.0.0: what counts as a breaking change is in [Versions and upgrades](https://idpify.net/docs/versioning). Each release's files, checksums and container images are on the [releases page](https://github.com/mortenskou/idpify/releases).
 
+## [Unreleased]
+
+### Documentation
+
+- [Known limitations](https://idpify.net/docs/limitations) no longer says provisioning lacks `manager`, which 1.1.0 added.
+
 ## [1.1.0] - 2026-12-14
 
 IdPify 1.1.0 adds outages, so you can test how your app copes with a provider that is slow or down, and follows Entra ID more closely for large group memberships and SCIM provisioning.
