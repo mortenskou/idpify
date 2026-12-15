@@ -54,7 +54,8 @@
 <section class="ma-card">
   <div class="ma-card-header"><div><h2 class="ma-card-title">Details</h2></div></div>
   <div class="ma-card-body app-stack">
-    <dl class="app-kv"><dt>Subject</dt><dd><code>{{.D.Edit.ID}}</code></dd><dt>Created</dt><dd>{{fmtTime .D.Edit.CreatedAt}}</dd><dt>Last sign-in</dt><dd>{{fmtTime .D.Edit.LastLogin}}</dd></dl>
+    <dl class="app-kv"><dt>Subject</dt><dd><code>{{.D.Edit.ID}}</code></dd><dt>Created</dt><dd>{{fmtTime .D.Edit.CreatedAt}}</dd><dt>Last sign-in</dt><dd>{{fmtTime .D.Edit.LastLogin}}</dd>{{if not .D.LockedUntil.IsZero}}<dt>Password sign-in</dt><dd><span class="ma-badge ma-badge--danger"><span class="ma-badge-dot"></span>Locked</span><div class="ma-cell-secondary">Locked until {{fmtTime .D.LockedUntil}}</div></dd>{{end}}</dl>
+    {{if not .D.LockedUntil.IsZero}}<form method="post" action="/admin/users/{{.D.Edit.ID}}/unlock"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">Unlock</button></form>{{end}}
     <form method="post" action="/admin/users/{{.D.Edit.ID}}/revoke-sessions" data-confirm="Revoke all sessions of {{.D.Edit.Username}}?" data-confirm-text="They are signed out everywhere and every refresh token they hold stops working, also if they are disabled and enabled again. Access tokens already issued stay valid until they expire." data-confirm-action="Revoke all sessions">
       <input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">Revoke all sessions</button>
     </form>

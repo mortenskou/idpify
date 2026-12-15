@@ -2144,3 +2144,27 @@ Under the Google and Firebase profiles, a client's ID token and access token alg
 - **GIVEN** the Entra profile, PS256 enabled and a client with `id_token_signed_response_alg` `PS256`
 - **WHEN** the configuration is loaded and the client gets an ID token
 - **THEN** loading succeeds and the ID token's `alg` is `PS256`
+
+### Requirement: Entra's lockout answer
+Under the Entra profile a locked account SHALL be refused on the sign-in page with Entra's text, "Your account is temporarily locked to prevent unauthorized use. Try again later, and if you still have trouble, contact your admin.", and at the tenant token paths' password grant with 400 `invalid_grant` in Entra's error shape with `AADSTS50053`. The root `/token` keeps IdPify's answer.
+
+#### Scenario: Entra's lockout
+- **GIVEN** the Entra profile and a locked account
+- **WHEN** the browser posts its correct password, and a client requests tokens for it with the password grant at the tenant token path
+- **THEN** the page is 401 with Entra's lockout text, and the token answer is 400 `invalid_grant` with `error_codes` [50053]
+
+### Requirement: Okta hides lockouts
+Under the Okta profile a locked account SHALL be refused as for a wrong password, on the sign-in page and at the password grant, as Okta does when a password policy does not show lockout failures (its default).
+
+#### Scenario: Okta hides the lockout
+- **GIVEN** the Okta profile and a locked account
+- **WHEN** the browser posts its correct password
+- **THEN** the page is 401 with "Incorrect username or password."
+
+### Requirement: Auth0's lockout answer
+Under the Auth0 profile a locked account SHALL be refused on the sign-in page with "Your account has been blocked after multiple consecutive login attempts." and at the password grant with 429 `too_many_attempts` and that description.
+
+#### Scenario: Auth0's lockout
+- **GIVEN** the Auth0 profile and a locked account
+- **WHEN** a client requests tokens for it with the password grant at `/oauth/token`
+- **THEN** the answer is 429 with `error` `too_many_attempts` and `error_description` "Your account has been blocked after multiple consecutive login attempts."

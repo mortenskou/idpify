@@ -23,6 +23,7 @@ var flashMessages = map[string]string{
 	"passkey-removed":     "Passkey removed.",
 	"saved":               "Saved.",
 	"outage-added":        "Outage added. It is in effect now.",
+	"unlocked":            "Account unlocked. The user can sign in with their password again.",
 	"rate-limit-added":    "Rate limit added. It is in effect now.",
 	"rate-limit-removed":  "Rate limit removed.",
 	"rate-limits-removed": "All rate limits removed.",

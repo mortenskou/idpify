@@ -718,3 +718,86 @@ The enrollment page and every enrollment endpoint MUST act only for a sign-in at
 - **GIVEN** an application whose MFA policy is `required` and a user with no second factor
 - **WHEN** the password step succeeds and the browser confirms a valid code at `/login/enroll/totp`
 - **THEN** the user has TOTP enabled and the sign-in completes with `amr` `pwd`, `otp`, `mfa`
+
+### Requirement: Accounts lock after too many wrong passwords
+When the configuration has `lockout`, the system SHALL count wrong passwords for an existing user with a password at the sign-in page, the test-mode password grant and the Firebase Identity Toolkit's password sign-in. After `attempts` wrong passwords in a row the account MUST be locked for `duration`: every password attempt for it is refused, the correct password included, and refused attempts are not counted. Without `lockout` no account is ever locked.
+
+#### Scenario: Account locked after too many wrong passwords
+- **GIVEN** `lockout` with `attempts` 3 and `duration` "1m"
+- **WHEN** the browser posts a user's username with a wrong password three times and then with the correct password
+- **THEN** the first three answers are 401 with "Incorrect username or password.", and the fourth is 401 with "This account is locked after too many failed sign-ins. Try again in 60 seconds." and no session is created
+
+#### Scenario: Lockout off by default
+- **GIVEN** no `lockout` in the configuration
+- **WHEN** the browser posts a wrong password twenty times and then the correct password
+- **THEN** the last sign-in succeeds
+
+#### Scenario: Unknown usernames are not counted
+- **GIVEN** `lockout` with `attempts` 2
+- **WHEN** the browser posts a username that does not exist three times
+- **THEN** every answer is 401 with "Incorrect username or password."
+
+### Requirement: A lockout ends and success resets the count
+A locked account SHALL accept a password again once `duration` has passed; the first wrong password after that MUST lock it again. A successful password sign-in SHALL set the count to zero.
+
+#### Scenario: Lockout ends and a wrong password locks again
+- **GIVEN** an account locked with `duration` "1m"
+- **WHEN** a minute passes, a wrong password is posted, and then the correct one
+- **THEN** the wrong password is answered "Incorrect username or password." and the correct one is refused as locked
+
+#### Scenario: Success resets the count
+- **GIVEN** `lockout` with `attempts` 3
+- **WHEN** two wrong passwords, the correct password, then two more wrong passwords and the correct password are posted
+- **THEN** both correct passwords sign the user in
+
+### Requirement: Locked accounts are refused at the password grant and the toolkit
+The test-mode password grant SHALL count and refuse like the sign-in page, answering a locked account with 400 `invalid_grant`; the Firebase Identity Toolkit's password sign-in SHALL answer it with 400 `TOO_MANY_ATTEMPTS_TRY_LATER` in Google's error shape.
+
+#### Scenario: Password grant counts and refuses
+- **GIVEN** `lockout` with `attempts` 2 and the password grant enabled
+- **WHEN** a client requests tokens with a wrong password twice and then with the correct one
+- **THEN** the first two answers are 400 `invalid_grant` "incorrect username or password" and the third is 400 `invalid_grant` with a description saying the account is locked, and no tokens are issued
+
+#### Scenario: Firebase toolkit counts and refuses
+- **GIVEN** the Firebase profile with the toolkit and `lockout` with `attempts` 2
+- **WHEN** `signInWithPassword` is called with a wrong password twice and then with the correct one
+- **THEN** the third answer is 400 with the message "TOO_MANY_ATTEMPTS_TRY_LATER : We have blocked all requests from this device due to unusual activity. Try again later." and no tokens
+
+### Requirement: Locked accounts can be unlocked
+An administrator SHALL see a locked account's lock on its user page and be able to unlock it with a CSRF-protected form; the test API SHALL offer `POST /test/users/{username}/unlock` (204, 404 for an unknown user). Unlocking, `/test/reset` and a restart set the count to zero.
+
+#### Scenario: Admin unlocks an account
+- **GIVEN** a locked account
+- **WHEN** an administrator opens its user page and posts Unlock with the CSRF token
+- **THEN** the page showed "Locked until", the answer redirects back to the user page, and the correct password signs the user in
+
+#### Scenario: Unlock without CSRF token
+- **GIVEN** a locked account
+- **WHEN** an administrator posts Unlock without the CSRF token
+- **THEN** the answer is 403 and the account stays locked
+
+#### Scenario: Test API unlocks
+- **GIVEN** a locked account and the test API
+- **WHEN** `POST /test/users/{username}/unlock` is called with the key
+- **THEN** the answer is 204 and the correct password signs the user in
+
+#### Scenario: Unlock of an unknown user
+- **WHEN** `POST /test/users/nosuch/unlock` is called with the key
+- **THEN** the answer is 404
+
+#### Scenario: Reset unlocks
+- **GIVEN** a locked account
+- **WHEN** `/test/reset` is called
+- **THEN** the correct password signs the user in
+
+### Requirement: Lockout settings are checked
+The system MUST refuse at start a `lockout` with `attempts` outside 1 to 100, a `duration` outside 1s to 24h or missing, or an unknown member, naming the problem.
+
+#### Scenario: Lockout from the configuration file
+- **GIVEN** `"lockout": {"attempts": 5, "duration": "15m"}`
+- **WHEN** the configuration is loaded
+- **THEN** it loads with 5 attempts and 15 minutes
+
+#### Scenario: Invalid lockout settings
+- **WHEN** the configuration has `lockout` with `attempts` 0, or `duration` "500ms", or `duration` missing, or an unknown member
+- **THEN** loading fails with an error that starts with "lockout:" and names the problem

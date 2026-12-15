@@ -94,6 +94,7 @@ func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
 	s.scimLog.clear()
 	s.resetOutages()
 	s.resetRateLimits()
+	s.lockout.clear()
 	s.log.Info("test API reset")
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -182,6 +182,10 @@ type Config struct {
 
 	// RateLimits refuse requests over a number per window (ratelimit.go).
 	RateLimits []RateLimit `json:"rate_limits"`
+
+	// Lockout locks accounts after too many wrong passwords (lockout.go);
+	// nil never locks.
+	Lockout *Lockout `json:"lockout,omitempty"`
 }
 
 // ProvisioningSeed is a SCIM provisioning target: an app's SCIM server that
@@ -741,6 +745,9 @@ func (c *Config) applyDefaults() error {
 		return err
 	}
 	if err := c.checkIDs(); err != nil {
+		return err
+	}
+	if err := c.checkLockout(); err != nil {
 		return err
 	}
 	if err := c.checkRateLimits(); err != nil {

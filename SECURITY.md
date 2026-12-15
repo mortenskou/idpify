@@ -31,5 +31,5 @@ These are features for testing, not vulnerabilities:
 - fault injection producing expired, unsigned or otherwise broken tokens and responses;
 - `test_mode.magic_otp` and `test_mode.show_totp_codes`;
 - the self-signed TLS certificate and the example passwords in `config.example.json`;
-- no rate limiting unless configured for a test, and no account lockout;
+- no rate limiting and no account lockout unless configured for a test;
 - problems that need an IdPify reachable from the internet or holding real accounts.

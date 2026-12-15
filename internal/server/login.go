@@ -191,9 +191,19 @@ func (s *Server) handleLoginPassword(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		store.DummyCheck()
 	}
-	if err != nil || u.PasswordHash == "" || !store.CheckPassword(u.PasswordHash, password) || u.Disabled {
+	ok, locked := false, time.Duration(0)
+	if err == nil {
+		ok, locked = s.checkPassword(u, password)
+	}
+	if !ok || u.Disabled {
 		msg := "Incorrect username or password."
-		if err == nil && u.Disabled && store.CheckPassword(u.PasswordHash, password) {
+		switch {
+		case locked > 0:
+			if t := s.lockedPageText(locked); t != "" {
+				msg = t
+			}
+			s.log.Info("login refused: account locked", "username", username)
+		case ok && u.Disabled:
 			msg = "This account is disabled."
 		}
 		s.log.Info("login failed", "username", username)

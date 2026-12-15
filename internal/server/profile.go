@@ -227,6 +227,13 @@ type profile struct {
 	rateLimitHeaders string
 	// rateLimitBody writes the provider's 429 body; nil is IdPify's.
 	rateLimitBody func(w http.ResponseWriter, desc string)
+	// Lockout answers (lockout.go): hideLockout answers a locked account
+	// as a wrong password; lockedPage is the sign-in page's text ("" for
+	// IdPify's); lockedGrant answers the password grant, reporting whether
+	// it did.
+	hideLockout bool
+	lockedPage  string
+	lockedGrant func(s *Server, w http.ResponseWriter, r *http.Request) bool
 }
 
 // claimKind is what a claims hook is adding to.

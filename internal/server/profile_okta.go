@@ -24,6 +24,8 @@ var oktaProfile = profile{
 	// Okta's rate limit headers and its E0000047 error.
 	rateLimitHeaders: "X-Rate-Limit-",
 	rateLimitBody:    oktaRateLimitBody,
+	// Okta's password policies hide lockout failures by default.
+	hideLockout: true,
 	// Okta: suspending keeps app assignments; tokens are revoked only
 	// when an administrator clears the sessions with oauthTokens.
 	reenableKeepsRefresh: true,

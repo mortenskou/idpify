@@ -1,7 +1,7 @@
 # IdPify
 
 > [!WARNING]
-> **IdPify is a test identity provider, not for production.** It can issue tokens without a password when test mode is on, ships with weak example settings and has no rate limiting unless you configure one to test against. Use it for testing, CI and development only, and never point real users or production apps at it.
+> **IdPify is a test identity provider, not for production.** It can issue tokens without a password when test mode is on, ships with weak example settings and has no rate limiting or account lockout unless you configure them to test against. Use it for testing, CI and development only, and never point real users or production apps at it.
 
 IdPify is an identity provider for end-to-end tests of apps that use **OpenID Connect / OAuth 2.0** or **SAML 2.0**. Users sign in with a **password, TOTP or a passkey (WebAuthn)**, an **admin web UI** manages everything, and IdPify can break its own answers on purpose so you can check that your app refuses bad tokens.
 

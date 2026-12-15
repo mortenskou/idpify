@@ -5,6 +5,7 @@ Every fault IdPify can inject, what your app must do about each, and a CI sketch
 - [Faults and what your app must do](#faults-and-what-your-app-must-do)
 - [Outages](#outages)
 - [Rate limits](#rate-limits)
+- [Account lockout](#account-lockout)
 - [A CI sketch](#a-ci-sketch)
 
 ## Faults and what your app must do
@@ -118,6 +119,31 @@ curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: applicati
   -d '{"endpoints": ["token"], "limit": 2, "window": "1m"}' \
   http://localhost:8080/test/rate-limits
 ```
+
+## Account lockout
+
+Hosted providers lock an account for a while after too many wrong passwords. With `lockout` in the configuration file IdPify does the same, so you can test what your app shows and that it stops retrying:
+
+```json
+"lockout": {"attempts": 5, "duration": "1m"}
+```
+
+- **Counted:** wrong passwords for an existing user, at the sign-in page, the test-mode [password grant](configuration.md) and the Firebase Identity Toolkit's `signInWithPassword`. Unknown usernames are not counted. Second-factor codes and passkeys are not counted.
+- **Locked:** after `attempts` (1 to 100) wrong passwords in a row, the account is locked for `duration` (`"1s"` to `"24h"`). Every password attempt is then refused, the correct password included, and not counted.
+- **After the lockout** the next wrong password locks the account again, as Entra and Cognito do. A successful sign-in sets the count to zero.
+- **Unlocking:** the user's admin page shows **Locked until …** with an **Unlock** button; the test API has [`POST /test/users/{username}/unlock`](test-api.md). `/test/reset` and a restart unlock every account.
+- Without `lockout` no account is ever locked.
+
+What a locked account gets:
+
+| Where | IdPify | Entra profile | Okta profile | Auth0 profile |
+|---|---|---|---|---|
+| Sign-in page (401) | "This account is locked after too many failed sign-ins. Try again in 60 seconds." | "Your account is temporarily locked to prevent unauthorized use. Try again later, and if you still have trouble, contact your admin." | "Incorrect username or password." | "Your account has been blocked after multiple consecutive login attempts." |
+| Password grant | 400 `invalid_grant`, "the account is locked after too many failed sign-ins; try again in 60 seconds" | At the tenant token paths 400 `invalid_grant` with `AADSTS50053` in Entra's error shape | 400 `invalid_grant`, "incorrect username or password" | 429 `too_many_attempts` with the text above |
+
+Okta hides lockouts by default (a password policy shows them only with "Show lockout failures"), so under the Okta profile a locked account looks like a wrong password. Under the Firebase profile `signInWithPassword` answers 400 `TOO_MANY_ATTEMPTS_TRY_LATER : We have blocked all requests from this device due to unusual activity. Try again later.` Under the other profiles the answers are IdPify's.
+
+The providers differ in ways IdPify does not copy: Entra and Cognito make repeated lockouts longer, Entra counts a repeated identical wrong password once, and Auth0 blocks a user from one IP address. IdPify's lockout has a fixed duration and is per account.
 
 ## A CI sketch
 
