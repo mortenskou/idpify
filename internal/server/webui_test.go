@@ -219,6 +219,13 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 	pkb := pe.twoAccounts()
 	res, body = pkb.follow(pkb.get("/authorize?" + webQuery.Encode()))
 	add("account_picker", body, res.StatusCode, false)
+	res, body = pkb.get("/logout")
+	add("sign_out_picker", body, res.StatusCode, false)
+	// A signed-out account on the picker.
+	sob, _ := pe.signIn("dave", "dave-pass")
+	sob.get("/logout")
+	res, body = sob.follow(sob.get("/authorize?" + webQuery.Encode()))
+	add("account_picker_signed_out", body, res.StatusCode, false)
 
 	// The overview with a rotation schedule, after a rotation, so the card
 	// shows the next rotation and the retirement.

@@ -14,7 +14,7 @@ What IdPify does not do, by area.
 - Account lockout: a fixed duration (providers lengthen repeated lockouts), per account rather than per IP address, passwords only (no second-factor lockout), in memory.
 - Key rotation (by hand or on a schedule) keeps at most two keys per algorithm, and rotates every algorithm at once.
 - Provisioning: a fixed attribute mapping (no custom expressions), no scheduled cycles, quarantine or retries; groups are never deleted; IdPify is only a SCIM client (no `/scim` endpoint of its own); the request log is in memory.
-- Account picker: only under the Entra and Google profiles, only at the OIDC authorization endpoint; sign-out ends one account at a time (see [Account picker](profiles.md#account-picker-entra-and-google)).
+- Account picker: only under the Entra and Google profiles, only at the OIDC authorization endpoint; sign-out ends one account at a time; no `domain_hint` and no Google "Sign out of all accounts" (see [Account picker](profiles.md#account-picker-entra-and-google)).
 - One emulation profile per server, chosen in the config file (not in the admin UI, and not per client). An app that uses two providers is tested against two IdPify instances.
 - Cognito profile: no user pool API, identity pools, Lambda triggers or federation; access tokens stay valid after their refresh token is revoked.
 - Okta profile: one authorization server per server; no Management, Authentication or Identity Engine APIs; the access-token `sub` is always the username.

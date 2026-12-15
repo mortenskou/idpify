@@ -2229,7 +2229,7 @@ Posting the picker with the request's pick token and one of the browser's accoun
 - **THEN** the browser is redirected to the client with `error=account_selection_required`
 
 ### Requirement: Sign-out with several accounts
-Under the Entra and Google profiles a sign-out SHALL end the account the `id_token_hint` names when it is one of the browser's accounts, else the active one, and keep the browser's other accounts signed in; when the active account ends, another becomes active.
+Under the Entra and Google profiles a sign-out SHALL end the account the `id_token_hint` or `logout_hint` names when it is one of the browser's accounts, else the active one (under Entra, with two or more accounts, the one picked on the sign-out picker), and keep the browser's other accounts signed in; when the active account ends, another becomes active.
 
 #### Scenario: Sign-out ends the hinted account
 - **GIVEN** the Entra profile and a browser with accounts alice and carol, carol active, and an ID token of alice
@@ -2237,6 +2237,73 @@ Under the Entra and Google profiles a sign-out SHALL end the account the `id_tok
 - **THEN** alice's session has ended, carol's has not, and an authorization request gets a code for carol without a page
 
 #### Scenario: Sign-out of the active account
-- **GIVEN** the Entra profile and a browser with accounts alice and carol, carol active
+- **GIVEN** the Google profile and a browser with accounts alice and carol, carol active
 - **WHEN** the browser signs out without a hint
 - **THEN** carol's session has ended and an authorization request gets a code for alice without a page
+
+### Requirement: Entra asks which account to sign out of
+Under the Entra profile a sign-out in a browser with two or more accounts, whose `id_token_hint` or `logout_hint` names none of them, SHALL show "Pick an account" asking which account to sign out of. Picking one SHALL sign out that account and continue the sign-out to where it was going. A pick without the page's token, or naming an account that is not one of the browser's, MUST be refused with 400.
+
+#### Scenario: Sign-out picker shown
+- **GIVEN** the Entra profile and a browser with accounts alice and carol
+- **WHEN** the browser signs out without a hint
+- **THEN** the answer is 200 with "Which account do you want to sign out of?" listing alice and carol, and both sessions are still live
+
+#### Scenario: Account picked to sign out
+- **GIVEN** the sign-out picker shown for a sign-out with a registered `post_logout_redirect_uri`
+- **WHEN** the browser picks alice
+- **THEN** alice's session has ended, carol's has not, and the browser is sent on to the `post_logout_redirect_uri`
+
+#### Scenario: Sign-out pick with a wrong token
+- **GIVEN** the sign-out picker shown
+- **WHEN** the browser posts a pick with a wrong token
+- **THEN** the answer is 400 and both sessions are still live
+
+#### Scenario: Sign-out pick of another browser's account
+- **GIVEN** the sign-out picker shown and another browser signed in as dave
+- **WHEN** the first browser posts a pick naming dave's session handle
+- **THEN** the answer is 400 and dave's session is still live
+
+#### Scenario: One account signs out without a page
+- **GIVEN** the Entra profile and a browser with one account
+- **WHEN** the browser signs out without a hint
+- **THEN** that session has ended without a picker page
+
+### Requirement: logout_hint names the account to sign out
+Under the Entra and Google profiles a `logout_hint` naming one of the browser's accounts by username or email address SHALL sign that account out without a page.
+
+#### Scenario: logout_hint names the account
+- **GIVEN** the Entra profile and a browser with accounts alice and carol
+- **WHEN** the browser signs out with `logout_hint` set to alice's email address
+- **THEN** alice's session has ended without a page and carol's has not
+
+### Requirement: Entra keeps signed-out accounts on the picker
+Under the Entra profile an account signed out in a browser SHALL stay on that browser's account picker marked "Signed out"; picking it SHALL open the sign-in page with its username filled in, and nothing is signed in until the password is given. Signed-out accounts SHALL make the picker show when the browser has no signed-in account, but MUST NOT count for `prompt=none`, which answers `login_required`. Signing in as that user removes the mark.
+
+#### Scenario: Signed-out account on the picker
+- **GIVEN** the Entra profile and a browser that signed in as alice and signed out
+- **WHEN** the browser makes an authorization request
+- **THEN** the answer is the picker listing alice marked "Signed out", and no code is issued
+
+#### Scenario: Picking a signed-out account
+- **GIVEN** the picker showing alice signed out
+- **WHEN** the browser picks alice and then gives her password
+- **THEN** the sign-in page had alice's username filled in, a code is issued for alice, and the picker no longer marks her signed out
+
+#### Scenario: Signed-out accounts need a sign-in for prompt=none
+- **GIVEN** the Entra profile and a browser whose only account was signed out
+- **WHEN** the browser makes an authorization request with `prompt=none`
+- **THEN** the browser is redirected to the client with `error=login_required`
+
+### Requirement: Google's hd limits the chooser
+Under the Google profile an authorization request with `hd` SHALL consider only the browser's accounts whose `hd` claim is that domain, or with `hd=*` any account with a hosted domain, for the chooser and for `login_hint`; with none of them the sign-in page SHALL open.
+
+#### Scenario: hd limits the chooser
+- **GIVEN** the Google profile with hosted domain x.test and a browser with accounts alice (x.test) and erin (gmail.test)
+- **WHEN** the browser makes an authorization request with `prompt=select_account` and `hd=x.test`
+- **THEN** the chooser lists alice and not erin
+
+#### Scenario: hd with no matching account
+- **GIVEN** the Google profile with hosted domain x.test and a browser with only erin (gmail.test)
+- **WHEN** the browser makes an authorization request with `hd=x.test`
+- **THEN** the sign-in page opens and no code is issued

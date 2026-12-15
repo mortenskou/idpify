@@ -77,6 +77,8 @@ type Server struct {
 	codes    *cache[*codeGrant]
 	refresh  *cache[*refreshGrant]
 	logouts  *cache[*logoutState]
+	// signOuts are sign-outs waiting on the sign-out picker (accounts.go).
+	signOuts *cache[*signOutPick]
 	// devices holds device codes (device.go), userCodes the device code
 	// for each normalized user code.
 	devices   *cache[*deviceGrant]
@@ -261,7 +263,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 		prof: prof, oidcIssuer: profileIssuer(prof, cfg),
 		rp:       webauthn.RP{ID: cfg.WebAuthn.RPID, Name: cfg.WebAuthn.RPName, Origins: cfg.WebAuthn.Origins},
 		sessions: newCache[*Session](), flows: newCache[*Flow](), pending: newCache[*Pending](),
-		codes: newCache[*codeGrant](), refresh: newCache[*refreshGrant](), logouts: newCache[*logoutState](),
+		codes: newCache[*codeGrant](), refresh: newCache[*refreshGrant](), logouts: newCache[*logoutState](), signOuts: newCache[*signOutPick](),
 		devices: newCache[*deviceGrant](), userCodes: newCache[string](), ciba: newCache[*cibaRequest](), cibaIDs: newCache[string](), assertions: newCache[struct{}](), pushed: newCache[*pushedRequest](), dpopJTIs: newCache[struct{}](), dpopNonces: newCache[struct{}](), opaque: newCache[*opaqueGrant](), toolkitMFA: newCache[*toolkitPending](),
 		scimLog: newSCIMLog(), done: make(chan struct{}), stopping: make(chan struct{}),
 	}
@@ -353,6 +355,7 @@ func (s *Server) sweep() {
 	s.codes.sweep()
 	s.refresh.sweep()
 	s.logouts.sweep()
+	s.signOuts.sweep()
 	s.devices.sweep()
 	s.userCodes.sweep()
 	s.ciba.sweep()
@@ -481,6 +484,7 @@ func (s *Server) rootMux() *http.ServeMux {
 	mux.HandleFunc("POST /admin/users/{id}/revoke-sessions", a(s.handleAdminUserRevokeSessions))
 	mux.HandleFunc("POST /admin/users/{id}/unlock", a(s.handleAdminUserUnlock))
 	mux.HandleFunc("POST /authorize/account", s.handlePickAccount)
+	mux.HandleFunc("POST /logout/account", s.handleSignOutPick)
 	mux.HandleFunc("POST /admin/users/{id}/passkeys/{pk}/delete", a(s.handleAdminUserPasskeyDelete))
 	mux.HandleFunc("GET /admin/clients", a(s.handleAdminClients))
 	mux.HandleFunc("GET /admin/clients/new", a(s.handleAdminClientForm))
@@ -589,7 +593,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 
 func (s *Server) setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) {
 	c := &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: s.cfg.Secure(), SameSite: http.SameSiteLaxMode}
-	if name == sessionCookie || name == accountsCookie {
+	if name == sessionCookie || name == accountsCookie || name == signedOutCookie {
 		c.SameSite = s.sessionSameSite()
 	}
 	if maxAge < 0 {
@@ -635,6 +639,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request, userID st
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		old, _ = s.sessions.get(c.Value)
 	}
+	s.unmarkSignedOut(w, r, userID)
 	switch {
 	case s.prof.accountPicker != "" && (old == nil || old.UserID != userID):
 		// Another user (or none): the earlier account stays signed in, and
