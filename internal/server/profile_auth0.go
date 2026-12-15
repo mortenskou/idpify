@@ -20,6 +20,9 @@ import (
 var auth0Profile = profile{
 	name:  config.ProfileAuth0,
 	label: "Auth0",
+	// Auth0's rate limit headers; its 429 body for the Authentication API
+	// is not documented, so IdPify's is sent.
+	rateLimitHeaders: "x-ratelimit-",
 	// Auth0: blocking ends the session but not refresh tokens, which an
 	// administrator revokes separately.
 	reenableKeepsRefresh: true,

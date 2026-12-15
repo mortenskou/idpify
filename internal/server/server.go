@@ -142,6 +142,8 @@ type Server struct {
 	hooks  testHooks
 	// outages are the outages in effect (outage.go).
 	outages outageList
+	// rates are the rate limits in effect (ratelimit.go).
+	rates rateLimitList
 	// stopping is closed when the server begins to stop (Stopping), so
 	// requests an outage holds back end.
 	stopping     chan struct{}
@@ -290,6 +292,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 		return nil, err
 	}
 	s.resetOutages()
+	s.resetRateLimits()
 	go s.janitor()
 	if every, _ := cfg.KeyRotation(); every > 0 {
 		go s.rotationLoop()
@@ -493,6 +496,11 @@ func (s *Server) rootMux() *http.ServeMux {
 	mux.HandleFunc("POST /admin/outages/new", a(s.handleAdminOutageAdd))
 	mux.HandleFunc("POST /admin/outages/{id}/end", a(s.handleAdminOutageEnd))
 	mux.HandleFunc("POST /admin/outages/end-all", a(s.handleAdminOutagesEndAll))
+	mux.HandleFunc("GET /admin/rate-limits", a(s.handleAdminRateLimits))
+	mux.HandleFunc("GET /admin/rate-limits/new", a(s.handleAdminRateLimitForm))
+	mux.HandleFunc("POST /admin/rate-limits/new", a(s.handleAdminRateLimitAdd))
+	mux.HandleFunc("POST /admin/rate-limits/{id}/remove", a(s.handleAdminRateLimitRemove))
+	mux.HandleFunc("POST /admin/rate-limits/remove-all", a(s.handleAdminRateLimitsRemoveAll))
 	mux.HandleFunc("GET /admin/provisioning", a(s.handleAdminTargets))
 	mux.HandleFunc("GET /admin/provisioning/new", a(s.handleAdminTargetForm))
 	mux.HandleFunc("POST /admin/provisioning/new", a(s.handleAdminTargetSave))
@@ -742,6 +750,7 @@ var funcs = template.FuncMap{
 	"lines":      func(v []string) string { return strings.Join(v, "\n") },
 	"outageRole": func(r string) string { return outageRoleLabels[r] },
 	"outageMode": func(m string) string { return outageModeLabels[m] },
+	"duration":   shortDuration,
 	"fmtTime": func(t time.Time) string {
 		if t.IsZero() {
 			return "—"

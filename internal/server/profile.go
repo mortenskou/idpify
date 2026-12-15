@@ -221,6 +221,12 @@ type profile struct {
 	// noDPoP: the provider has no DPoP. At the provider surface a proof
 	// is ignored (tokens stay Bearer) and discovery does not list it.
 	noDPoP bool
+	// rateLimitHeaders is the prefix of the provider's rate limit headers
+	// (Limit, Remaining, Reset), sent on every answer under a rate limit;
+	// "" sends none (ratelimit.go).
+	rateLimitHeaders string
+	// rateLimitBody writes the provider's 429 body; nil is IdPify's.
+	rateLimitBody func(w http.ResponseWriter, desc string)
 }
 
 // claimKind is what a claims hook is adding to.

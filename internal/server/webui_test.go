@@ -270,6 +270,7 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 		"admin_user_sessions_revoked_unconfirmed": "/admin/users/" + alice.ID + "?msg=sessions-revoked-unconfirmed&sessions=1&refresh=0&access=0",
 		"admin_user_managed":                      "/admin/users/" + e.user("admin").ID,
 		"admin_outages_empty":                     "/admin/outages", "admin_outage_new": "/admin/outages/new",
+		"admin_rate_limits_empty": "/admin/rate-limits", "admin_rate_limit_new": "/admin/rate-limits/new",
 	} {
 		res, body = a.get(path)
 		if res.StatusCode != 200 {
@@ -288,7 +289,18 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 	}
 	res, body = a.get("/admin/outages")
 	add("admin_outages", body, res.StatusCode, true)
-	p.admin = map[string]string{"/admin/outages": "admin_outages", "/account": "admin_account", "/admin": "admin_dashboard", "/admin/users": "admin_users",
+	// With a rate limit per client and one for a client.
+	for _, r := range []config.RateLimit{
+		{Endpoints: []string{"token", "userinfo"}, Limit: 60, Window: config.Duration{Duration: time.Minute}},
+		{Endpoints: []string{"jwks"}, Limit: 5, Window: config.Duration{Duration: 90 * time.Second}, ClientID: "web"},
+	} {
+		if _, err := e.srv.addRateLimit(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, body = a.get("/admin/rate-limits")
+	add("admin_rate_limits", body, res.StatusCode, true)
+	p.admin = map[string]string{"/admin/outages": "admin_outages", "/admin/rate-limits": "admin_rate_limits", "/account": "admin_account", "/admin": "admin_dashboard", "/admin/users": "admin_users",
 		"/admin/clients": "admin_clients", "/admin/sps": "admin_sps", "/admin/provisioning": "admin_provisioning", "/admin/sessions": "admin_sessions"}
 	return e, p
 }
@@ -438,7 +450,7 @@ func TestWebUI(t *testing.T) {
 					active = append(active, m[2])
 				}
 			}
-			if strings.Join(listed, " ") != "/account /admin /admin/users /admin/clients /admin/sps /admin/provisioning /admin/outages /admin/sessions" {
+			if strings.Join(listed, " ") != "/account /admin /admin/users /admin/clients /admin/sps /admin/provisioning /admin/outages /admin/rate-limits /admin/sessions" {
 				t.Errorf("%s: sidebar lists %v", name, listed)
 			}
 			if len(active) != 1 || active[0] != path {

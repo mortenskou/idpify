@@ -31,6 +31,7 @@
       {{template "nav" dict "Href" "/admin/sps" "Icon" "shield" "Label" "SAML providers" "On" (eq .Section "sps")}}
       {{template "nav" dict "Href" "/admin/provisioning" "Icon" "sync" "Label" "Provisioning" "On" (eq .Section "provisioning")}}
       {{template "nav" dict "Href" "/admin/outages" "Icon" "alert" "Label" "Outages" "On" (eq .Section "outages")}}
+      {{template "nav" dict "Href" "/admin/rate-limits" "Icon" "gauge" "Label" "Rate limits" "On" (eq .Section "rate-limits")}}
       {{template "nav" dict "Href" "/admin/sessions" "Icon" "clock" "Label" "Sessions" "On" (eq .Section "sessions")}}
     </div>
     {{end}}

@@ -204,3 +204,88 @@ The configuration file MAY list outages under a top-level `outages` array, with 
 #### Scenario: Invalid configured outage
 - **WHEN** the configuration has an outage with mode `hang` and a `status`
 - **THEN** loading fails naming `outages[0]` and `status`
+
+### Requirement: Rate limits count requests per client
+A rate limit names outage roles, a `limit` and a clock-aligned `window` (a `1m` window starts on the minute), and optionally a `client_id`. Within a window the system SHALL count its roles' requests per client the request names, as outages identify it (requests naming none share a count); with a `client_id`, only that client's. Rate limits MUST NOT apply to paths outages do not apply to.
+
+#### Scenario: Counted per client
+- **GIVEN** a rate limit on `token` of 1 request per `1m`
+- **WHEN** clients `web` and `other` each make one request, then `web` another
+- **THEN** both first requests get tokens and `web`'s second gets 429
+
+#### Scenario: A limit for one client
+- **GIVEN** a rate limit on `token` of 1 request per `1m` with `client_id` `web`
+- **WHEN** `web` and `other` each make two requests
+- **THEN** `web`'s second gets 429 and both of `other`'s get tokens
+
+#### Scenario: Several roles and limits
+- **GIVEN** a rate limit on `discovery` and `jwks` of 3 per `1m`, and another on `jwks` of 1 per `1m`
+- **WHEN** the key set is fetched twice and discovery once
+- **THEN** the second key set fetch gets 429 and discovery is answered
+
+### Requirement: Requests over a limit are refused
+A request that would exceed any matching limit SHALL be answered 429 with `Retry-After`, the whole seconds until that window ends (at least 1), and `{"error":"temporarily_unavailable","error_description":…}` naming the limit. It MUST NOT be handled or counted.
+
+#### Scenario: The limit is reached and the window ends
+- **GIVEN** a rate limit on `token` of 2 requests per `1m`
+- **WHEN** client `web` makes three client-credentials requests within one minute, and another after the window ends
+- **THEN** the first two get tokens, the third gets 429 with `Retry-After` the seconds left in the minute and `{"error":"temporarily_unavailable"}`, and the fourth gets tokens
+
+### Requirement: Okta's rate limit answers
+Under the Okta profile, the 429 body SHALL be Okta's `E0000047` error (`errorCode`, `errorSummary` "API call exceeded rate limit due to too many requests.", `errorLink`, `errorId`, `errorCauses`), and every answer of an endpoint under a matching limit SHALL carry `X-Rate-Limit-Limit`, `X-Rate-Limit-Remaining` and `X-Rate-Limit-Reset` (the window's end in epoch seconds), for the limit with the fewest requests left.
+
+#### Scenario: Okta's form
+- **GIVEN** the Okta profile and a rate limit on `token` of 1 per `1m`
+- **WHEN** a client makes two token requests at the authorization server's token path
+- **THEN** the first answer has `X-Rate-Limit-Limit: 1` and `X-Rate-Limit-Remaining: 0`, and the second is 429 with `errorCode` `E0000047` and `X-Rate-Limit-Reset` the end of the minute
+
+### Requirement: Auth0's rate limit headers
+Under the Auth0 profile every answer of an endpoint under a matching limit SHALL carry `x-ratelimit-limit`, `x-ratelimit-remaining` and `x-ratelimit-reset`, as Okta's headers. Without the Okta or Auth0 profile no such headers are sent.
+
+#### Scenario: Auth0's headers
+- **GIVEN** the Auth0 profile and a rate limit on `token` of 2 per `1m`
+- **WHEN** a client makes a token request at `/oauth/token`
+- **THEN** the answer has `x-ratelimit-limit: 2`, `x-ratelimit-remaining: 1` and `x-ratelimit-reset` the end of the minute
+
+#### Scenario: No headers without those profiles
+- **GIVEN** no profile and a rate limit on `token` of 2 per `1m`
+- **WHEN** a client makes a token request
+- **THEN** the answer has no rate limit headers
+
+### Requirement: Rate limits through the test API and the admin UI
+With `test_mode.api_key` set, the test API SHALL add a rate limit with `POST /test/rate-limits` (201, the limit with its `id`), list them with `GET /test/rate-limits` (200), and remove one with `DELETE /test/rate-limits/{id}` (204, or 404) or all with `DELETE /test/rate-limits` (204); without a key these MUST answer 404, and without the right key 401. An admin SHALL be able to list, add, remove one and remove all on an admin page, with the same checks, every change requiring the CSRF token.
+
+#### Scenario: Add, list and remove through the API
+- **GIVEN** the test API on
+- **WHEN** a rate limit on `token` of 1 per `1m` is posted, listed, used up, and deleted by its ID
+- **THEN** the post answers 201 with an `id`, the list holds it, the second token request gets 429, the delete answers 204, and the next token request gets tokens
+
+#### Scenario: Admin adds and removes a rate limit
+- **GIVEN** a signed-in admin
+- **WHEN** the admin adds a rate limit on `discovery` of 1 per `1m`, fetches discovery twice, then removes the limit
+- **THEN** the second fetch gets 429 while the limit is listed, and discovery answers 200 after it is removed
+
+#### Scenario: Admin form without CSRF token
+- **GIVEN** a signed-in admin
+- **WHEN** the add form is posted without the CSRF token
+- **THEN** the response is 403 and no rate limit is listed
+
+### Requirement: Rate limit settings are checked
+Wherever a rate limit is set, it MUST be refused, naming the problem and adding nothing, when it has an unknown member, an unknown or repeated role, no role, a `limit` below 1 or above 1000000, a `window` missing, under 1 second or over 24 hours, or a `client_id` of no client. The test API MUST answer such a body with 400, and the admin form MUST show the problem.
+
+#### Scenario: Invalid rate limits refused
+- **GIVEN** the test API on
+- **WHEN** rate limits are posted with the role `authorize`, with `limit` 0, with no `window`, with `window` `500ms`, with `window` `25h`, with `client_id` `nosuch`, and with an unknown member
+- **THEN** each response is 400 naming the problem, and no rate limit is listed
+
+### Requirement: Configured rate limits
+The configuration file MAY list rate limits under a top-level `rate_limits` array, with the same members and rules. They SHALL be in effect from start, and `/test/reset` SHALL make the rate limits exactly the configured ones again, with no requests counted. A configured rate limit breaking a rule MUST stop startup naming its position and the problem.
+
+#### Scenario: Rate limit from the configuration file, and reset
+- **GIVEN** a configuration with a rate limit on `jwks` of 1 per `1m`, the key set fetched twice, and a rate limit added through the test API
+- **WHEN** the test API resets and the key set is fetched again
+- **THEN** the second fetch before the reset got 429, the fetch after the reset is answered, and only the configured limit is listed
+
+#### Scenario: Invalid configured rate limit
+- **WHEN** the configuration has a rate limit with `window` `0s`
+- **THEN** loading fails naming `rate_limits[0]` and `window`

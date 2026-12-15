@@ -1,0 +1,30 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <h1 class="ma-page-title">Rate limits</h1>
+  <p class="ma-page-desc">Answer 429 Too Many Requests once a client makes too many requests, to test how your apps back off and retry. Kept in memory: a restart or a test API reset brings back only the rate limits in the configuration file.</p>
+</div><div class="ma-page-actions">
+  {{if .D.Limits}}<form method="post" action="/admin/rate-limits/remove-all"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ma-btn ma-btn--secondary">Remove all</button></form>{{end}}
+  <a class="ma-btn ma-btn--primary" href="/admin/rate-limits/new">{{icon "plus" 18}}Add rate limit</a>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="ma-table-wrap">
+{{if .D.Limits}}
+<div class="ma-table-scroll"><table class="ma-table">
+<thead><tr><th scope="col">Endpoints</th><th scope="col" class="ma-num">Requests</th><th scope="col">Window</th><th scope="col">Client</th><th scope="col"><span class="ma-sr">Actions</span></th></tr></thead>
+<tbody>
+{{range .D.Limits}}
+<tr>
+  <td><div class="ma-cell-primary">{{range $i, $e := .Endpoints}}{{if $i}}, {{end}}{{outageRole $e}}{{end}}</div><div class="ma-cell-mono">{{.ID}}</div>{{if .Configured}}<div class="ma-cell-secondary">From the configuration file</div>{{end}}</td>
+  <td class="ma-num">{{.Limit}}</td>
+  <td>{{duration .Window.Duration}}</td>
+  <td>{{if .ClientID}}<span class="ma-cell-mono">{{.ClientID}}</span>{{else}}<span class="app-muted">Each client</span>{{end}}</td>
+  <td class="ma-num"><form method="post" action="/admin/rate-limits/{{.ID}}/remove"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="ma-btn ma-btn--ghost ma-btn--sm">Remove</button></form></td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{else}}
+<div class="ma-empty"><span class="ma-empty-icon">{{icon "gauge" 24}}</span><h2 class="ma-empty-title">No rate limits</h2><p class="ma-empty-desc">Every request is answered. Add a rate limit to make the token endpoint, userinfo, discovery or another endpoint answer 429 once a client goes over a number of requests per window.</p><div class="ma-empty-action"><a class="ma-btn ma-btn--secondary" href="/admin/rate-limits/new">Add rate limit</a></div></div>
+{{end}}
+</div>
+{{end}}
