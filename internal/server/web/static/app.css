@@ -145,3 +145,13 @@ a.ma-stat:hover { border-color: var(--line-strong); }
 
 /* Front-channel logout frames: loaded, never seen. */
 .app-frontchannel { position: absolute; width: 0; height: 0; border: 0; }
+
+/* Account picker (Entra and Google profiles): one button per account. */
+.app-accounts { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }
+.app-accounts > li + li { border-top: 1px solid var(--line); }
+.app-account { display: flex; align-items: center; gap: var(--space-3); width: 100%; padding: var(--space-3) var(--space-4); border: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.app-account:hover { background: var(--surface-100); }
+.app-account:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.app-account-text { display: flex; flex-direction: column; min-width: 0; }
+.app-account-name { font-size: 15px; line-height: 22px; font-weight: 500; }
+.app-account-login { font-size: 13px; line-height: 20px; color: var(--ink-muted); overflow-wrap: anywhere; }

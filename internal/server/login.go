@@ -45,6 +45,11 @@ type Pending struct {
 	// FreshSession is set to the session created by the login flow for this
 	// request, so prompt=login / ForceAuthn don't loop after re-auth.
 	FreshSession string
+	// Picked: the browser picked its account for this request on the
+	// account picker (accounts.go); PickToken is the token the picker page
+	// was shown with.
+	Picked    bool
+	PickToken string
 	// ConsentSession is the session the consent page for this request was
 	// shown to; only that session can answer it.
 	ConsentSession string

@@ -1,0 +1,16 @@
+{{define "header"}}
+<div>
+  <h1>{{.Title}}</h1>
+  {{if .D.AppName}}<p class="app-lead">to continue to <strong>{{.D.AppName}}</strong></p>{{end}}
+</div>
+{{end}}
+{{define "content"}}
+<ul class="app-accounts">
+{{range .D.Accounts}}
+  <li><form method="post" action="/authorize/account"><input type="hidden" name="req" value="{{$.D.ReqID}}"><input type="hidden" name="pick" value="{{$.D.Pick}}">
+    <button class="app-account" name="account" value="{{.Handle}}"><span class="ma-avatar" aria-hidden="true">{{initial .Name}}</span><span class="app-account-text"><span class="app-account-name">{{.Name}}</span><span class="app-account-login">{{.Login}}</span></span></button></form></li>
+{{end}}
+  <li><form method="post" action="/authorize/account"><input type="hidden" name="req" value="{{.D.ReqID}}"><input type="hidden" name="pick" value="{{.D.Pick}}">
+    <button class="app-account" name="account" value="new"><span class="ma-avatar" aria-hidden="true">{{icon "plus" 18}}</span><span class="app-account-text"><span class="app-account-name">Use another account</span></span></button></form></li>
+</ul>
+{{end}}

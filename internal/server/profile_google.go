@@ -22,8 +22,9 @@ import (
 // libraries fetch, and Google's discovery. The settings come from
 // cfg.Google().
 var googleProfile = profile{
-	name:  config.ProfileGoogle,
-	label: "Google",
+	accountPicker: "Choose an account",
+	name:          config.ProfileGoogle,
+	label:         "Google",
 	// Google: a suspended account's OAuth grants come back when it is
 	// restored.
 	reenableKeepsRefresh: true,

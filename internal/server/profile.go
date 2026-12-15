@@ -232,8 +232,11 @@ type profile struct {
 	// IdPify's); lockedGrant answers the password grant, reporting whether
 	// it did.
 	hideLockout bool
-	lockedPage  string
-	lockedGrant func(s *Server, w http.ResponseWriter, r *http.Request) bool
+	// accountPicker is the account picker page's title; non-empty keeps
+	// several accounts per browser and shows the picker (accounts.go).
+	accountPicker string
+	lockedPage    string
+	lockedGrant   func(s *Server, w http.ResponseWriter, r *http.Request) bool
 }
 
 // claimKind is what a claims hook is adding to.

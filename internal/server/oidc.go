@@ -490,6 +490,12 @@ func (s *Server) handleAuthorizeResume(w http.ResponseWriter, r *http.Request) {
 // resumeOIDC either issues a code or sends the browser through login.
 func (s *Server) resumeOIDC(w http.ResponseWriter, r *http.Request, p *Pending) {
 	sess, user := s.currentSession(r)
+	if s.prof.accountPicker != "" {
+		var done bool
+		if sess, user, done = s.chooseAccount(w, r, p, sess, user); done {
+			return
+		}
+	}
 	prompts := strings.Fields(p.Prompt)
 	reauth := sess != nil && (slices.Contains(prompts, "login") || (p.HasMaxAge && time.Since(sess.AuthTime) > time.Duration(p.MaxAge)*time.Second))
 	needLogin, needStepUp := signInStep(p, sess, user, reauth)

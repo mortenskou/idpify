@@ -135,10 +135,11 @@ func (s *Server) handleLogoutContinue(w http.ResponseWriter, r *http.Request) {
 // endSession deletes the browser's session and cookies, returning it.
 func (s *Server) endSession(w http.ResponseWriter, r *http.Request) *Session {
 	var sess *Session
-	if c, err := r.Cookie(sessionCookie); err == nil {
-		sess, _ = s.sessions.take(c.Value)
+	id := s.sessionToEnd(r)
+	if id != "" {
+		sess, _ = s.sessions.take(id)
 	}
-	s.setCookie(w, sessionCookie, "", -1)
+	s.afterEnd(w, r, id)
 	s.setCookie(w, flowCookie, "", -1)
 	return sess
 }
