@@ -329,7 +329,7 @@ func (s *Server) handleDeviceConfirmPage(w http.ResponseWriter, r *http.Request)
 	}
 	d := deviceData{State: "confirm", UserCode: showUserCode(g.UserCode), AppName: p.AppName, Req: p.ID}
 	if client, err := s.store.Client(p.ClientID); err == nil && needsConsent(client, u, p.Scope, false) {
-		d.Scopes = s.describeScopes(p.Scope)
+		d.Scopes = s.describeScopes(p.Scope, s.clientFixedScopes(p.ClientID))
 	}
 	s.render(w, http.StatusOK, "device", page{Title: "Sign in on a device", Session: sess, User: u, D: d})
 }
@@ -376,7 +376,7 @@ func (s *Server) handleDeviceConfirm(w http.ResponseWriter, r *http.Request) {
 	granted := p.Scope
 	if needsConsent(client, u, p.Scope, false) {
 		var ok bool
-		if granted, ok = grantedScope(p.Scope, r.PostForm); !ok {
+		if granted, ok = grantedScope(p.Scope, r.PostForm, fixedScopes(client)); !ok {
 			deny()
 			return
 		}

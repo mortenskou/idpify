@@ -131,6 +131,7 @@ Hosted providers lock an account for a while after too many wrong passwords. Wit
 - **Counted:** wrong passwords for an existing user, at the sign-in page, the test-mode [password grant](configuration.md) and the Firebase Identity Toolkit's `signInWithPassword`. Unknown usernames are not counted. Second-factor codes and passkeys are not counted.
 - **Locked:** after `attempts` (1 to 100) wrong passwords in a row, the account is locked for `duration` (`"1s"` to `"24h"`). Every password attempt is then refused, the correct password included, and not counted.
 - **After the lockout** the next wrong password locks the account again, as Entra and Cognito do. A successful sign-in sets the count to zero.
+- **Longer each time:** with `max_duration` (from `duration` to `"24h"`), each lockout after the first lasts twice as long as the one before, up to `max_duration`: `{"attempts": 10, "duration": "1m", "max_duration": "15m"}` locks for 1, 2, 4, 8, 15, 15, … minutes. Entra and Cognito lengthen repeated lockouts too (Entra does not say by how much; Cognito doubles per failure up to about 15 minutes). A successful sign-in starts again at `duration`.
 - **Unlocking:** the user's admin page shows **Locked until …** with an **Unlock** button; the test API has [`POST /test/users/{username}/unlock`](test-api.md). `/test/reset` and a restart unlock every account.
 - Without `lockout` no account is ever locked.
 
@@ -143,7 +144,7 @@ What a locked account gets:
 
 Okta hides lockouts by default (a password policy shows them only with "Show lockout failures"), so under the Okta profile a locked account looks like a wrong password. Under the Firebase profile `signInWithPassword` answers 400 `TOO_MANY_ATTEMPTS_TRY_LATER : We have blocked all requests from this device due to unusual activity. Try again later.` Under the other profiles the answers are IdPify's.
 
-The providers differ in ways IdPify does not copy: Entra and Cognito make repeated lockouts longer, Entra counts a repeated identical wrong password once, and Auth0 blocks a user from one IP address. IdPify's lockout has a fixed duration and is per account.
+The providers differ in ways IdPify does not copy: Entra counts a repeated identical wrong password once, Cognito lengthens the wait with each wrong password rather than each lockout, and Auth0 blocks a user from one IP address. IdPify's lockout is per account.
 
 ## A CI sketch
 

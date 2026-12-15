@@ -20,6 +20,9 @@ const (
 type Lockout struct {
 	Attempts int      `json:"attempts"`
 	Duration Duration `json:"duration"`
+	// MaxDuration, when set, makes each lockout after the first twice as
+	// long as the one before, up to it.
+	MaxDuration Duration `json:"max_duration"`
 }
 
 // UnmarshalJSON decodes the block strictly, naming an unknown member.
@@ -29,7 +32,7 @@ func (l *Lockout) UnmarshalJSON(b []byte) error {
 	d.DisallowUnknownFields()
 	var v plain
 	if err := d.Decode(&v); err != nil {
-		return fmt.Errorf("lockout: %w (members: attempts and duration)", err)
+		return fmt.Errorf("lockout: %w (members: attempts, duration and max_duration)", err)
 	}
 	*l = Lockout(v)
 	return nil
@@ -45,6 +48,9 @@ func (c *Config) checkLockout() error {
 	}
 	if d := l.Duration.Duration; d < MinLockout || d > MaxLockout {
 		return fmt.Errorf("lockout: duration must be from %s to %s, such as \"1m\", got %q", MinLockout, MaxLockout, d.String())
+	}
+	if m := l.MaxDuration.Duration; m != 0 && (m < l.Duration.Duration || m > MaxLockout) {
+		return fmt.Errorf("lockout: max_duration must be from duration (%s) to %s, got %q", l.Duration.Duration, MaxLockout, m.String())
 	}
 	return nil
 }

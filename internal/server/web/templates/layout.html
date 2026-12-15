@@ -102,7 +102,7 @@
 
 {{/* scopes lists the scopes a consent asks for: "Sign you in" (openid) is fixed, every other scope is a checked checkbox named scope. */}}
 {{define "scopes"}}<ul class="app-list">
-  {{range .}}{{if eq .Name "openid"}}<li class="app-scope">{{icon "check" 18}}<span>{{.Description}}</span></li>{{else}}<li>{{template "check" dict "Name" "scope" "Value" .Name "Checked" true "Label" .Description "Desc" .Detail}}</li>{{end}}{{end}}
+  {{range .}}{{if .Fixed}}<li class="app-scope">{{icon "check" 18}}<span>{{.Description}}</span></li>{{else}}<li>{{template "check" dict "Name" "scope" "Value" .Name "Checked" true "Label" .Description "Desc" .Detail}}</li>{{end}}{{end}}
 </ul>{{end}}
 
 {{define "frames"}}{{range .}}<iframe src="{{.URL}}" class="app-frontchannel" title="Signing out of {{.Client}}" sandbox="allow-scripts allow-same-origin" data-frontchannel tabindex="-1" aria-hidden="true"></iframe>{{end}}{{end}}

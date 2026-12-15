@@ -382,7 +382,7 @@ func (s *Server) handleCIBAReview(w http.ResponseWriter, r *http.Request, sess *
 	}
 	d := cibaPage{State: "review", Req: s.cibaItem(&req, s.now())}
 	if needsConsent(c, u, req.Scope, false) {
-		d.Scopes = s.describeScopes(req.Scope)
+		d.Scopes = s.describeScopes(req.Scope, s.clientFixedScopes(req.ClientID))
 	}
 	s.render(w, http.StatusOK, "sign_in_requests", page{Title: "Sign in to " + d.Req.AppName + "?", Section: "sign-in-requests", Session: sess, User: u, D: d})
 }
@@ -420,7 +420,7 @@ func (s *Server) handleCIBAAnswer(w http.ResponseWriter, r *http.Request, sess *
 	// for consent (Allow with nothing granted denies), else the request's.
 	granted := req.Scope
 	if needsConsent(c, u, req.Scope, false) {
-		if granted, ok = grantedScope(req.Scope, r.PostForm); !ok {
+		if granted, ok = grantedScope(req.Scope, r.PostForm, fixedScopes(c)); !ok {
 			s.denyCIBA(w, r, authReqID, sess, u)
 			return
 		}

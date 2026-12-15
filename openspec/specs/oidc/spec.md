@@ -1408,3 +1408,30 @@ For a client with `empty_groups` set, a user without groups SHALL get `groups` a
 - **GIVEN** an administrator editing client `web`
 - **WHEN** they tick "Send an empty groups claim" and save, then open the client again
 - **THEN** the setting is stored and the box is shown ticked; saving without it clears it
+
+### Requirement: Clients can mark scopes as required
+A client's `required_scopes` SHALL be shown on the consent page, the device confirmation page and the CIBA review page like `openid`: without a checkbox, and granted with Allow whatever the form posts. Only requested scopes are granted; a required scope the request did not name MUST NOT be added. Each value MUST be a scope token (no whitespace or quotation marks), refused at load naming the client and on the admin form with the form shown again.
+
+#### Scenario: Required scope shown fixed
+- **GIVEN** client `web` with consent and `required_scopes` `["email"]`
+- **WHEN** alice's browser asks for `openid profile email`
+- **THEN** the consent page has a checkbox for `profile` and none for `email`
+
+#### Scenario: Required scope granted without its box
+- **GIVEN** that consent page
+- **WHEN** the browser allows with no scope checked
+- **THEN** the tokens' scope is `openid email`
+
+#### Scenario: Required scope not requested
+- **GIVEN** client `web` with consent and `required_scopes` `["email"]`
+- **WHEN** alice's browser asks for `openid profile` and allows it
+- **THEN** the tokens' scope is `openid profile`
+
+#### Scenario: Required scopes from the admin form
+- **GIVEN** an administrator signed in
+- **WHEN** they save client `web` with "Required scopes" `email`, and then with `"email`
+- **THEN** the first save is stored; the second answers 400 with the form and an error, and the stored list is unchanged
+
+#### Scenario: Invalid required scope
+- **WHEN** the server loads a config file whose client `spa` has `required_scopes` `["a b"]`
+- **THEN** loading fails with a message naming client `spa` and the value

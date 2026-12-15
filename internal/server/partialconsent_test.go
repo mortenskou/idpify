@@ -35,7 +35,7 @@ func TestGrantedScope(t *testing.T) {
 		{"API scopes", "openid api://api-b/read api://api-b/write", url.Values{"scope_choice": {"1"}, "scope": {"api://api-b/read"}}, "openid api://api-b/read", true},
 	}
 	for _, c := range cases {
-		got, ok := grantedScope(c.requested, c.form)
+		got, ok := grantedScope(c.requested, c.form, nil)
 		if got != c.want || ok != c.ok {
 			t.Errorf("%s: grantedScope(%q, %v) = %q, %v; want %q, %v", c.name, c.requested, c.form, got, ok, c.want, c.ok)
 		}
@@ -340,13 +340,13 @@ func TestConsentPartialImplicitHybrid(t *testing.T) {
 
 func TestDescribeAPIScopes(t *testing.T) {
 	e := newEnvCfg(t, withAPIs)
-	got := e.srv.describeScopes("openid email api-b/.default api://api-b/read api://nobody/read")
+	got := e.srv.describeScopes("openid email api-b/.default api://api-b/read api://nobody/read", []string{"openid"})
 	want := []consentScope{
-		{"openid", "Sign you in", "openid"},
-		{"email", "Your email address", "email"},
-		{"api-b/.default", "Use api-b", "api-b/.default"},
-		{"api://api-b/read", "Use api-b: read", "api://api-b/read"},
-		{"api://nobody/read", "api://nobody/read", ""},
+		{"openid", "Sign you in", "openid", true},
+		{"email", "Your email address", "email", false},
+		{"api-b/.default", "Use api-b", "api-b/.default", false},
+		{"api://api-b/read", "Use api-b: read", "api://api-b/read", false},
+		{"api://nobody/read", "api://nobody/read", "", false},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)

@@ -48,12 +48,27 @@ func needsConsent(c *store.Client, u *store.User, scope string, force bool) bool
 
 // consentScope is a scope on the consent page: its description, and the
 // scope's name as Detail when the description does not show it.
-type consentScope struct{ Name, Description, Detail string }
+type consentScope struct {
+	Name, Description, Detail string
+	// Fixed: openid or one of the client's required scopes, shown without
+	// a checkbox.
+	Fixed bool
+}
+
+// fixedScopes are the scopes a consent page grants whatever the form
+// posts: openid and the client's required scopes.
+func fixedScopes(c *store.Client) []string {
+	out := []string{"openid"}
+	if c != nil {
+		out = append(out, c.RequiredScopes...)
+	}
+	return out
+}
 
 // describeScopes describes each scope for the consent page. An API scope,
 // resolved as resolveScope does, reads "Use {API name}: {scope}", and
 // .default "Use {API name}".
-func (s *Server) describeScopes(scope string) []consentScope {
+func (s *Server) describeScopes(scope string, fixed []string) []consentScope {
 	var out []consentScope
 	for sc := range strings.FieldsSeq(scope) {
 		d, detail := scopeDescriptions[sc], sc
@@ -68,9 +83,16 @@ func (s *Server) describeScopes(scope string) []consentScope {
 		if d == "" {
 			d, detail = sc, ""
 		}
-		out = append(out, consentScope{sc, d, detail})
+		out = append(out, consentScope{sc, d, detail, slices.Contains(fixed, sc)})
 	}
 	return out
+}
+
+// clientFixedScopes is fixedScopes of the client id, or openid alone when
+// it is gone.
+func (s *Server) clientFixedScopes(id string) []string {
+	c, _ := s.store.Client(id)
+	return fixedScopes(c)
 }
 
 // askConsent binds the pending request to the session that must answer it
@@ -102,7 +124,7 @@ func (s *Server) handleConsentPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, http.StatusOK, "consent", page{Title: "Allow access", Session: sess, User: u,
-		D: map[string]any{"AppName": p.AppName, "Req": p.ID, "Scopes": s.describeScopes(p.Scope)}})
+		D: map[string]any{"AppName": p.AppName, "Req": p.ID, "Scopes": s.describeScopes(p.Scope, s.clientFixedScopes(p.ClientID))}})
 }
 
 func (s *Server) handleConsentAnswer(w http.ResponseWriter, r *http.Request) {
@@ -121,7 +143,7 @@ func (s *Server) handleConsentAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Allow with nothing granted is a Decline.
-	granted, ok := grantedScope(p.Scope, r.PostForm)
+	granted, ok := grantedScope(p.Scope, r.PostForm, s.clientFixedScopes(p.ClientID))
 	if r.PostFormValue("decision") != "allow" || !ok {
 		s.pending.del(p.ID)
 		s.oidcErrorRedirect(w, r, p, "access_denied", "the user declined")
@@ -146,14 +168,14 @@ func (s *Server) handleConsentAnswer(w http.ResponseWriter, r *http.Request) {
 // older form or a script that only posts decision=allow) grants every
 // requested scope. ok is false when scopes were requested and none is
 // granted; a request without a scope has nothing to refuse.
-func grantedScope(requested string, form url.Values) (scope string, ok bool) {
+func grantedScope(requested string, form url.Values, fixed []string) (scope string, ok bool) {
 	if !form.Has("scope_choice") || strings.TrimSpace(requested) == "" {
 		return requested, true
 	}
 	chosen := form["scope"]
 	var out []string
 	for sc := range strings.FieldsSeq(requested) {
-		if (sc == "openid" || slices.Contains(chosen, sc)) && !slices.Contains(out, sc) {
+		if (sc == "openid" || slices.Contains(fixed, sc) || slices.Contains(chosen, sc)) && !slices.Contains(out, sc) {
 			out = append(out, sc)
 		}
 	}

@@ -801,3 +801,28 @@ The system MUST refuse at start a `lockout` with `attempts` outside 1 to 100, a 
 #### Scenario: Invalid lockout settings
 - **WHEN** the configuration has `lockout` with `attempts` 0, or `duration` "500ms", or `duration` missing, or an unknown member
 - **THEN** loading fails with an error that starts with "lockout:" and names the problem
+
+### Requirement: Repeated lockouts grow longer
+When `lockout` has `max_duration`, each lockout of an account after its first, until a successful sign-in, SHALL last twice as long as the one before, but never longer than `max_duration`. A successful sign-in MUST make the next lockout last `duration` again. Without `max_duration` every lockout lasts `duration`.
+
+#### Scenario: Repeated lockouts grow
+- **GIVEN** `lockout` with `attempts` 2, `duration` "1m" and `max_duration` "10m"
+- **WHEN** alice is locked, the minute passes, a wrong password locks her again, and the correct password is posted
+- **THEN** the correct password is refused with "Try again in 120 seconds."
+
+#### Scenario: Growth is capped
+- **GIVEN** `lockout` with `attempts` 1, `duration` "1m" and `max_duration` "3m"
+- **WHEN** alice is locked three times, each time after the lockout before has passed
+- **THEN** the third lockout lasts 180 seconds
+
+#### Scenario: Success resets the growth
+- **GIVEN** `lockout` with `attempts` 1, `duration` "1m" and `max_duration` "10m", and alice locked twice
+- **WHEN** her lockout passes, she signs in with the correct password, and then posts a wrong password
+- **THEN** the new lockout lasts 60 seconds
+
+### Requirement: Growing lockout settings are checked
+The system MUST refuse at start a `lockout.max_duration` shorter than `duration` or longer than 24h, naming the problem.
+
+#### Scenario: Invalid max_duration
+- **WHEN** the configuration has `lockout` with `duration` "5m" and `max_duration` "1m", or `max_duration` "48h"
+- **THEN** loading fails with an error that starts with "lockout:" and names `max_duration`

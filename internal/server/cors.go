@@ -298,7 +298,7 @@ func clientAllowsOrigin(c *store.Client, origin string) bool {
 		}
 	}
 	for _, v := range c.AllowedOrigins {
-		if o, err := config.NormalizeOrigin(v); err == nil && o == origin {
+		if config.OriginMatches(v, origin) {
 			return true
 		}
 	}
@@ -315,7 +315,7 @@ func webOriginAllowed(c *store.Client, origin string) bool {
 		return true
 	}
 	for _, v := range c.AllowedOrigins {
-		if o, err := config.NormalizeOrigin(v); err == nil && o == origin {
+		if config.OriginMatches(v, origin) {
 			return true
 		}
 	}

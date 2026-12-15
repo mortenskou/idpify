@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/mortenskou/idpify/internal/config"
 	"github.com/mortenskou/idpify/internal/jose"
@@ -493,6 +494,7 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		RedirectURIs: splitList(form.Get("redirect_uris")), PostLogoutRedirectURIs: splitList(form.Get("post_logout_redirect_uris")),
 		Public: form.Get("public") == "on", MFA: normalizePolicy(form.Get("mfa")), Fault: form.Get("fault"),
 		Consent:                               form.Get("consent") == "on",
+		RequiredScopes:                        strings.FieldsFunc(form.Get("required_scopes"), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
 		BackchannelLogoutURI:                  strings.TrimSpace(form.Get("backchannel_logout_uri")),
 		BackchannelLogoutSessionRequired:      form.Get("backchannel_logout_session_required") == "on",
 		FrontchannelLogoutURI:                 strings.TrimSpace(form.Get("frontchannel_logout_uri")),
@@ -560,6 +562,9 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		errMsg = allowedOriginsMessage(err)
 	} else {
 		c.AllowedOrigins = origins
+	}
+	if err := config.CheckRequiredScopes(c.RequiredScopes); err != nil {
+		errMsg = "Required scopes: " + err.Error() + "."
 	}
 	if err := config.CheckAPIScopes(c.APIScopes); err != nil {
 		errMsg = "API scopes: " + err.Error() + ". Use names without spaces or /, separated by commas."

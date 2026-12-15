@@ -97,6 +97,9 @@ type Client struct {
 	// Consent makes users agree on a consent page before the client gets
 	// their data.
 	Consent bool `json:"consent,omitempty"`
+	// RequiredScopes are shown fixed on the consent pages, like openid:
+	// granted with Allow whenever they are requested.
+	RequiredScopes []string `json:"required_scopes,omitempty"`
 	// BackchannelLogoutURI receives logout tokens (OpenID Connect
 	// Back-Channel Logout); empty for none.
 	BackchannelLogoutURI             string `json:"backchannel_logout_uri,omitempty"`

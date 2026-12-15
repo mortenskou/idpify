@@ -140,11 +140,68 @@ func CheckAllowedOrigins(list []string, anyOrigin bool) ([]string, error) {
 			out = append(out, v)
 			continue
 		}
-		o, err := NormalizeOrigin(v)
+		normalize := NormalizeOrigin
+		if strings.Contains(v, "*") {
+			normalize = NormalizeOriginPattern
+		}
+		o, err := normalize(v)
 		if err != nil {
 			return nil, &OriginError{Value: v, Reason: err}
 		}
 		out = append(out, o)
 	}
 	return out, nil
+}
+
+// wildcardLabel stands in for "*" while a wildcard entry is checked as an
+// origin.
+const wildcardLabel = "idpify-wildcard-x"
+
+// NormalizeOriginPattern checks an allowed_origins entry with a subdomain
+// wildcard and returns it normalized like an origin, with the "*" kept.
+// The rules are Auth0's: one "*", in the leftmost host label (other host
+// characters may come before or after it), at least two labels after that
+// one, and no IP address.
+func NormalizeOriginPattern(s string) (string, error) {
+	if strings.Count(s, "*") != 1 || strings.Contains(strings.ToLower(s), wildcardLabel) {
+		return "", errors.New("a wildcard origin has exactly one *")
+	}
+	o, err := NormalizeOrigin(strings.Replace(s, "*", wildcardLabel, 1))
+	if err != nil {
+		return "", err
+	}
+	u, _ := url.Parse(o)
+	labels := strings.Split(u.Hostname(), ".")
+	if !strings.Contains(labels[0], wildcardLabel) {
+		return "", errors.New("the * must be in the leftmost label of the host, as in https://*.example.com")
+	}
+	if len(labels) < 3 || strings.Trim(labels[len(labels)-1], "0123456789") == "" {
+		return "", errors.New("a wildcard needs a domain of at least two labels after it, as in https://*.example.com, and no IP address")
+	}
+	return strings.Replace(o, wildcardLabel, "*", 1), nil
+}
+
+// OriginMatches reports whether origin is allowed by the allowed_origins
+// entry: equal to it, or, for an entry with a wildcard, the same but for
+// one non-empty host label of letters, digits and hyphens where the "*"
+// is.
+func OriginMatches(entry, origin string) bool {
+	if !strings.Contains(entry, "*") {
+		o, err := NormalizeOrigin(entry)
+		return err == nil && o == origin
+	}
+	p, err := NormalizeOriginPattern(entry)
+	if err != nil {
+		return false
+	}
+	before, after, _ := strings.Cut(p, "*")
+	if len(origin) <= len(before)+len(after) || !strings.HasPrefix(origin, before) || !strings.HasSuffix(origin, after) {
+		return false
+	}
+	for _, r := range origin[len(before) : len(origin)-len(after)] {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
 }
