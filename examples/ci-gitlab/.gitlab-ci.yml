@@ -6,13 +6,13 @@ stages:
   - test
 
 variables:
-  IDPIFY_VERSION: "1.1.0"
+  IDPIFY_VERSION: "1.2.0"
 
 e2e-service:
   stage: test
   image: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
   services:
-    - name: ghcr.io/mortenskou/idpify:1.1.0
+    - name: ghcr.io/mortenskou/idpify:1.2.0
       alias: idp
       variables:
         # A service starts before the job's files are there, so it gets its

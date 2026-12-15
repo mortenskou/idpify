@@ -5,7 +5,7 @@
 services:
   idp:
     # run.sh sets IDPIFY_IMAGE to test another build.
-    image: ${IDPIFY_IMAGE:-ghcr.io/mortenskou/idpify:1.1.0}
+    image: ${IDPIFY_IMAGE:-ghcr.io/mortenskou/idpify:1.2.0}
     volumes:
       - ./config.json:/idp/config.json:ro
       - ${CERT_DIR:-./certs}:/idp/certs:ro

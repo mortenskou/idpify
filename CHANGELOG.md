@@ -2,7 +2,9 @@
 
 What changed in each IdPify release, newest first. IdPify follows semantic versioning from 1.0.0: what counts as a breaking change is in [Versions and upgrades](https://idpify.net/docs/versioning). Each release's files, checksums and container images are on the [releases page](https://github.com/mortenskou/idpify/releases).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-15
+
+IdPify 1.2.0 adds `client_secret_jwt` client authentication, and makes the Google and Firebase profiles refuse client algorithms Google never uses.
 
 ### Added
 

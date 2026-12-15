@@ -19,7 +19,7 @@ MSAL requires https. `run.sh` makes a certificate for the host name `idp` before
 sh run.sh
 ```
 
-It makes the certificate, starts IdPify (`IDPIFY_IMAGE`, default `ghcr.io/mortenskou/idpify:1.1.0`), and runs `app.py` in a Python container, which installs the pinned packages from `requirements.txt` with `pip install --require-hashes`.
+It makes the certificate, starts IdPify (`IDPIFY_IMAGE`, default `ghcr.io/mortenskou/idpify:1.2.0`), and runs `app.py` in a Python container, which installs the pinned packages from `requirements.txt` with `pip install --require-hashes`.
 
 To run `app.py` on your machine instead, run IdPify on https with this `config.json` (set `IDP_HOST`, `IDP_LISTEN`, `IDP_TLS_CERT` and `IDP_TLS_KEY`), and set `IDP_URL`, `REQUESTS_CA_BUNDLE` and the secrets from `example.env`. On a port other than 443, `app.py` skips the password flow and gets alice's token from the [test API](../../docs/test-api.md) instead (`IDP_TEST_API_KEY`).
 

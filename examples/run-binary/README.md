@@ -9,7 +9,7 @@ How to install IdPify from a release without Go or Docker: download the archive 
 ## Run it
 
 ```sh
-IDPIFY_VERSION=1.1.0
+IDPIFY_VERSION=1.2.0
 os=linux arch=amd64     # or darwin, windows; arm64
 base=https://github.com/mortenskou/idpify/releases/download/v$IDPIFY_VERSION
 curl -fsSLO "$base/idpify_${IDPIFY_VERSION}_${os}_${arch}.tar.gz"
@@ -27,6 +27,6 @@ On Windows the archive is a `.zip` with `idpify.exe`. Then open <http://localhos
 
 ## What to expect
 
-`sha256sum` prints `idpify_1.1.0_linux_amd64.tar.gz: OK` (an archive that does not match stops the script). `curl http://localhost:8080/healthz` answers `ok`, and `curl http://localhost:8080/.well-known/openid-configuration` names the issuer `http://localhost:8080`. The script ends with `run-binary: ok`.
+`sha256sum` prints `idpify_1.2.0_linux_amd64.tar.gz: OK` (an archive that does not match stops the script). `curl http://localhost:8080/healthz` answers `ok`, and `curl http://localhost:8080/.well-known/openid-configuration` names the issuer `http://localhost:8080`. The script ends with `run-binary: ok`.
 
 `config.json` keeps everything in memory, so each start is a clean slate. Remove `"in_memory": true` to keep users, clients and the signing key in `./data`.
