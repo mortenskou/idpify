@@ -728,12 +728,14 @@ func TestDiscoveryListsClientKeyAlgorithms(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	d := e.discovery("/.well-known/openid-configuration")
-	for _, name := range []string{"token_endpoint_auth_signing_alg_values_supported", "request_object_signing_alg_values_supported"} {
-		if got := mustJSON(d[name]); got != `["RS256","PS256","ES256"]` {
-			t.Errorf("%s = %s", name, got)
-		}
+	// HS256 is for client_secret_jwt assertions only, never request objects.
+	if got := mustJSON(d["token_endpoint_auth_signing_alg_values_supported"]); got != `["RS256","PS256","ES256","HS256"]` {
+		t.Errorf("token_endpoint_auth_signing_alg_values_supported = %s", got)
 	}
-	if got := mustJSON(d["token_endpoint_auth_methods_supported"]); got != `["client_secret_basic","client_secret_post","none","private_key_jwt"]` {
+	if got := mustJSON(d["request_object_signing_alg_values_supported"]); got != `["RS256","PS256","ES256"]` {
+		t.Errorf("request_object_signing_alg_values_supported = %s", got)
+	}
+	if got := mustJSON(d["token_endpoint_auth_methods_supported"]); got != `["client_secret_basic","client_secret_post","none","private_key_jwt","client_secret_jwt"]` {
 		t.Errorf("token_endpoint_auth_methods_supported = %s", got)
 	}
 }
@@ -853,7 +855,7 @@ func TestRegisterUnsupportedKeyMetadata(t *testing.T) {
 		"jwks_uri":                     {"jwks_uri": "http://app.test/jwks", "token_endpoint_auth_method": "private_key_jwt"},
 		"private key":                  {"jwks": private},
 		"private_key_jwt without jwks": {"token_endpoint_auth_method": "private_key_jwt"},
-		"client_secret_jwt":            {"token_endpoint_auth_method": "client_secret_jwt"},
+		"tls_client_auth":              {"token_endpoint_auth_method": "tls_client_auth"},
 	} {
 		md["redirect_uris"] = []string{"http://app.test/cb"}
 		b, _ := json.Marshal(md)

@@ -23,7 +23,7 @@ Everything IdPify does at a glance, its endpoints, and the specifications it imp
 - [Implicit and hybrid flows](oidc.md#implicit-and-hybrid-flows) (deprecated) for older apps, per client and off by default
 - Grants: `authorization_code`, `refresh_token` (rotating), `client_credentials`
 - [Refresh tokens only with `offline_access`](oidc.md#refresh-tokens), as in Entra ID, Okta and Auth0
-- [Key-based clients](oidc.md#key-based-clients): `private_key_jwt` client authentication (RFC 7523) and [signed request objects](oidc.md#signed-request-objects) (JAR, RFC 9101) with RS256, PS256 or ES256 keys registered per client
+- [Key-based clients](oidc.md#key-based-clients): `private_key_jwt` and [`client_secret_jwt`](oidc.md#secret-signed-assertions) client authentication (RFC 7523) and [signed request objects](oidc.md#signed-request-objects) (JAR, RFC 9101) with RS256, PS256 or ES256 keys registered per client
 - [Pushed authorization requests](oidc.md#pushed-authorization-requests) (PAR, RFC 9126): the request goes to `/par` over the back-channel and the browser brings only a one-time `request_uri`
 - [Device flow](oidc.md#device-flow) (RFC 8628) for command-line tools and devices, when enabled
 - [CIBA](oidc.md#ciba) (Client-Initiated Backchannel Authentication) in poll and ping mode, approved on the user's account page or through the test API, when enabled

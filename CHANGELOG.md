@@ -4,6 +4,10 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 
 ## [Unreleased]
 
+### Added
+
+- **`client_secret_jwt` client authentication,** as Okta offers it: a client sends a `client_assertion` MACed with its secret (HS256) instead of the secret. Set `token_endpoint_auth_method` to `client_secret_jwt` in the configuration, choose "Client secret JWT" on the admin form, or register with it. The secret must be at least 32 characters. See [Secret-signed assertions](https://idpify.net/docs/oidc#secret-signed-assertions).
+
 ### Changed
 
 - **Google and Firebase clients use RS256.** Under these profiles a client set to PS256 or ES256 got tokens that no Google library could verify. The config file, the admin form, registration and startup now refuse such a client, and Google's discovery lists only RS256. A configuration with one no longer starts: remove the client's `id_token_signed_response_alg` and `access_token_signed_response_alg`, or set them to `RS256`. See [Replacing Google Sign-In](https://idpify.net/docs/profiles#replacing-google-sign-in).

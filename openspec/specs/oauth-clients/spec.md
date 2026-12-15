@@ -40,7 +40,7 @@ A confidential client SHALL be able to use the authentication method `private_ke
 - **THEN** the response is 401 `invalid_client`
 
 #### Scenario: Invalid method settings
-- **GIVEN** a configuration where a `private_key_jwt` client has no `jwks`, or has a `client_secret`, or is public, or where a client has `token_endpoint_auth_method` `client_secret_jwt`
+- **GIVEN** a configuration where a `private_key_jwt` client has no `jwks`, or has a `client_secret`, or is public, or where a client has `token_endpoint_auth_method` `tls_client_auth`
 - **WHEN** it is loaded
 - **THEN** each fails with an error naming the client and `token_endpoint_auth_method`
 
@@ -76,7 +76,7 @@ The system SHALL verify a JWT from a client only with a key in that client's set
 - **THEN** the first and third are accepted, and the second and fourth get 401 `invalid_client`
 
 ### Requirement: Clients authenticate with a signed assertion
-At the token, introspection and revocation endpoints, a `private_key_jwt` client SHALL authenticate with `client_assertion_type` `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and a `client_assertion` JWT whose `iss` and `sub` are its client ID, signed with one of its keys by RS256, PS256 or ES256. Discovery SHALL list `private_key_jwt` and these algorithms in `token_endpoint_auth_signing_alg_values_supported`.
+At the token, introspection and revocation endpoints, a `private_key_jwt` client SHALL authenticate with `client_assertion_type` `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and a `client_assertion` JWT whose `iss` and `sub` are its client ID, signed with one of its keys by RS256, PS256 or ES256. Discovery SHALL list `private_key_jwt` and these algorithms, and HS256 for `client_secret_jwt`, in `token_endpoint_auth_signing_alg_values_supported`.
 
 #### Scenario: Assertion at the token endpoint
 - **GIVEN** a `private_key_jwt` client `api` with an RSA key and a code issued to it
@@ -100,7 +100,7 @@ At the token, introspection and revocation endpoints, a `private_key_jwt` client
 
 #### Scenario: Discovery lists the method
 - **WHEN** a client reads the discovery document
-- **THEN** `token_endpoint_auth_signing_alg_values_supported` is `["RS256","PS256","ES256"]`
+- **THEN** `token_endpoint_auth_signing_alg_values_supported` is `["RS256","PS256","ES256","HS256"]`
 
 ### Requirement: The assertion's claims are checked
 An assertion MUST have an `aud` that is, or is an array containing, the issuer or the URL of the endpoint receiving it; an `exp` in the future and at most one hour ahead; a `jti`; `iss` equal to `sub`; and, when the request has a `client_id` parameter, `iss` equal to it. An assertion that breaks a rule MUST get 401 `invalid_client`.
@@ -741,3 +741,55 @@ A `PUT` to a registration SHALL change only the metadata a registration may set,
 - **GIVEN** a registered client and its registration access token
 - **WHEN** the app starts a `PUT`, the client is deleted before the body has arrived, and the body then arrives
 - **THEN** the answer is 401 and the client does not exist
+
+### Requirement: A client can sign assertions with its secret
+A confidential client SHALL be able to use `client_secret_jwt` (configuration, admin form or registration): it authenticates like a `private_key_jwt` client, with the same claim and replay rules, but signs the `client_assertion` with HS256 keyed by its client secret. Its secret MUST be at least 32 characters. It MUST NOT be able to send the secret itself, and any other algorithm or a header naming a key MUST get 401 `invalid_client`.
+
+#### Scenario: Secret-signed assertion accepted
+- **GIVEN** a `client_secret_jwt` client `hs` and a code issued to it
+- **WHEN** it redeems the code with an HS256 assertion keyed with its secret
+- **THEN** the response is 200 with tokens
+
+#### Scenario: Wrong secret
+- **GIVEN** a `client_secret_jwt` client `hs` and a code issued to it
+- **WHEN** it sends an HS256 assertion keyed with another secret
+- **THEN** the response is 401 `invalid_client` and the code is not consumed
+
+#### Scenario: Claim and replay rules apply
+- **GIVEN** a `client_secret_jwt` client `hs` that obtained a token with an assertion
+- **WHEN** it sends that assertion again, then an assertion with an `exp` in the past, then one with `aud` the userinfo URL
+- **THEN** each response is 401 `invalid_client`
+
+#### Scenario: Other algorithms refused
+- **GIVEN** a `client_secret_jwt` client `hs`
+- **WHEN** it sends assertions with `alg` `none`, `HS384` and `RS256`
+- **THEN** each response is 401 `invalid_client`
+
+#### Scenario: The secret itself refused
+- **GIVEN** a `client_secret_jwt` client `hs`
+- **WHEN** a token request authenticates as `hs` with HTTP Basic and its secret, or with `client_secret` in the body
+- **THEN** the response is 401 `invalid_client`
+
+#### Scenario: HS256 assertion from a secret client
+- **GIVEN** a confidential client `web` with the default method
+- **WHEN** it sends an HS256 assertion keyed with its secret
+- **THEN** the response is 401 `invalid_client`
+
+#### Scenario: Secret too short
+- **GIVEN** a configuration with a `client_secret_jwt` client whose secret has 31 characters, and one with no secret
+- **WHEN** each is loaded
+- **THEN** loading fails naming the client, `client_secret_jwt` and the 32-character minimum
+
+#### Scenario: Created in the admin UI
+- **WHEN** an administrator creates client `hs` of type "Client secret JWT"
+- **THEN** it is stored with a generated secret of at least 32 characters and the method `client_secret_jwt`, and a client-credentials request with an HS256 assertion keyed with that secret gets 200
+
+#### Scenario: Registered with the method
+- **GIVEN** dynamic registration is on
+- **WHEN** a client registers with `token_endpoint_auth_method` `client_secret_jwt`
+- **THEN** the answer is 201 with a `client_secret` of at least 32 characters and `token_endpoint_auth_method` `client_secret_jwt`, and the client can authenticate with an HS256 assertion
+
+#### Scenario: Independent vectors
+- **GIVEN** HS256 assertions made with Python's `cryptography` HMAC, valid and with the known pitfalls
+- **WHEN** they are verified with the client's secret
+- **THEN** exactly the valid ones are accepted

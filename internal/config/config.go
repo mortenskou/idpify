@@ -432,8 +432,15 @@ func checkClientKeys(cl *ClientSeed) error {
 		case len(cl.JWKS) == 0:
 			return fmt.Errorf("client %q: token_endpoint_auth_method private_key_jwt needs the client's public keys in jwks", cl.ClientID)
 		}
+	case AuthClientSecretJWT:
+		switch {
+		case cl.Public:
+			return fmt.Errorf("client %q: token_endpoint_auth_method client_secret_jwt is for confidential clients; remove public", cl.ClientID)
+		case len(cl.ClientSecret) < MinSecretJWTLength:
+			return fmt.Errorf("client %q: token_endpoint_auth_method client_secret_jwt needs a client_secret of at least %d characters, as HS256 needs a 256-bit key", cl.ClientID, MinSecretJWTLength)
+		}
 	default:
-		return fmt.Errorf("client %q: token_endpoint_auth_method %q is not supported; use private_key_jwt or leave it out for a client secret", cl.ClientID, cl.TokenEndpointAuthMethod)
+		return fmt.Errorf("client %q: token_endpoint_auth_method %q is not supported; use private_key_jwt or client_secret_jwt, or leave it out for a client secret", cl.ClientID, cl.TokenEndpointAuthMethod)
 	}
 	return nil
 }
@@ -962,3 +969,11 @@ func (c *Config) rs256Profile() bool {
 	p := c.Profile()
 	return p == ProfileGoogle || p == ProfileFirebase
 }
+
+// AuthClientSecretJWT is the client authentication method with an
+// assertion MACed with the client secret (HS256), and MinSecretJWTLength
+// the shortest secret it takes.
+const (
+	AuthClientSecretJWT = "client_secret_jwt"
+	MinSecretJWTLength  = 32
+)

@@ -103,7 +103,7 @@ func TestClientAuthMethodConfigInvalid(t *testing.T) {
 		{"no jwks", `"token_endpoint_auth_method": "private_key_jwt"`},
 		{"with a secret", `"token_endpoint_auth_method": "private_key_jwt", "client_secret": "s", "jwks": ` + keys},
 		{"public", `"token_endpoint_auth_method": "private_key_jwt", "public": true, "jwks": ` + keys},
-		{"client_secret_jwt", `"token_endpoint_auth_method": "client_secret_jwt", "client_secret": "s"`},
+		{"tls_client_auth", `"token_endpoint_auth_method": "tls_client_auth", "client_secret": "s"`},
 	} {
 		_, err := Load(writeConfig(t, `{`+minimalAdmin+`, "clients": [{"client_id": "api", `+c.client+`}]}`))
 		if err == nil || !strings.Contains(err.Error(), `client "api"`) || !strings.Contains(err.Error(), "token_endpoint_auth_method") {
@@ -122,5 +122,29 @@ func TestRequirePushedAuthorizationRequestsConfig(t *testing.T) {
 	}
 	if !c.Clients[0].RequirePushedAuthorizationRequests {
 		t.Fatalf("require_pushed_authorization_requests not read: %+v", c.Clients[0])
+	}
+}
+
+// Spec: oauth-clients / Secret too short
+func TestClientSecretJWTConfig(t *testing.T) {
+	load := func(secret string) (*Config, error) {
+		s := ""
+		if secret != "" {
+			s = `, "client_secret": "` + secret + `"`
+		}
+		return Load(writeConfig(t, `{`+minimalAdmin+`, "clients": [{"client_id": "hs", "token_endpoint_auth_method": "client_secret_jwt"`+s+`}]}`))
+	}
+	for name, secret := range map[string]string{"31 characters": strings.Repeat("x", 31), "no secret": ""} {
+		_, err := load(secret)
+		if err == nil || !strings.Contains(err.Error(), `"hs"`) || !strings.Contains(err.Error(), "client_secret_jwt") || !strings.Contains(err.Error(), "32") {
+			t.Errorf("%s: error %v", name, err)
+		}
+	}
+	c, err := load(strings.Repeat("x", 32))
+	if err != nil || c.Clients[0].TokenEndpointAuthMethod != AuthClientSecretJWT {
+		t.Fatalf("32 characters: %v", err)
+	}
+	if _, err := Load(writeConfig(t, `{`+minimalAdmin+`, "clients": [{"client_id": "hs", "token_endpoint_auth_method": "client_secret_jwt", "public": true}]}`)); err == nil {
+		t.Error("a public client_secret_jwt client loaded")
 	}
 }

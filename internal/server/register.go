@@ -203,9 +203,9 @@ func parseMetadata(r *http.Request, algs []string, ciba bool) (*clientMetadata, 
 	switch m.AuthMethod {
 	case "":
 		m.AuthMethod = authBasic
-	case authBasic, authPost, authNone, config.AuthPrivateKeyJWT:
+	case authBasic, authPost, authNone, config.AuthPrivateKeyJWT, config.AuthClientSecretJWT:
 	default:
-		return nil, badMetadata("token_endpoint_auth_method must be client_secret_basic, client_secret_post, none or private_key_jwt")
+		return nil, badMetadata("token_endpoint_auth_method must be client_secret_basic, client_secret_post, none, private_key_jwt or client_secret_jwt")
 	}
 	if _, ok := in["jwks_uri"]; ok {
 		return nil, badMetadata("jwks_uri is not supported: this server fetches nothing; send the public keys inline in jwks")
@@ -331,8 +331,8 @@ func (m *clientMetadata) apply(c *store.Client) {
 	c.FrontchannelLogoutURI, c.FrontchannelLogoutSessionRequired = m.FrontchannelURI, m.FrontchannelSessionRequired
 	c.Public = m.AuthMethod == authNone
 	c.AuthMethod = ""
-	if m.AuthMethod == config.AuthPrivateKeyJWT {
-		c.AuthMethod = config.AuthPrivateKeyJWT
+	if m.AuthMethod == config.AuthPrivateKeyJWT || m.AuthMethod == config.AuthClientSecretJWT {
+		c.AuthMethod = m.AuthMethod
 	}
 	c.JWKS, c.RequireSignedRequestObject = m.JWKS, m.RequireObject
 	c.RequirePushedAuthorizationRequests = m.RequirePAR
@@ -340,9 +340,9 @@ func (m *clientMetadata) apply(c *store.Client) {
 	c.IDTokenAlg = m.IDTokenAlg
 	c.AllowedOrigins, c.AllowAnyOrigin = m.AllowedOrigins, m.AllowAnyOrigin
 	c.BackchannelTokenDeliveryMode, c.BackchannelClientNotificationEndpoint = m.DeliveryMode, m.NotificationEndpoint
-	if c.Public || c.AuthMethod != "" {
+	if c.Public || c.AuthMethod == config.AuthPrivateKeyJWT {
 		c.Secret = ""
-	} else if c.Secret == "" {
+	} else if c.Secret == "" || c.AuthMethod == config.AuthClientSecretJWT && len(c.Secret) < config.MinSecretJWTLength {
 		c.Secret = store.RandomToken(32)
 	}
 	c.Registration.AuthMethod, c.Registration.GrantTypes = m.AuthMethod, m.GrantTypes

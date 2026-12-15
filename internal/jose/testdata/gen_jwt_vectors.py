@@ -11,7 +11,10 @@ keyed with the public key, an algorithm that does not fit the key, DER
 ECDSA signatures, a PSS salt longer than the hash, crit headers, keys and key
 URLs in the header, an unknown kid, and an encrypted (five-part) token. Key
 sets with RSA keys at the size limits (8192 bits accepted, 8200 refused)
-check the modulus bounds."""
+check the modulus bounds.
+
+A second list checks VerifySecretJWT (client_secret_jwt): HS256 assertions
+MACed with the client secret, valid and with the pitfalls of HMAC JWTs."""
 import base64, hashlib, hmac, json, os, sys
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa, ec, padding
@@ -139,9 +142,50 @@ add("unknown kid", "client", sign({"alg": "RS256", "kid": "nope"}, claims, lambd
 add("encrypted (five parts)", "client", b64(b'{"alg":"RSA-OAEP","enc":"A256GCM"}') + ".a.b.c.d", False)
 add("signature not base64url", "client", good[:good.rindex(".") + 1] + "+/=", False)
 
+# client_secret_jwt: assertions MACed with the client secret, verified with
+# VerifySecretJWT. HMAC from cryptography, not Python's hmac module.
+from cryptography.hazmat.primitives import hmac as chmac
+
+secret = "kq3T7v9XwZr2Lp8Nc4Hd6Fj1Bm5Sg0Ya-client-secret"
+other_secret = "kq3T7v9XwZr2Lp8Nc4Hd6Fj1Bm5Sg0Yb-client-secret"
+
+
+def mac(key, si, algorithm=hashes.SHA256()):
+    h = chmac.HMAC(key.encode(), algorithm)
+    h.update(si.encode())
+    return h.finalize()
+
+
+secret_vectors = []
+
+
+def add_secret(name, token, valid):
+    secret_vectors.append({"name": name, "token": token, "valid": valid})
+
+
+add_secret("HS256", sign({"alg": "HS256", "typ": "JWT"}, claims, lambda si: mac(secret, si)), True)
+add_secret("HS256 with a kid", sign({"alg": "HS256", "kid": "anything"}, claims, lambda si: mac(secret, si)), True)
+add_secret("HS256 with another secret", sign({"alg": "HS256"}, claims, lambda si: mac(other_secret, si)), False)
+hs = sign({"alg": "HS256"}, claims, lambda si: mac(secret, si))
+hh, _, hsig = hs.split(".")
+hchanged = dict(claims, sub="admin")
+add_secret("payload changed after MACing", hh + "." + b64(json.dumps(hchanged, separators=(",", ":")).encode()) + "." + hsig, False)
+add_secret("signature truncated to 16 bytes", hs[:hs.rindex(".") + 1] + b64(mac(secret, hs[:hs.rindex(".")])[:16]), False)
+add_secret("empty signature", hs[:hs.rindex(".") + 1], False)
+add_secret("alg none", compact({"alg": "none"}, claims) + ".", False)
+add_secret("HS384", sign({"alg": "HS384"}, claims, lambda si: mac(secret, si, hashes.SHA384())), False)
+add_secret("HS512", sign({"alg": "HS512"}, claims, lambda si: mac(secret, si, hashes.SHA512())), False)
+add_secret("lower-case hs256", sign({"alg": "hs256"}, claims, lambda si: mac(secret, si)), False)
+add_secret("RS256 by the client's key", sign({"alg": "RS256", "kid": "rsa1"}, claims, lambda si: rs256(rsa_key, si)), False)
+add_secret("crit header", sign({"alg": "HS256", "crit": ["exp"]}, claims, lambda si: mac(secret, si)), False)
+add_secret("jwk header", sign({"alg": "HS256", "jwk": {"kty": "oct", "k": b64(secret.encode())}}, claims, lambda si: mac(secret, si)), False)
+add_secret("jku header", sign({"alg": "HS256", "jku": "http://evil.test/jwks"}, claims, lambda si: mac(secret, si)), False)
+add_secret("encrypted (five parts)", b64(b'{"alg":"dir","enc":"A256GCM"}') + ".a.b.c.d", False)
+
 # A key set the verifier must refuse as a whole: an 8200-bit RSA key.
 invalid_sets = {"8200-bit RSA key": {"keys": [rsa_jwk(oversize, "huge")]}}
 
 with open(os.path.join(out, "jwt_vectors.json"), "w") as f:
-    json.dump({"sets": sets, "invalid_sets": invalid_sets, "vectors": vectors}, f, indent=1)
+    json.dump({"sets": sets, "invalid_sets": invalid_sets, "vectors": vectors,
+               "secret": secret, "secret_vectors": secret_vectors}, f, indent=1)
     f.write("\n")

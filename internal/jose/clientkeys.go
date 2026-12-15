@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/json"
@@ -216,32 +217,57 @@ func (ks ClientKeys) JSON() []byte {
 // come only from the client's registered set.
 var refusedHeaders = []string{"crit", "jwk", "jku", "x5c", "x5u"}
 
-// VerifyClientJWT checks a compact JWS signed by a client with one of its
-// keys and returns header and claims. It does not check any claim.
-func VerifyClientJWT(token string, ks ClientKeys) (Header, map[string]any, error) {
-	var h Header
-	parts := strings.Split(token, ".")
+// clientJWTHeader splits a compact JWS from a client and checks the rules
+// every client JWT keeps, whatever signs it: three parts, a JSON object
+// header without crit or keys, and string alg, kid and typ. hm holds the
+// header's members, to tell an absent kid from an empty one.
+func clientJWTHeader(token string) (parts []string, h Header, hm map[string]json.RawMessage, err error) {
+	parts = strings.Split(token, ".")
 	if len(parts) == 5 {
-		return h, nil, errors.New("encrypted JWTs (JWE) are not supported; sign the JWT instead")
+		return nil, h, nil, errors.New("encrypted JWTs (JWE) are not supported; sign the JWT instead")
 	}
 	if len(parts) != 3 {
-		return h, nil, errors.New("not a signed JWT: it must have three dot-separated parts")
+		return nil, h, nil, errors.New("not a signed JWT: it must have three dot-separated parts")
 	}
 	hb, err := b64s.DecodeString(parts[0])
 	if err != nil {
-		return h, nil, errors.New("the JWT header is not base64url")
+		return nil, h, nil, errors.New("the JWT header is not base64url")
 	}
-	var hm map[string]json.RawMessage
 	if err := json.Unmarshal(hb, &hm); err != nil || hm == nil {
-		return h, nil, errors.New("the JWT header is not a JSON object")
+		return nil, h, nil, errors.New("the JWT header is not a JSON object")
 	}
 	for _, name := range refusedHeaders {
 		if _, ok := hm[name]; ok {
-			return h, nil, fmt.Errorf("the JWT header member %s is not accepted; keys come only from the client's registered key set", name)
+			return nil, h, nil, fmt.Errorf("the JWT header member %s is not accepted; keys come only from the client's registration", name)
 		}
 	}
 	if err := json.Unmarshal(hb, &h); err != nil {
-		return h, nil, errors.New("the JWT header members alg, kid and typ must be strings")
+		return nil, h, nil, errors.New("the JWT header members alg, kid and typ must be strings")
+	}
+	return parts, h, hm, nil
+}
+
+// clientJWTClaims decodes a verified client JWT's payload.
+func clientJWTClaims(payload string) (map[string]any, error) {
+	cb, err := b64s.DecodeString(payload)
+	if err != nil {
+		return nil, errors.New("the JWT payload is not base64url")
+	}
+	claims := map[string]any{}
+	dec := json.NewDecoder(bytes.NewReader(cb))
+	dec.UseNumber()
+	if err := dec.Decode(&claims); err != nil || claims == nil {
+		return nil, errors.New("the JWT payload is not a JSON object")
+	}
+	return claims, nil
+}
+
+// VerifyClientJWT checks a compact JWS signed by a client with one of its
+// keys and returns header and claims. It does not check any claim.
+func VerifyClientJWT(token string, ks ClientKeys) (Header, map[string]any, error) {
+	parts, h, hm, err := clientJWTHeader(token)
+	if err != nil {
+		return h, nil, err
 	}
 	switch {
 	case h.Alg == "none":
@@ -288,15 +314,42 @@ func VerifyClientJWT(token string, ks ClientKeys) (Header, map[string]any, error
 	if !ok {
 		return h, nil, errors.New("the JWT signature does not verify with the client's keys")
 	}
-	cb, err := b64s.DecodeString(parts[1])
+	claims, err := clientJWTClaims(parts[1])
 	if err != nil {
-		return h, nil, errors.New("the JWT payload is not base64url")
+		return h, nil, err
 	}
-	claims := map[string]any{}
-	dec := json.NewDecoder(bytes.NewReader(cb))
-	dec.UseNumber()
-	if err := dec.Decode(&claims); err != nil || claims == nil {
-		return h, nil, errors.New("the JWT payload is not a JSON object")
+	return h, claims, nil
+}
+
+// VerifySecretJWT checks a client_secret_jwt assertion: a compact JWS with
+// alg HS256 whose MAC is keyed with the client's secret, under the same
+// header rules as VerifyClientJWT. A kid is allowed and ignored (there is
+// one secret). It does not check any claim.
+func VerifySecretJWT(token string, secret []byte) (Header, map[string]any, error) {
+	parts, h, _, err := clientJWTHeader(token)
+	if err != nil {
+		return h, nil, err
+	}
+	switch {
+	case h.Alg == "none":
+		return h, nil, errors.New("unsigned JWTs (alg none) are not accepted")
+	case h.Alg != "HS256":
+		return h, nil, fmt.Errorf("alg %q is not accepted for client_secret_jwt; sign with HS256 keyed with the client secret", h.Alg)
+	case len(secret) == 0:
+		return h, nil, errors.New("the client has no secret")
+	}
+	sig, err := b64s.DecodeString(parts[2])
+	if err != nil {
+		return h, nil, errors.New("the JWT signature is not base64url")
+	}
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(parts[0] + "." + parts[1]))
+	if !hmac.Equal(sig, mac.Sum(nil)) {
+		return h, nil, errors.New("the JWT signature does not verify with the client's secret")
+	}
+	claims, err := clientJWTClaims(parts[1])
+	if err != nil {
+		return h, nil, err
 	}
 	return h, claims, nil
 }

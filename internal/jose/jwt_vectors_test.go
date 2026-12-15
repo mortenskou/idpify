@@ -176,3 +176,43 @@ func fakeModulus(bits int) string {
 	n[len(n)-1] |= 1
 	return b64.EncodeToString(n)
 }
+
+// Spec: oauth-clients / Independent vectors
+// The secret_vectors of testdata/jwt_vectors.json are MACed with Python's
+// cryptography package.
+func TestSecretJWTVectors(t *testing.T) {
+	raw, err := os.ReadFile("testdata/jwt_vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Secret  string `json:"secret"`
+		Vectors []struct {
+			Name, Token string
+			Valid       bool
+		} `json:"secret_vectors"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	var valid, invalid int
+	for _, v := range file.Vectors {
+		_, claims, err := VerifySecretJWT(v.Token, []byte(file.Secret))
+		switch {
+		case v.Valid && err != nil:
+			t.Errorf("%s: refused: %v", v.Name, err)
+		case v.Valid && claims["sub"] != "api":
+			t.Errorf("%s: claims %v", v.Name, claims)
+		case !v.Valid && err == nil:
+			t.Errorf("%s: accepted", v.Name)
+		}
+		if v.Valid {
+			valid++
+		} else {
+			invalid++
+		}
+	}
+	if valid < 2 || invalid < 12 {
+		t.Fatalf("only %d valid and %d invalid vectors", valid, invalid)
+	}
+}
