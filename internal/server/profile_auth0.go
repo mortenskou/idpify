@@ -23,6 +23,9 @@ var auth0Profile = profile{
 	// Auth0's rate limit headers; its 429 body for the Authentication API
 	// is not documented, so IdPify's is sent.
 	rateLimitHeaders: "x-ratelimit-",
+	// Brute-force protection's answers.
+	lockedPage:  auth0Blocked,
+	lockedGrant: auth0LockedGrant,
 	// Auth0: blocking ends the session but not refresh tokens, which an
 	// administrator revokes separately.
 	reenableKeepsRefresh: true,

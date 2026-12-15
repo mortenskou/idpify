@@ -11,6 +11,7 @@ What IdPify does not do, by area.
 - OIDC: no session management (`check_session_iframe`). Front-channel logout can't tell whether a frame worked. Back-channel logout tokens are sent once, without retries. Request objects by value or pushed to `/par` only (no `request_uri` by reference, no encryption); no mutual-TLS client authentication. Dynamic client registration has no software statements. Consent can't mark a scope as required for a client; only `openid` is fixed. No JARM.
 - Token exchange: no actor tokens, `resource` indicators or custom App ID URIs; a subject token whose `aud` is an array (as Auth0's can be) is not exchanged.
 - CORS: no credentialed requests (`Access-Control-Allow-Credentials`), and no patterns such as `https://*.example.com` in `allowed_origins`. Silent sign-in in an iframe (`response_mode=web_message`) only under the Auth0 profile.
+- Account lockout: a fixed duration (providers lengthen repeated lockouts), per account rather than per IP address, passwords only (no second-factor lockout), in memory.
 - Key rotation (by hand or on a schedule) keeps at most two keys per algorithm, and rotates every algorithm at once.
 - Provisioning: a fixed attribute mapping (no custom expressions), no scheduled cycles, quarantine or retries; groups are never deleted; IdPify is only a SCIM client (no `/scim` endpoint of its own); the request log is in memory.
 - One emulation profile per server, chosen in the config file (not in the admin UI, and not per client). An app that uses two providers is tested against two IdPify instances.

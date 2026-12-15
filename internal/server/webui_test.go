@@ -300,6 +300,10 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 	}
 	res, body = a.get("/admin/rate-limits")
 	add("admin_rate_limits", body, res.StatusCode, true)
+	// A locked account.
+	e.srv.lockout.m = map[string]*lockEntry{alice.ID: {failures: 5, until: e.srv.now().Add(time.Minute)}}
+	res, body = a.get("/admin/users/" + alice.ID)
+	add("admin_user_locked", body, res.StatusCode, true)
 	p.admin = map[string]string{"/admin/outages": "admin_outages", "/admin/rate-limits": "admin_rate_limits", "/account": "admin_account", "/admin": "admin_dashboard", "/admin/users": "admin_users",
 		"/admin/clients": "admin_clients", "/admin/sps": "admin_sps", "/admin/provisioning": "admin_provisioning", "/admin/sessions": "admin_sessions"}
 	return e, p

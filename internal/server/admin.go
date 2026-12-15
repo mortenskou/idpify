@@ -127,6 +127,8 @@ type userForm struct {
 	IsNew      bool
 	ClaimsJSON string
 	Groups     string
+	// LockedUntil is when the user's lockout ends (zero for not locked).
+	LockedUntil time.Time
 }
 
 func (s *Server) handleAdminUserForm(w http.ResponseWriter, r *http.Request, sess *Session, u *store.User) {
@@ -138,6 +140,9 @@ func (s *Server) handleAdminUserForm(w http.ResponseWriter, r *http.Request, ses
 			return
 		}
 		f = userForm{Edit: e, Groups: strings.Join(e.Groups, ", ")}
+		if d := s.lockout.lockedFor(e.ID, s.now()); d > 0 {
+			f.LockedUntil = s.now().Add(d)
+		}
 		if len(e.Claims) > 0 {
 			b, _ := json.MarshalIndent(e.Claims, "", "  ")
 			f.ClaimsJSON = string(b)

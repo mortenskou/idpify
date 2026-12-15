@@ -856,7 +856,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
 			return
 		}
-		s.passwordGrant(w, client, f, jkt)
+		s.passwordGrant(w, r, client, f, jkt)
 	case deviceGrantType:
 		if !s.cfg.DeviceFlow.Enabled {
 			tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
@@ -898,12 +898,20 @@ func (s *Server) grantTypes() []string {
 // passwordGrant is the resource owner password credentials grant, enabled
 // by test_mode.password_grant. It applies the password step's rules and
 // refuses a sign-in that the browser would continue to a second factor.
-func (s *Server) passwordGrant(w http.ResponseWriter, client *store.Client, f url.Values, jkt string) {
+func (s *Server) passwordGrant(w http.ResponseWriter, r *http.Request, client *store.Client, f url.Values, jkt string) {
 	u, err := s.store.UserByUsername(f.Get("username"))
 	if err != nil {
 		store.DummyCheck()
 	}
-	if err != nil || u.PasswordHash == "" || !store.CheckPassword(u.PasswordHash, f.Get("password")) {
+	ok, locked := false, time.Duration(0)
+	if err == nil {
+		ok, locked = s.checkPassword(u, f.Get("password"))
+	}
+	if locked > 0 {
+		s.lockedGrantError(w, r, locked)
+		return
+	}
+	if !ok {
 		tokenError(w, oauthError{400, "invalid_grant", "incorrect username or password"})
 		return
 	}

@@ -144,6 +144,8 @@ type Server struct {
 	outages outageList
 	// rates are the rate limits in effect (ratelimit.go).
 	rates rateLimitList
+	// lockout is the accounts' failed-password counts (lockout.go).
+	lockout lockoutState
 	// stopping is closed when the server begins to stop (Stopping), so
 	// requests an outage holds back end.
 	stopping     chan struct{}
@@ -477,6 +479,7 @@ func (s *Server) rootMux() *http.ServeMux {
 	mux.HandleFunc("POST /admin/users/{id}/delete", a(s.handleAdminUserDelete))
 	mux.HandleFunc("POST /admin/users/{id}/reset-mfa", a(s.handleAdminUserResetMFA))
 	mux.HandleFunc("POST /admin/users/{id}/revoke-sessions", a(s.handleAdminUserRevokeSessions))
+	mux.HandleFunc("POST /admin/users/{id}/unlock", a(s.handleAdminUserUnlock))
 	mux.HandleFunc("POST /admin/users/{id}/passkeys/{pk}/delete", a(s.handleAdminUserPasskeyDelete))
 	mux.HandleFunc("GET /admin/clients", a(s.handleAdminClients))
 	mux.HandleFunc("GET /admin/clients/new", a(s.handleAdminClientForm))

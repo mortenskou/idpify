@@ -298,7 +298,15 @@ func (s *Server) handleToolkitSignIn(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		store.DummyCheck()
 	}
-	if !ok || u.PasswordHash == "" || !store.CheckPassword(u.PasswordHash, password) {
+	pwOK, locked := false, time.Duration(0)
+	if ok {
+		pwOK, locked = s.checkPassword(u, password)
+	}
+	if locked > 0 {
+		writeToolkitError(w, toolkitFail("TOO_MANY_ATTEMPTS_TRY_LATER", "We have blocked all requests from this device due to unusual activity. Try again later."))
+		return
+	}
+	if !pwOK {
 		writeToolkitError(w, toolkitFail("INVALID_LOGIN_CREDENTIALS", ""))
 		return
 	}
