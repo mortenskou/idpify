@@ -2106,3 +2106,41 @@ With the Entra profile, a client with the fault `entra_groups_overage` SHALL get
 - **GIVEN** a configuration file without the Entra profile and a client with fault `entra_groups_overage`
 - **WHEN** the server starts
 - **THEN** it refuses to start with an error naming the client and the fault
+
+### Requirement: Google and Firebase clients use RS256
+Under the Google and Firebase profiles, a client's ID token and access token algorithms SHALL be RS256 or unset, as Google signs with RS256 only. Every way of setting them (config file, admin form, registration, a stored client at startup) MUST refuse another, naming the client, the setting and the profile; the admin form and Google's discovery SHALL offer only RS256. Other profiles SHALL keep every enabled algorithm.
+
+#### Scenario: Config file client with PS256 under Google
+- **GIVEN** the Google profile, `signing.algorithms` `["PS256"]` and a client with `id_token_signed_response_alg` `PS256`
+- **WHEN** the configuration is loaded
+- **THEN** loading fails with an error naming the client, `id_token_signed_response_alg` and the Google profile
+
+#### Scenario: Config file client with ES256 under Firebase
+- **GIVEN** the Firebase profile, `signing.algorithms` `["ES256"]` and a client with `access_token_signed_response_alg` `ES256`
+- **WHEN** the configuration is loaded
+- **THEN** loading fails with an error naming the client, `access_token_signed_response_alg` and the Firebase profile
+
+#### Scenario: Admin form under Google
+- **GIVEN** the Google profile with PS256 enabled, and a signed-in admin
+- **WHEN** the client form is shown, and then posted with ID token algorithm `PS256`
+- **THEN** the form offers only RS256, and the post is refused with a message naming the Google profile and nothing is saved
+
+#### Scenario: Registration under Firebase
+- **GIVEN** the Firebase profile with ES256 enabled and dynamic registration on
+- **WHEN** a client registers with `id_token_signed_response_alg` `ES256`
+- **THEN** the answer is 400 `invalid_client_metadata` and no client is stored
+
+#### Scenario: Stored client under Google
+- **GIVEN** a stored client with ID token algorithm `PS256`, and a configuration with the Google profile and PS256 enabled
+- **WHEN** the server starts
+- **THEN** startup fails with an error naming the client, the setting and the Google profile
+
+#### Scenario: Google discovery lists RS256 only
+- **GIVEN** the Google profile with PS256 and ES256 enabled
+- **WHEN** `/.well-known/openid-configuration` is requested
+- **THEN** `id_token_signing_alg_values_supported` is `["RS256"]`
+
+#### Scenario: Other profiles keep the algorithms
+- **GIVEN** the Entra profile, PS256 enabled and a client with `id_token_signed_response_alg` `PS256`
+- **WHEN** the configuration is loaded and the client gets an ID token
+- **THEN** loading succeeds and the ID token's `alg` is `PS256`

@@ -193,7 +193,7 @@ func (s *Server) discoveryDoc(issuer, authorize, token, logout, jwks, device str
 		"response_modes_supported":                         append([]string{"query", "fragment", "form_post"}, s.prof.responseModes...),
 		"grant_types_supported":                            slices.Insert(s.grantTypes(), 1, "implicit"),
 		"subject_types_supported":                          []string{"public"},
-		"id_token_signing_alg_values_supported":            s.cfg.SigningAlgorithms(),
+		"id_token_signing_alg_values_supported":            s.cfg.ClientAlgorithms(),
 		"scopes_supported":                                 []string{"openid", "profile", "email", "groups", "offline_access"},
 		"token_endpoint_auth_methods_supported":            []string{"client_secret_basic", "client_secret_post", "none", config.AuthPrivateKeyJWT},
 		"token_endpoint_auth_signing_alg_values_supported": jose.ClientAlgs,

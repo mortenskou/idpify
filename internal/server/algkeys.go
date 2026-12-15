@@ -204,6 +204,9 @@ func (s *Server) checkStoredClientAlgs() error {
 				return fmt.Errorf("client %q has %s %s, which is not enabled: enable %s in signing.algorithms, or change the client (in the admin UI while %s is enabled, or in store.json)",
 					c.ID, a[0], a[1], a[1], a[1])
 			}
+			if err := s.cfg.CheckClientAlg(a[0], a[1]); err != nil {
+				return fmt.Errorf("client %q: %w (in the admin UI under another profile, or in store.json)", c.ID, err)
+			}
 		}
 	}
 	return nil

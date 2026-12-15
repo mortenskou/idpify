@@ -4,6 +4,10 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 
 ## [Unreleased]
 
+### Changed
+
+- **Google and Firebase clients use RS256.** Under these profiles a client set to PS256 or ES256 got tokens that no Google library could verify. The config file, the admin form, registration and startup now refuse such a client, and Google's discovery lists only RS256. A configuration with one no longer starts: remove the client's `id_token_signed_response_alg` and `access_token_signed_response_alg`, or set them to `RS256`. See [Replacing Google Sign-In](https://idpify.net/docs/profiles#replacing-google-sign-in).
+
 ### Documentation
 
 - [Known limitations](https://idpify.net/docs/limitations) no longer says provisioning lacks `manager`, which 1.1.0 added.
