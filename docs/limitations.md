@@ -12,7 +12,7 @@ What IdPify does not do, by area.
 - Token exchange: no actor tokens, `resource` indicators or custom App ID URIs; a subject token whose `aud` is an array (as Auth0's can be) is not exchanged.
 - CORS: no credentialed requests (`Access-Control-Allow-Credentials`), and no patterns such as `https://*.example.com` in `allowed_origins`. Silent sign-in in an iframe (`response_mode=web_message`) only under the Auth0 profile.
 - Key rotation is manual (API or admin UI), with at most two keys per algorithm, and rotates every algorithm at once.
-- Provisioning: a fixed attribute mapping (no `manager`, no custom expressions), no scheduled cycles, quarantine or retries; groups are never deleted; IdPify is only a SCIM client (no `/scim` endpoint of its own); the request log is in memory.
+- Provisioning: a fixed attribute mapping (no custom expressions), no scheduled cycles, quarantine or retries; groups are never deleted; IdPify is only a SCIM client (no `/scim` endpoint of its own); the request log is in memory.
 - One emulation profile per server, chosen in the config file (not in the admin UI, and not per client). An app that uses two providers is tested against two IdPify instances.
 - Cognito profile: no user pool API, identity pools, Lambda triggers or federation; access tokens stay valid after their refresh token is revoked.
 - Okta profile: one authorization server per server; no Management, Authentication or Identity Engine APIs; the access-token `sub` is always the username.
