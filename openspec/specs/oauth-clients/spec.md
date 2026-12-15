@@ -855,3 +855,23 @@ When a client's key set cannot be fetched or used, the caller SHALL get one desc
 - **GIVEN** a client whose key set was fetched
 - **WHEN** a test calls `/test/reset` and the client sends an assertion
 - **THEN** the key set is fetched again
+
+### Requirement: Allowed origins with a subdomain wildcard
+An `allowed_origins` entry MAY have one `*` in its leftmost host label, with other host characters before or after it, followed by at least two more labels; it SHALL allow every origin with the same scheme and port whose leftmost label fits, as one non-empty label of letters, digits and hyphens. It MUST NOT match an origin with more labels, the domain itself, another scheme or another port. Such entries apply to CORS and to a web message's target origin.
+
+#### Scenario: Wildcard origin matches one label
+- **GIVEN** client `spa` with `allowed_origins` `["https://*.preview.test"]`
+- **WHEN** token requests for `spa` come from `https://pr-1.preview.test`, `https://a.b.preview.test`, `https://preview.test`, `http://pr-1.preview.test` and `https://pr-1.preview.test:8443`
+- **THEN** only the first answer has `Access-Control-Allow-Origin`
+
+#### Scenario: Wildcard web message origin
+- **GIVEN** the Auth0 profile and client `spa` with redirect URI `https://pr-1.preview.test/cb` and `allowed_origins` `["https://*.preview.test"]`
+- **WHEN** a signed-in browser makes an authorization request with `response_mode=web_message` and that redirect URI
+- **THEN** the answer is the web message page with target origin `https://pr-1.preview.test`
+
+### Requirement: Wildcard origins are validated
+An `allowed_origins` entry with more than one `*`, a `*` outside the leftmost host label, fewer than two labels after that label, or on an IP address MUST be refused like other invalid entries.
+
+#### Scenario: Invalid wildcard origins
+- **WHEN** the server loads a config file whose client `spa` has one of `https://*.test`, `https://a.*.preview.test`, `https://*.*.preview.test` or `https://*.0.0.1` in `allowed_origins`
+- **THEN** loading fails with a message naming client `spa` and the value

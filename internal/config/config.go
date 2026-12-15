@@ -322,6 +322,8 @@ type ClientSeed struct {
 	// Consent makes users agree on a consent page before the client gets
 	// their data.
 	Consent bool `json:"consent"`
+	// RequiredScopes are shown fixed on the consent pages, like openid.
+	RequiredScopes []string `json:"required_scopes"`
 	// BackchannelLogoutURI receives a logout token when a session in which
 	// the client got a code ends (OpenID Connect Back-Channel Logout).
 	BackchannelLogoutURI             string `json:"backchannel_logout_uri"`
@@ -672,6 +674,9 @@ func (c *Config) applyDefaults() error {
 		if err := CheckAPIScopes(cl.APIScopes); err != nil {
 			return fmt.Errorf("client %q: api_scopes: %w", cl.ClientID, err)
 		}
+		if err := CheckRequiredScopes(cl.RequiredScopes); err != nil {
+			return fmt.Errorf("client %q: required_scopes: %w", cl.ClientID, err)
+		}
 		origins, err := CheckAllowedOrigins(cl.AllowedOrigins, cl.AllowAnyOrigin)
 		if err != nil {
 			return fmt.Errorf("client %q: %w", cl.ClientID, err)
@@ -934,6 +939,26 @@ func CheckAPIScopes(names []string) error {
 			return errors.New(`".default" is reserved for all of an API's scopes`)
 		case slices.Contains(names[:i], n):
 			return fmt.Errorf("scope name %q is listed twice", n)
+		}
+	}
+	return nil
+}
+
+// CheckRequiredScopes is the rule for a client's required_scopes: each a
+// scope token of RFC 6749 (printable ASCII without space, " or \\), none
+// listed twice.
+func CheckRequiredScopes(scopes []string) error {
+	for i, sc := range scopes {
+		if sc == "" {
+			return errors.New("a required scope is empty")
+		}
+		for _, r := range sc {
+			if r <= ' ' || r > '~' || r == '"' || r == '\\' {
+				return fmt.Errorf("required scope %q is not a scope name: use printable characters without spaces, \" or \\", sc)
+			}
+		}
+		if slices.Contains(scopes[:i], sc) {
+			return fmt.Errorf("required scope %q is listed twice", sc)
 		}
 	}
 	return nil

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -262,5 +263,77 @@ func TestLockoutTestAPI(t *testing.T) {
 	}
 	if !e.canLogIn("alice", "alice-pass") {
 		t.Fatal("still locked after reset")
+	}
+}
+
+// withGrowingLockout sets lockout with n attempts, a one-minute duration
+// and max_duration maxd.
+func withGrowingLockout(n int, maxd time.Duration) func(*config.Config) {
+	return func(c *config.Config) {
+		c.Lockout = &config.Lockout{Attempts: n, Duration: config.Duration{Duration: time.Minute}, MaxDuration: config.Duration{Duration: maxd}}
+	}
+}
+
+// lockedSeconds posts alice's correct password and returns the wait the
+// locked page names, or 0 when it signs her in or the page names none.
+func (e *env) lockedSeconds() int {
+	e.t.Helper()
+	_, body, in := e.postPassword("alice", "alice-pass")
+	if in {
+		return 0
+	}
+	var n int
+	if i := strings.Index(body, "Try again in "); i >= 0 {
+		fmt.Sscanf(body[i+len("Try again in "):], "%d", &n)
+	}
+	return n
+}
+
+// Spec: sign-in / Repeated lockouts grow
+func TestLockoutGrows(t *testing.T) {
+	t.Parallel()
+	e := newEnvCfg(t, withGrowingLockout(2, 10*time.Minute))
+	clk := e.clock()
+	e.lockAlice(2)
+	if got := e.lockedSeconds(); got != 60 {
+		t.Fatalf("first lockout: %d s", got)
+	}
+	clk.add(time.Minute)
+	e.lockAlice(1)
+	if got := e.lockedSeconds(); got != 120 {
+		t.Fatalf("second lockout: %d s", got)
+	}
+}
+
+// Spec: sign-in / Growth is capped
+func TestLockoutGrowthCapped(t *testing.T) {
+	t.Parallel()
+	e := newEnvCfg(t, withGrowingLockout(1, 3*time.Minute))
+	clk := e.clock()
+	for i, want := range []int{60, 120, 180} {
+		e.lockAlice(1)
+		got := e.lockedSeconds()
+		if got != want {
+			t.Fatalf("lockout %d: %d s, want %d", i+1, got, want)
+		}
+		clk.add(time.Duration(got) * time.Second)
+	}
+}
+
+// Spec: sign-in / Success resets the growth
+func TestLockoutGrowthReset(t *testing.T) {
+	t.Parallel()
+	e := newEnvCfg(t, withGrowingLockout(1, 10*time.Minute))
+	clk := e.clock()
+	e.lockAlice(1)
+	clk.add(time.Minute)
+	e.lockAlice(1)
+	clk.add(2 * time.Minute)
+	if !e.canLogIn("alice", "alice-pass") {
+		t.Fatal("not signed in after the lockout")
+	}
+	e.lockAlice(1)
+	if got := e.lockedSeconds(); got != 60 {
+		t.Fatalf("lockout after a success: %d s", got)
 	}
 }

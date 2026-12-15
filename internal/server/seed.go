@@ -193,7 +193,7 @@ func (s *Server) seedClient(st *store.Store, cs config.ClientSeed, overwrite boo
 		return nil
 	}
 	c := &store.Client{ID: cs.ClientID, Secret: cs.ClientSecret, Name: cs.Name, RedirectURIs: cs.RedirectURIs,
-		PostLogoutRedirectURIs: cs.PostLogoutRedirectURIs, Public: cs.Public, MFA: normalizePolicy(cs.MFA), Fault: cs.Fault, Consent: cs.Consent,
+		PostLogoutRedirectURIs: cs.PostLogoutRedirectURIs, Public: cs.Public, MFA: normalizePolicy(cs.MFA), Fault: cs.Fault, Consent: cs.Consent, RequiredScopes: cs.RequiredScopes,
 		BackchannelLogoutURI: cs.BackchannelLogoutURI, BackchannelLogoutSessionRequired: cs.BackchannelLogoutSessionRequired,
 		FrontchannelLogoutURI: cs.FrontchannelLogoutURI, FrontchannelLogoutSessionRequired: cs.FrontchannelLogoutSessionRequired,
 		APIScopes: cs.APIScopes, TokenExchange: cs.TokenExchange,

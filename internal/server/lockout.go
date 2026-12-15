@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mortenskou/idpify/internal/config"
 	"github.com/mortenskou/idpify/internal/store"
 )
 
@@ -18,6 +19,22 @@ import (
 type lockEntry struct {
 	failures int
 	until    time.Time
+	// lockouts counts the lockouts since the last success, for
+	// lockout.max_duration.
+	lockouts int
+}
+
+// lockoutLength is how long the n-th lockout since the last success
+// lasts: duration, doubled for each earlier one up to max_duration.
+func lockoutLength(lo *config.Lockout, n int) time.Duration {
+	d, maxd := lo.Duration.Duration, lo.MaxDuration.Duration
+	if maxd == 0 {
+		return d
+	}
+	for i := 1; i < n && d < maxd; i++ {
+		d *= 2
+	}
+	return min(d, maxd)
 }
 
 type lockoutState struct {
@@ -83,7 +100,8 @@ func (s *Server) checkPassword(u *store.User, pw string) (ok bool, lockedFor tim
 	}
 	e.failures++
 	if e.failures >= lo.Attempts {
-		e.until = now.Add(lo.Duration.Duration)
+		e.lockouts++
+		e.until = now.Add(lockoutLength(lo, e.lockouts))
 		s.log.Warn("account locked", "user", u.Username, "failures", e.failures, "until", e.until.UTC().Format(time.RFC3339))
 	}
 	return false, 0

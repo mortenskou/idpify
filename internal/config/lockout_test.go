@@ -42,3 +42,14 @@ func TestLockoutConfigInvalid(t *testing.T) {
 		wantLoadErr(t, name, lockoutConfig(c.block), c.parts...)
 	}
 }
+
+// Spec: sign-in / Invalid max_duration
+func TestLockoutConfigMaxDuration(t *testing.T) {
+	t.Parallel()
+	c, err := Load(writeConfig(t, lockoutConfig(`{"attempts": 5, "duration": "1m", "max_duration": "1h"}`)))
+	if err != nil || c.Lockout.MaxDuration.Duration != time.Hour {
+		t.Fatalf("max_duration: %v %+v", err, c.Lockout)
+	}
+	wantLoadErr(t, "shorter than duration", lockoutConfig(`{"attempts": 3, "duration": "5m", "max_duration": "1m"}`), "lockout:", "max_duration")
+	wantLoadErr(t, "too long", lockoutConfig(`{"attempts": 3, "duration": "5m", "max_duration": "48h"}`), "lockout:", "max_duration")
+}
