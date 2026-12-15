@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -56,6 +57,10 @@ func main() {
 type environment struct {
 	lookupEnv func(string) (string, bool)
 	dir       string
+	// listen opens the listener for the configured address; nil is a
+	// TCP listener. Tests pass listeners they opened beforehand, so no
+	// other test can take the port in between.
+	listen func(addr string) (net.Listener, error)
 }
 
 // run is the program without the process exit, so tests can drive it. It
@@ -132,11 +137,17 @@ func runIn(env environment, args []string, stdout, stderr io.Writer, stop <-chan
 	failed := make(chan error, 1)
 	go func() {
 		log.Info("idpify listening", "version", ver, "addr", cfg.Listen, "issuer", cfg.Issuer, "admin", cfg.Issuer+"/admin", "profile", cfg.Profile(), "config", source)
-		var err error
-		if useTLS {
-			err = hs.ListenAndServeTLS(cfg.TLS.Cert, cfg.TLS.Key)
-		} else {
-			err = hs.ListenAndServe()
+		listen := env.listen
+		if listen == nil {
+			listen = func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) }
+		}
+		ln, err := listen(cfg.Listen)
+		switch {
+		case err != nil:
+		case useTLS:
+			err = hs.ServeTLS(ln, cfg.TLS.Cert, cfg.TLS.Key)
+		default:
+			err = hs.Serve(ln)
 		}
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			failed <- err
