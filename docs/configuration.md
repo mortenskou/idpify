@@ -80,7 +80,7 @@ Everything is in one JSON file (or in [one environment variable](#configuration-
 | Key | Purpose |
 |---|---|
 | `client_id` | Required. |
-| `client_secret` | Required unless `public` is true or `token_endpoint_auth_method` is `private_key_jwt` (then it is refused). |
+| `client_secret` | Required unless `public` is true or `token_endpoint_auth_method` is `private_key_jwt` (then it is refused). With `client_secret_jwt`, at least 32 characters. |
 | `public` | Public client: no secret, PKCE. |
 | `name` | Display name. |
 | `redirect_uris`, `post_logout_redirect_uris` | Allowed redirect targets. |
@@ -95,7 +95,7 @@ Everything is in one JSON file (or in [one environment variable](#configuration-
 | `token_exchange` | `true` lets this confidential client [exchange](oidc.md#apis-and-token-exchange) a user's access token for one addressed to an API. Off by default. |
 | `implicit_id_token`, `implicit_access_token` | `true` allows the [implicit and hybrid](oidc.md#implicit-and-hybrid-flows) response types that return an ID token, or an access token, from the authorization endpoint. Off by default. |
 | `jwks` | The client's public signing keys, a JWK set object (`{"keys": [...]}`): RSA of 2048 to 8192 bits or EC P-256, no private parts, `use` absent or `sig`, a distinct `kid` on each when there are several. For [key-based clients](oidc.md#key-based-clients) and [signed request objects](oidc.md#signed-request-objects). |
-| `token_endpoint_auth_method` | `private_key_jwt`: the client [authenticates](oidc.md#key-based-clients) with an assertion signed by one of its `jwks` keys, and has no secret. Absent: a secret, or none for a public client. |
+| `token_endpoint_auth_method` | `private_key_jwt`: the client [authenticates](oidc.md#key-based-clients) with an assertion signed by one of its `jwks` keys, and has no secret. `client_secret_jwt`: an [assertion MACed with its secret](oidc.md#secret-signed-assertions) (HS256), never the secret itself. Absent: a secret, or none for a public client. |
 | `require_signed_request_object` | `true` refuses authorization requests that are not a [signed request object](oidc.md#signed-request-objects) (`invalid_request`). Off by default. |
 | `require_pushed_authorization_requests` | `true` refuses authorization requests that were not [pushed](oidc.md#pushed-authorization-requests) to `/par` first (`invalid_request`). Off by default. |
 | `dpop_bound_access_tokens` | `true` makes every token request need a [DPoP](oidc.md#dpop) proof (`invalid_dpop_proof` without one), and refuses response types that return an access token from the authorization endpoint. Off by default. |

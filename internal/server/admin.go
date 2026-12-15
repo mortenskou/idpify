@@ -403,6 +403,7 @@ var clientTypes = []option{
 	{Value: typeConfidential, Label: "Confidential (client secret)"},
 	{Value: typePublic, Label: "Public (no secret, PKCE)"},
 	{Value: config.AuthPrivateKeyJWT, Label: "Private key JWT"},
+	{Value: config.AuthClientSecretJWT, Label: "Client secret JWT"},
 }
 
 // algLabels describe the signing algorithms on the client form.
@@ -443,8 +444,8 @@ func (s *Server) newClientForm(c *store.Client, isNew bool) clientForm {
 
 func clientType(c *store.Client) string {
 	switch {
-	case c.AuthMethod == config.AuthPrivateKeyJWT:
-		return config.AuthPrivateKeyJWT
+	case c.AuthMethod == config.AuthPrivateKeyJWT, c.AuthMethod == config.AuthClientSecretJWT:
+		return c.AuthMethod
 	case c.Public:
 		return typePublic
 	}
@@ -512,8 +513,8 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		}
 	}
 	c.Public = typ == typePublic
-	if typ == config.AuthPrivateKeyJWT {
-		c.AuthMethod = config.AuthPrivateKeyJWT
+	if typ == config.AuthPrivateKeyJWT || typ == config.AuthClientSecretJWT {
+		c.AuthMethod = typ
 	}
 	jwksText := strings.TrimSpace(form.Get("jwks"))
 	storedFault := ""
@@ -572,7 +573,7 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		}
 	}
 	switch {
-	case typ != typeConfidential && typ != typePublic && typ != config.AuthPrivateKeyJWT:
+	case typ != typeConfidential && typ != typePublic && typ != config.AuthPrivateKeyJWT && typ != config.AuthClientSecretJWT:
 		errMsg = "Choose a client type from the list."
 	case jwksText != "":
 		ks, err := jose.ParseClientKeys([]byte(jwksText))
@@ -589,7 +590,10 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 	}
 	if c.Public || c.AuthMethod == config.AuthPrivateKeyJWT {
 		c.Secret = ""
-	} else if c.Secret == "" {
+	} else if c.Secret == "" || c.AuthMethod == config.AuthClientSecretJWT && len(c.Secret) < config.MinSecretJWTLength {
+		// A client secret JWT client keys HS256 with its secret, which
+		// needs 256 bits: a shorter one is replaced, and the page shows
+		// the new one.
 		c.Secret = store.RandomToken(32)
 	}
 	if c.Registration != nil {

@@ -17,8 +17,9 @@ import (
 
 // Client authentication at the token, introspection, revocation, device
 // authorization and pushed authorization request endpoints: a secret (HTTP Basic or the body), none for a
-// public client, or for a private_key_jwt client an assertion signed with
-// one of its keys (RFC 7523, OpenID Connect Core section 9).
+// public client, or an assertion (RFC 7523, OpenID Connect Core section 9):
+// signed with one of its keys for a private_key_jwt client, MACed with its
+// secret (HS256) for a client_secret_jwt client.
 
 const clientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 
@@ -40,8 +41,11 @@ func (s *Server) authenticateClient(r *http.Request) (*store.Client, *oauthError
 	if err != nil {
 		return nil, &oauthError{401, "invalid_client", "unknown client"}
 	}
-	if c.AuthMethod == config.AuthPrivateKeyJWT {
+	switch c.AuthMethod {
+	case config.AuthPrivateKeyJWT:
 		return nil, &oauthError{401, "invalid_client", "this client authenticates with a signed client_assertion (private_key_jwt), not a secret"}
+	case config.AuthClientSecretJWT:
+		return nil, &oauthError{401, "invalid_client", "this client authenticates with a client_assertion MACed with its secret (client_secret_jwt, HS256), not the secret itself"}
 	}
 	if c.Public {
 		if secret != "" {
@@ -79,16 +83,22 @@ func (s *Server) authenticateAssertion(r *http.Request) (*store.Client, *oauthEr
 	if err != nil {
 		return fail("unknown client")
 	}
-	if c.AuthMethod != config.AuthPrivateKeyJWT {
-		return fail("this client does not authenticate with private_key_jwt; send its secret instead")
-	}
-	ks, err := jose.ParseClientKeys(c.JWKS)
-	if err != nil {
-		return fail("the client's key set is not usable: " + err.Error())
-	}
-	_, claims, err := jose.VerifyClientJWT(tok, ks)
-	if err != nil {
-		return fail("client assertion: " + err.Error())
+	var claims map[string]any
+	switch c.AuthMethod {
+	case config.AuthPrivateKeyJWT:
+		ks, err := jose.ParseClientKeys(c.JWKS)
+		if err != nil {
+			return fail("the client's key set is not usable: " + err.Error())
+		}
+		if _, claims, err = jose.VerifyClientJWT(tok, ks); err != nil {
+			return fail("client assertion: " + err.Error())
+		}
+	case config.AuthClientSecretJWT:
+		if _, claims, err = jose.VerifySecretJWT(tok, []byte(c.Secret)); err != nil {
+			return fail("client assertion: " + err.Error())
+		}
+	default:
+		return fail("this client does not authenticate with a client assertion; send its secret instead")
 	}
 	if sub, _ := claims["sub"].(string); sub != iss {
 		return fail("the client assertion's sub must equal its iss, the client ID")

@@ -22,12 +22,12 @@ The system SHALL serve the same JSON metadata document at `/.well-known/openid-c
 - **THEN** the `issuer` is `{issuer}/T/v2.0` and the endpoint URLs are unchanged
 
 ### Requirement: Metadata states what is supported
-The metadata SHALL list exactly what is implemented: response types `code` and the five implicit and hybrid types; modes `query`, `fragment`, `form_post`; grants `authorization_code`, `implicit`, `refresh_token`, `client_credentials` and each optional grant that is on (such as test-mode `password`); enabled algorithms; PKCE `S256`, `plain`; client auth `client_secret_basic`, `client_secret_post`, `none`, `private_key_jwt`; ACR `1fa`, `mfa`; the `iss` parameter; request objects by value only.
+The metadata SHALL list exactly what is implemented: response types `code` and the five implicit and hybrid ones; modes `query`, `fragment`, `form_post`; grants `authorization_code`, `implicit`, `refresh_token`, `client_credentials` and each optional grant that is on; enabled algorithms; PKCE `S256`, `plain`; client auth `client_secret_basic`, `client_secret_post`, `none`, `private_key_jwt`, `client_secret_jwt`; ACR `1fa`, `mfa`; the `iss` parameter; request objects by value only.
 
 #### Scenario: Supported features
 - **GIVEN** the password grant is off
 - **WHEN** a client reads the metadata
-- **THEN** `response_types_supported` is `["code","id_token","id_token token","code id_token","code token","code id_token token"]`, `response_modes_supported` is `["query","fragment","form_post"]`, `grant_types_supported` holds the four grants, `id_token_signing_alg_values_supported` is `["RS256"]`, `code_challenge_methods_supported` is `["S256","plain"]`, `token_endpoint_auth_methods_supported` holds the three methods and `private_key_jwt`, and `acr_values_supported` is `["1fa","mfa"]`
+- **THEN** `response_types_supported` is `["code","id_token","id_token token","code id_token","code token","code id_token token"]`, `response_modes_supported` is `["query","fragment","form_post"]`, `grant_types_supported` holds the four grants, `id_token_signing_alg_values_supported` is `["RS256"]`, `code_challenge_methods_supported` is `["S256","plain"]`, `token_endpoint_auth_methods_supported` holds the three methods, `private_key_jwt` and `client_secret_jwt`, and `acr_values_supported` is `["1fa","mfa"]`
 
 #### Scenario: Capability flags
 - **WHEN** a client reads the metadata

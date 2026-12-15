@@ -115,6 +115,25 @@ The assertion is accepted at `/token`, `/introspect`, `/revoke`, `/device_author
 - **Replay:** a `jti` is used once per client until its assertion expires, whether or not the request succeeded. Used `jti`s live in memory: a restart or `/test/reset` forgets them. An assertion with a bad signature uses up nothing.
 - **Errors:** every refusal is 401 `invalid_client`, with an `error_description` naming the failing rule. An assertion together with a secret is refused too.
 
+### Secret-signed assertions
+
+Apps built for Okta (and other providers that offer it) can authenticate with an assertion MACed with their client secret instead of sending the secret (`client_secret_jwt`, OpenID Connect Core section 9). Set `token_endpoint_auth_method` to `client_secret_jwt` (client type "Client secret JWT" on the admin form, or in [registration](#dynamic-client-registration)). The client keeps a secret of at least 32 characters, as HS256 needs a 256-bit key (the admin form and registration generate one; a shorter one is replaced when the admin form changes the type), and the secret itself is refused at the token endpoint.
+
+```json
+{"client_id": "hs", "redirect_uris": ["http://localhost:3000/cb"], "token_endpoint_auth_method": "client_secret_jwt",
+ "client_secret": "a-secret-of-at-least-32-characters-0123"}
+```
+
+The assertion is HS256 keyed with the secret, with the claims, replay rule and endpoints above; a `kid` is ignored. Other algorithms (`none`, `HS384`, `HS512`, `RS256`), and `crit` or key members in the header, are refused. A `private_key_jwt` client can never use an HMAC assertion, and a client with the default method can't use either kind. Discovery lists `client_secret_jwt`, and HS256 in `token_endpoint_auth_signing_alg_values_supported`.
+
+```python
+import base64, hashlib, hmac, json, time, uuid
+b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+claims = {"iss": "hs", "sub": "hs", "aud": "http://localhost:8080", "jti": str(uuid.uuid4()), "exp": int(time.time()) + 300}
+si = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode()) + "." + b64(json.dumps(claims).encode())
+print(si + "." + b64(hmac.new(b"a-secret-of-at-least-32-characters-0123", si.encode(), hashlib.sha256).digest()))
+```
+
 ## Signed request objects
 
 A client with keys can send its authorization request as a JWT signed with one of them (JAR, RFC 9101, by value): `/authorize?client_id=api&request=<jwt>`. The object's claims are the request parameters (`response_type`, `redirect_uri`, `scope`, `state`, `nonce`, ...), and only they are used: parameters outside the object, other than `client_id`, are ignored.
@@ -124,7 +143,7 @@ A client with keys can send its authorization request as a JWT signed with one o
 - **Requiring them:** `require_signed_request_object` ("Require signed request objects" on the admin form) makes a plain request `invalid_request`.
 - **`request_uri`** works only for one that [`/par`](#pushed-authorization-requests) issued; any other gets `invalid_request_uri`: IdPify never fetches a URL a client names. Encrypted request objects are not supported.
 
-Discovery lists `private_key_jwt`, `token_endpoint_auth_signing_alg_values_supported` and `request_object_signing_alg_values_supported` (`["RS256","PS256","ES256"]`), `request_parameter_supported: true` and `request_uri_parameter_supported: false`.
+Discovery lists `private_key_jwt`, `token_endpoint_auth_signing_alg_values_supported` (`["RS256","PS256","ES256","HS256"]`, HS256 for [secret-signed assertions](#secret-signed-assertions)) and `request_object_signing_alg_values_supported` (`["RS256","PS256","ES256"]`), `request_parameter_supported: true` and `request_uri_parameter_supported: false`.
 
 **Why no `jwks_uri` or `request_uri` by reference.** Both would make IdPify fetch URLs a client chooses: an SSRF path into the test network, and tests that depend on the network. Paste the public keys instead; every client library can export them.
 
@@ -309,7 +328,7 @@ curl -s -X DELETE -H "Authorization: Bearer $RAT" http://localhost:8080/register
 - **Housekeeping:** registered clients stay until deleted, also across restarts with a `data_dir`. `/test/reset` removes them.
 - **Browser apps:** `allowed_origins` and `allow_any_origin`, checked like the [configuration settings](#browser-apps-cors) (400 `invalid_client_metadata` for a value that is not an origin, or `*` without `allow_any_origin`). Reads return them.
 - **CIBA:** `backchannel_token_delivery_mode` (`poll` or `ping`; `push` is refused), `backchannel_client_notification_endpoint` (required for `ping`), and `backchannel_user_code_parameter` (only `false`). With CIBA on, `grant_types` may list `urn:openid:params:grant-type:ciba` (not for a public client). `backchannel_authentication_request_signing_alg` is refused: signed CIBA requests are not supported. Reads return them. See [CIBA](#ciba).
-- **Keys:** `jwks` (inline public keys, checked like the `jwks` setting), `token_endpoint_auth_method` `private_key_jwt` (needs `jwks`; no secret is issued), `require_signed_request_object`, `require_pushed_authorization_requests` and `dpop_bound_access_tokens` (see [DPoP](#dpop); `dpop_nonce` is not registration metadata and is ignored). Reads return them. `jwks_uri` is refused: IdPify fetches nothing.
+- **Keys:** `jwks` (inline public keys, checked like the `jwks` setting), `token_endpoint_auth_method` `private_key_jwt` (needs `jwks`; no secret is issued) or `client_secret_jwt` (a secret is issued, for [HS256 assertions](#secret-signed-assertions)), `require_signed_request_object`, `require_pushed_authorization_requests` and `dpop_bound_access_tokens` (see [DPoP](#dpop); `dpop_nonce` is not registration metadata and is ignored). Reads return them. `jwks_uri` is refused: IdPify fetches nothing.
 - **Not supported:** software statements, `jwks_uri`, and per-client restrictions: `grant_types` is checked and echoed, but a client can use every grant, like any other client.
 - **Open registration** lets anyone who can reach IdPify create clients. The server logs a warning at start. Outside a private test network, set `registration.initial_access_token`.
 

@@ -23,7 +23,7 @@ func TestDiscoveryListsSupportedFeatures(t *testing.T) {
 		"grant_types_supported":                 "[authorization_code implicit refresh_token client_credentials]",
 		"id_token_signing_alg_values_supported": "[RS256]",
 		"code_challenge_methods_supported":      "[S256 plain]",
-		"token_endpoint_auth_methods_supported": "[client_secret_basic client_secret_post none private_key_jwt]",
+		"token_endpoint_auth_methods_supported": "[client_secret_basic client_secret_post none private_key_jwt client_secret_jwt]",
 		"acr_values_supported":                  "[1fa mfa]",
 	} {
 		if got := fmt.Sprint(d[key]); got != want {

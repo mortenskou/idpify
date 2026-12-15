@@ -7,7 +7,7 @@ IdPify is an identity provider for end-to-end tests of apps that use **OpenID Co
 
 It is one Go binary with **zero third-party dependencies** (only the Go standard library, plus plain HTML, CSS and JS), set up by one JSON file, with its state in one JSON file or in memory. The packages GitHub's dependency graph lists belong to the [examples](examples/) and the cross-check tool, not to IdPify.
 
-- **OIDC and OAuth 2.0:** code flow with PKCE, refresh tokens, client credentials, device flow, CIBA, token exchange, PAR, signed request objects, `private_key_jwt`, DPoP, CORS for browser apps, back- and front-channel logout.
+- **OIDC and OAuth 2.0:** code flow with PKCE, refresh tokens, client credentials, device flow, CIBA, token exchange, PAR, signed request objects, `private_key_jwt` and `client_secret_jwt`, DPoP, CORS for browser apps, back- and front-channel logout.
 - **SAML 2.0:** SP- and IdP-initiated SSO, signed and encrypted assertions, Single Logout over the Redirect, POST and SOAP bindings.
 - **Emulation profiles** for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In and Firebase Authentication: their issuers, paths and claims, so an app set up for one of them can be tested against IdPify. This is protocol compatibility for testing; IdPify is not affiliated with any of these providers.
 - **SCIM 2.0 provisioning** to your app, as Entra ID does it.
