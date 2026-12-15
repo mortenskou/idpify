@@ -34,6 +34,10 @@
       <dt>Algorithm</dt><dd><span class="ma-badge">{{.Alg}}</span></dd>
       <dt>Current key ID</dt><dd class="app-inline"><code>{{.Current}}</code>{{template "copy" .Current}}</dd>
       <dt>Previous key ID</dt><dd>{{if .Previous}}<span class="app-inline"><code>{{.Previous}}</code>{{template "copy" .Previous}}</span>{{else}}<span class="app-muted">None</span>{{end}}</dd>
+    {{end}}{{with index .D "Rotation"}}
+      <dt>Schedule</dt><dd>Every {{.Every}}</dd>
+      <dt>Next rotation</dt><dd>{{fmtTime .Next}}</dd>
+      <dt>Previous keys retire</dt><dd>{{if .Retire.IsZero}}<span class="app-muted">None published</span>{{else}}{{fmtTime .Retire}}{{end}}</dd>
     {{end}}</dl>
     <p class="app-small app-muted">Rotate to test how your apps pick up a new key: every algorithm gets one, and both keys stay published until you retire the previous ones.</p>
   </div>

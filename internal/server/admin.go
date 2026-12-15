@@ -105,6 +105,7 @@ func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request, se
 		"Cert":      base64.StdEncoding.EncodeToString(s.keys().current.certDER),
 		"Keys":      keyIDs(s.keys()),
 		"AlgKeys":   s.keys().algKeys(),
+		"Rotation":  s.rotationView(s.keys()),
 		"RPID":      s.cfg.WebAuthn.RPID,
 		"Origins":   s.cfg.WebAuthn.Origins,
 		"TestMode":  s.cfg.TestMode,

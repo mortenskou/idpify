@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mortenskou/idpify/internal/config"
 	"github.com/mortenskou/idpify/internal/store"
@@ -212,6 +213,14 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 		res, body = pb.get("/admin")
 		add(name, body, res.StatusCode, true)
 	}
+
+	// The overview with a rotation schedule, after a rotation, so the card
+	// shows the next rotation and the retirement.
+	re := newEnvCfg(t, withRotation(24*time.Hour, 2*time.Hour))
+	re.keysCall("rotate")
+	rb, _ := re.signIn("admin", "admin-pass")
+	res, body = rb.get("/admin")
+	add("admin_dashboard_rotation", body, res.StatusCode, true)
 
 	// An administrator.
 	a, _ := e.signIn("admin", "admin-pass")

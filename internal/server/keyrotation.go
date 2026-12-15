@@ -4,12 +4,15 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/mortenskou/idpify/internal/jose"
 	"github.com/mortenskou/idpify/internal/store"
@@ -34,6 +37,22 @@ type keySnapshot struct {
 	current, previous *signingKey
 	others            map[string]jose.Pair
 	set               jose.KeySet
+	// rotated is when the current keys were made by a rotation, or the
+	// start when there was none (or it is not stored): the schedule's base.
+	rotated time.Time
+}
+
+// hasPrevious reports whether any algorithm publishes a previous key.
+func (ks *keySnapshot) hasPrevious() bool {
+	if ks.previous != nil {
+		return true
+	}
+	for _, p := range ks.others {
+		if p.Previous != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func newSigningKey(key *rsa.PrivateKey, certDER []byte) (*signingKey, error) {
@@ -69,6 +88,11 @@ func (ks *keySnapshot) certificates() [][]byte {
 func (s *Server) rotateKeys() (*keySnapshot, error) {
 	s.keyMu.Lock()
 	defer s.keyMu.Unlock()
+	return s.rotateLocked()
+}
+
+// rotateLocked is rotateKeys with keyMu held.
+func (s *Server) rotateLocked() (*keySnapshot, error) {
 	old := s.keys()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -91,6 +115,7 @@ func (s *Server) rotateKeys() (*keySnapshot, error) {
 		others[alg] = jose.Pair{Current: cur, Previous: p.Current}
 	}
 	snap := newKeySnapshot(next, old.current, others)
+	snap.rotated = s.now()
 	if err := s.saveKeys(snap); err != nil {
 		return nil, err
 	}
@@ -106,6 +131,11 @@ func (s *Server) rotateKeys() (*keySnapshot, error) {
 func (s *Server) retireKey() (*keySnapshot, error) {
 	s.keyMu.Lock()
 	defer s.keyMu.Unlock()
+	return s.retireLocked()
+}
+
+// retireLocked is retireKey with keyMu held.
+func (s *Server) retireLocked() (*keySnapshot, error) {
 	old := s.keys()
 	var retired []string
 	if old.previous != nil {
@@ -122,6 +152,7 @@ func (s *Server) retireKey() (*keySnapshot, error) {
 		return old, nil
 	}
 	snap := newKeySnapshot(old.current, nil, others)
+	snap.rotated = old.rotated
 	if err := s.saveKeys(snap); err != nil {
 		return nil, err
 	}
@@ -137,6 +168,8 @@ const (
 	certFile     = "signing_cert.pem"
 	prevKeyFile  = "signing_key_previous.pem"
 	prevCertFile = "signing_cert_previous.pem"
+	// rotationFile holds the time of the last rotation, for the schedule.
+	rotationFile = "signing_rotation.json"
 )
 
 // saveKeys writes the key files for snap: the RS256 pair when generated
@@ -168,6 +201,13 @@ func (s *Server) saveKeys(snap *keySnapshot) error {
 			changes = append(changes, change{keyFile, ck, 0o600}, change{certFile, certPEM(snap.current.certDER), 0o644})
 		} else {
 			changes = append(changes, change{prevKeyFile, nil, 0}, change{prevCertFile, nil, 0})
+		}
+		if !snap.rotated.IsZero() {
+			b, err := json.Marshal(rotationRecord{Rotated: snap.rotated.UTC()})
+			if err != nil {
+				return err
+			}
+			changes = append(changes, change{rotationFile, append(b, '\n'), 0o644})
 		}
 	}
 	for _, alg := range jose.Algs {
@@ -371,6 +411,127 @@ func (ks *keySnapshot) algKeys() []algKeyRow {
 	return out
 }
 
+// rotationRecord is the content of rotationFile.
+type rotationRecord struct {
+	Rotated time.Time `json:"rotated"`
+}
+
+// loadRotated reads the last rotation's time from dir; ok is false when
+// none is stored. A file that cannot be read stops startup.
+func loadRotated(dir string) (rotated time.Time, ok bool, err error) {
+	b, err := os.ReadFile(filepath.Join(dir, rotationFile))
+	if os.IsNotExist(err) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	var r rotationRecord
+	if err := json.Unmarshal(b, &r); err != nil || r.Rotated.IsZero() {
+		return time.Time{}, false, fmt.Errorf("%s: not a rotation record (%v); remove the file to start the rotation schedule again", filepath.Join(dir, rotationFile), err)
+	}
+	return r.Rotated, true, nil
+}
+
+// rotationDue gives the schedule for ks: when the next rotation is due and,
+// while a previous key is published, when it will be retired. Both are zero
+// without a schedule.
+func (s *Server) rotationDue(ks *keySnapshot) (next, retire time.Time) {
+	every, keep := s.cfg.KeyRotation()
+	if every == 0 {
+		return
+	}
+	next = ks.rotated.Add(every)
+	if ks.hasPrevious() {
+		retire = ks.rotated.Add(keep)
+	}
+	return
+}
+
+// rotationTick rotates or retires when the schedule says so: at most one
+// of them per call, as a rotation restarts the schedule. A failure is logged
+// and tried again a minute later. The rotation loop calls it every second;
+// tests call it after moving the clock.
+func (s *Server) rotationTick() {
+	if every, _ := s.cfg.KeyRotation(); every == 0 {
+		return
+	}
+	now := s.now()
+	s.keyMu.Lock()
+	defer s.keyMu.Unlock()
+	if now.Before(s.rotationRetry) {
+		return
+	}
+	next, retire := s.rotationDue(s.keys())
+	switch {
+	case !now.Before(next):
+		if _, err := s.rotateLocked(); err != nil {
+			s.rotationRetry = now.Add(time.Minute)
+			s.log.Error("scheduled key rotation failed, nothing was changed; trying again in a minute", "err", err)
+		}
+	case !retire.IsZero() && !now.Before(retire):
+		if _, err := s.retireLocked(); err != nil {
+			s.rotationRetry = now.Add(time.Minute)
+			s.log.Error("scheduled retirement of the previous keys failed, nothing was changed; trying again in a minute", "err", err)
+		}
+	}
+}
+
+// rotationLoop runs the schedule until the server closes.
+func (s *Server) rotationLoop() {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+			s.rotationTick()
+		case <-s.done:
+			return
+		}
+	}
+}
+
+// rotationView is the schedule for the admin overview, nil without one.
+type rotationView struct {
+	Every        string
+	Next, Retire time.Time
+}
+
+func (s *Server) rotationView(ks *keySnapshot) *rotationView {
+	every, _ := s.cfg.KeyRotation()
+	if every == 0 {
+		return nil
+	}
+	next, retire := s.rotationDue(ks)
+	return &rotationView{Every: shortDuration(every), Next: next, Retire: retire}
+}
+
+// shortDuration writes d without zero minutes and seconds: 24h, 1h30m, 90s
+// as 1m30s.
+func shortDuration(d time.Duration) string {
+	v := d.String()
+	if strings.HasSuffix(v, "m0s") {
+		v = strings.TrimSuffix(v, "0s")
+	}
+	if strings.HasSuffix(v, "h0m") {
+		v = strings.TrimSuffix(v, "0m")
+	}
+	return v
+}
+
+// keyAnswer is keyIDs with the schedule, as RFC 3339 times.
+func (s *Server) keyAnswer(ks *keySnapshot) map[string]any {
+	out := keyIDs(ks)
+	next, retire := s.rotationDue(ks)
+	if !next.IsZero() {
+		out["next_rotation"] = next.UTC().Format(time.RFC3339)
+	}
+	if !retire.IsZero() {
+		out["previous_retires"] = retire.UTC().Format(time.RFC3339)
+	}
+	return out
+}
+
 func (s *Server) handleTestKeys(op func() (*keySnapshot, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		snap, err := op()
@@ -379,6 +540,6 @@ func (s *Server) handleTestKeys(op func() (*keySnapshot, error)) http.HandlerFun
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error", "error_description": "the keys could not be saved, nothing was changed: " + err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, keyIDs(snap))
+		writeJSON(w, http.StatusOK, s.keyAnswer(snap))
 	}
 }

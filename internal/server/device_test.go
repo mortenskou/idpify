@@ -46,7 +46,7 @@ func (c *testClock) add(d time.Duration) {
 // Call it before the first request.
 func (e *env) clock() *testClock {
 	c := &testClock{t: time.Now()}
-	e.srv.now = c.now
+	e.srv.setClock(c.now)
 	return c
 }
 

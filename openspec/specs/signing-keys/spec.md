@@ -279,3 +279,57 @@ A client with the fault `unknown_kid` SHALL receive ID and access tokens validly
 - **GIVEN** an access token issued under `unknown_kid`
 - **WHEN** it is sent to userinfo
 - **THEN** the response is 401 `invalid_token`
+
+### Requirement: Keys rotate on a schedule
+With `signing.rotation.every` set, the system SHALL rotate every algorithm's key once that much time has passed since the last rotation (or since startup when there was none), exactly as a manual rotation does, and SHALL retire the previous keys `signing.rotation.keep_previous` after each rotation. Without the setting, keys MUST NOT rotate or retire on their own.
+
+#### Scenario: Scheduled rotation
+- **GIVEN** `signing.rotation.every` `24h` and signing key `K1`
+- **WHEN** 24 hours pass
+- **THEN** the JWKS holds a new current key and `K1` as previous, and new tokens are signed with the new key
+
+#### Scenario: Previous key retired after the grace period
+- **GIVEN** `every` `24h` and `keep_previous` `2h`, and a rotation that made `K1` the previous key
+- **WHEN** 2 hours pass
+- **THEN** `K1` is no longer in the JWKS, and a token signed with it is refused
+
+#### Scenario: Default grace period
+- **GIVEN** `every` `24h` without `keep_previous`, `access_token_ttl` `1h` and `id_token_ttl` `3h`
+- **WHEN** a scheduled rotation happens and then 2 hours pass, and then another hour
+- **THEN** the previous key is still published after 2 hours and retired after 3
+
+#### Scenario: Nothing rotates without the setting
+- **GIVEN** no `signing.rotation`
+- **WHEN** a year passes
+- **THEN** the JWKS still holds only the original key
+
+#### Scenario: Manual rotation restarts the schedule
+- **GIVEN** `every` `24h`, and 20 hours after the last rotation an administrator rotates by hand
+- **WHEN** 23 more hours pass, and then one more
+- **THEN** there is no scheduled rotation after the 23 hours, and there is one after 24
+
+### Requirement: The rotation setting is validated
+`signing.rotation` SHALL accept only `every` and `keep_previous`, durations such as `"24h"`. Loading MUST fail, naming the member, when `every` is missing or under one minute, or when `keep_previous` is not positive or longer than `every`.
+
+#### Scenario: Invalid rotation settings
+- **GIVEN** configurations with `every` `30s`, with `keep_previous` `48h` and `every` `24h`, with `keep_previous` `0s`, with only `keep_previous`, and with an unknown member `at`
+- **WHEN** each is loaded
+- **THEN** each fails with an error naming `signing.rotation` and the member
+
+### Requirement: The schedule is shown and kept
+The admin overview's signing keys card and the test API's key answers SHALL show when the next rotation is due (`next_rotation`) and, while a previous key is published, when it will be retired (`previous_retires`), as RFC 3339 times in the test API. With generated keys on disk, the last rotation time SHALL be stored with the keys, so a restart keeps the schedule; with configured keys or in-memory storage the schedule SHALL start at startup.
+
+#### Scenario: Shown in the admin UI and the test API
+- **GIVEN** `every` `24h`, `keep_previous` `2h`, a rotation at time `T` and the test API on
+- **WHEN** an administrator opens the overview and a test posts to `/test/keys/rotate` later
+- **THEN** the card names the next rotation (`T` plus 24 hours) and the retirement (`T` plus 2 hours), and the API answer has `next_rotation` and `previous_retires` 24 and 2 hours after its own rotation
+
+#### Scenario: Restart keeps the schedule
+- **GIVEN** on-disk storage with generated keys, `every` `24h`, and a rotation at time `T`
+- **WHEN** the server restarts at `T` plus 10 hours
+- **THEN** the next rotation is still due at `T` plus 24 hours
+
+#### Scenario: A scheduled rotation that cannot be saved
+- **GIVEN** generated keys on disk in a data directory that cannot be written, and `every` `24h`
+- **WHEN** the rotation is due
+- **THEN** the keys are unchanged, an error is logged, and the rotation is tried again a minute later
