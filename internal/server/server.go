@@ -480,6 +480,7 @@ func (s *Server) rootMux() *http.ServeMux {
 	mux.HandleFunc("POST /admin/users/{id}/reset-mfa", a(s.handleAdminUserResetMFA))
 	mux.HandleFunc("POST /admin/users/{id}/revoke-sessions", a(s.handleAdminUserRevokeSessions))
 	mux.HandleFunc("POST /admin/users/{id}/unlock", a(s.handleAdminUserUnlock))
+	mux.HandleFunc("POST /authorize/account", s.handlePickAccount)
 	mux.HandleFunc("POST /admin/users/{id}/passkeys/{pk}/delete", a(s.handleAdminUserPasskeyDelete))
 	mux.HandleFunc("GET /admin/clients", a(s.handleAdminClients))
 	mux.HandleFunc("GET /admin/clients/new", a(s.handleAdminClientForm))
@@ -588,7 +589,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 
 func (s *Server) setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) {
 	c := &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: s.cfg.Secure(), SameSite: http.SameSiteLaxMode}
-	if name == sessionCookie {
+	if name == sessionCookie || name == accountsCookie {
 		c.SameSite = s.sessionSameSite()
 	}
 	if maxAge < 0 {
@@ -633,7 +634,18 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request, userID st
 	var old *Session
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		old, _ = s.sessions.get(c.Value)
-		s.sessions.del(c.Value)
+	}
+	switch {
+	case s.prof.accountPicker != "" && (old == nil || old.UserID != userID):
+		// Another user (or none): the earlier account stays signed in, and
+		// an earlier session of this user among the browser's accounts is
+		// continued.
+		old = s.keepAccounts(w, r, old, userID)
+	case s.prof.accountPicker != "":
+		s.sessions.del(old.ID)
+		s.keepAccounts(w, r, nil, userID) // drops stale copies of this user
+	case old != nil:
+		s.sessions.del(old.ID)
 	}
 	now := time.Now()
 	sess := &Session{

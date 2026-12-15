@@ -214,6 +214,12 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 		add(name, body, res.StatusCode, true)
 	}
 
+	// The account picker under the Entra profile, with two accounts.
+	pe := newPickerEnv(t, false)
+	pkb := pe.twoAccounts()
+	res, body = pkb.follow(pkb.get("/authorize?" + webQuery.Encode()))
+	add("account_picker", body, res.StatusCode, false)
+
 	// The overview with a rotation schedule, after a rotation, so the card
 	// shows the next rotation and the retirement.
 	re := newEnvCfg(t, withRotation(24*time.Hour, 2*time.Hour))

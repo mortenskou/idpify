@@ -17,6 +17,7 @@ import (
 // claims and SAML attribute names. The tenant ID comes from
 // cfg.EntraTenantID, which also covers the earlier entra.tenant_id.
 var entraProfile = profile{
+	accountPicker: "Pick an account",
 	// Smart lockout's page text and AADSTS50053 at the tenant token paths.
 	lockedPage:  "Your account is temporarily locked to prevent unauthorized use. Try again later, and if you still have trouble, contact your admin.",
 	lockedGrant: entraLockedGrant,

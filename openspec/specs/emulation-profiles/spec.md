@@ -2168,3 +2168,75 @@ Under the Auth0 profile a locked account SHALL be refused on the sign-in page wi
 - **GIVEN** the Auth0 profile and a locked account
 - **WHEN** a client requests tokens for it with the password grant at `/oauth/token`
 - **THEN** the answer is 429 with `error` `too_many_attempts` and `error_description` "Your account has been blocked after multiple consecutive login attempts."
+
+### Requirement: A browser keeps several accounts under Entra and Google
+Under the Entra and Google profiles, a browser that signs in as another user SHALL keep its earlier accounts signed in, up to 10 accounts. Without those profiles a sign-in as another user MUST replace the browser's session as before.
+
+#### Scenario: Second account kept
+- **GIVEN** the Entra profile and a browser signed in as alice
+- **WHEN** the browser signs in as carol with `prompt=login` and then makes an authorization request with `login_hint=alice`
+- **THEN** a code is issued for alice without a sign-in page
+
+#### Scenario: No change without the profile
+- **GIVEN** no profile and a browser signed in as alice and then as carol
+- **WHEN** the browser makes an authorization request with `prompt=select_account`
+- **THEN** a code is issued for carol without a picker page
+
+### Requirement: The account picker
+Under the Entra and Google profiles an authorization request SHALL show the account picker when it has `prompt=select_account` and the browser has an account, or when the browser has two or more accounts and the request names none of them with `login_hint` and has no `prompt=login`. A `login_hint` naming one of the browser's accounts SHALL pick it without the page. The page lists the accounts and "Use another account"; Entra's title is "Pick an account", Google's "Choose an account".
+
+#### Scenario: Picker shown for several accounts
+- **GIVEN** the Entra profile and a browser with accounts alice and carol
+- **WHEN** the browser makes an authorization request without `login_hint`
+- **THEN** the answer is 200 with "Pick an account" listing alice and carol and "Use another account", and no code is issued
+
+#### Scenario: select_account shows the picker
+- **GIVEN** the Google profile and a browser with one account
+- **WHEN** the browser makes an authorization request with `prompt=select_account`
+- **THEN** the answer is 200 with "Choose an account" listing that account
+
+#### Scenario: login_hint picks an account
+- **GIVEN** the Entra profile and a browser with accounts alice and carol, carol active
+- **WHEN** the browser makes an authorization request with `login_hint` set to alice's email address in capitals
+- **THEN** a code is issued for alice without a page
+
+### Requirement: Picking an account
+Posting the picker with the request's pick token and one of the browser's accounts SHALL make that account active and continue the request with the usual sign-in, step-up and consent rules; "Use another account" SHALL start a sign-in. A post without the request's pick token, or naming an account that is not one of the browser's, MUST be refused with 400 and change nothing.
+
+#### Scenario: Account picked
+- **GIVEN** the picker shown for alice and carol, carol active
+- **WHEN** the browser picks alice
+- **THEN** the browser is redirected to the client with a code whose tokens have alice's `sub`, and a later request with `prompt=none` and `login_hint` for alice also gets a code
+
+#### Scenario: Use another account
+- **GIVEN** the picker shown for alice and carol
+- **WHEN** the browser picks "Use another account" and signs in as dave
+- **THEN** a code is issued for dave, and the browser now has three accounts
+
+#### Scenario: Pick without its token
+- **GIVEN** the picker shown
+- **WHEN** the browser posts a pick with a wrong token
+- **THEN** the answer is 400, no code is issued and the active account is unchanged
+
+#### Scenario: Pick of another browser's account
+- **GIVEN** the picker shown in one browser and another browser signed in as bob
+- **WHEN** the first browser posts a pick naming bob's session handle
+- **THEN** the answer is 400 and no code is issued
+
+#### Scenario: prompt=none needs a selection
+- **GIVEN** the Entra profile and a browser with accounts alice and carol
+- **WHEN** the browser makes an authorization request with `prompt=none` and no `login_hint`
+- **THEN** the browser is redirected to the client with `error=account_selection_required`
+
+### Requirement: Sign-out with several accounts
+Under the Entra and Google profiles a sign-out SHALL end the account the `id_token_hint` names when it is one of the browser's accounts, else the active one, and keep the browser's other accounts signed in; when the active account ends, another becomes active.
+
+#### Scenario: Sign-out ends the hinted account
+- **GIVEN** the Entra profile and a browser with accounts alice and carol, carol active, and an ID token of alice
+- **WHEN** the browser signs out with that ID token as `id_token_hint`
+- **THEN** alice's session has ended, carol's has not, and an authorization request gets a code for carol without a page
+
+#### Scenario: Sign-out of the active account
+- **GIVEN** the Entra profile and a browser with accounts alice and carol, carol active
+- **WHEN** the browser signs out without a hint
+- **THEN** carol's session has ended and an authorization request gets a code for alice without a page

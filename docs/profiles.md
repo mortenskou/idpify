@@ -2,6 +2,7 @@
 
 How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In or Firebase Authentication against IdPify.
 
+- [Account picker (Entra and Google)](#account-picker-entra-and-google)
 - [Replacing Entra ID](#replacing-entra-id)
 - [Replacing Amazon Cognito](#replacing-amazon-cognito)
 - [Replacing Okta](#replacing-okta)
@@ -47,6 +48,19 @@ services:
 - **Switching per pipeline job:** `profile` is a plain string, so one file can serve every provider a pipeline tests: `"profile": "${IDPIFY_PROFILE:-none}"`, with each profile's settings filled in, and `IDPIFY_PROFILE=entra` in the job that needs it.
 - **Seeing it:** the admin overview shows the profile in its Instance card, and the startup log line has `profile=<name>`.
 - **Revoking all of a user's sessions** (the admin page's **Revoke all sessions**, the account page's **Sign out everywhere**, [`POST /test/users/{username}/revoke-sessions`](test-api.md)) does the same under every profile: every session of the user ends, every refresh token issued to the user is revoked for good (also after the user is disabled and enabled again, and after a restart with persisted sessions), and the user's opaque access tokens are removed. That is what Entra's "Revoke sessions", Okta's "Clear user sessions" with `oauthTokens=true`, Auth0's deletion of a user's sessions and refresh tokens, Google's sign-out with the deletion of the user's tokens, Cognito's `AdminUserGlobalSignOut` and Firebase's `revokeRefreshTokens` do in their strongest form. A refresh then gets `AADSTS50173` at the Entra token paths and `TOKEN_EXPIRED` at the Firebase Secure Token path. Deliberate differences, so that one action signs a user out everywhere: under the Cognito profile the browser session ends too (`AdminUserGlobalSignOut` leaves the managed-login cookie; use `/logout` for that), and under the Auth0 profile opaque access tokens are removed, which Auth0 does not document. JWT access tokens and ID tokens stay valid until they expire under every profile, also under Okta and Cognito, whose own endpoints would refuse a revoked access token.
+
+## Account picker (Entra and Google)
+
+Entra ID ("Pick an account") and Google ("Choose an account") keep several accounts signed in in one browser and let the user pick one. Under those two profiles IdPify does the same, so you can test an app that sends `prompt=select_account`, and one that must notice that the user who comes back is not the one it had before (a different `sub`).
+
+- **Several accounts:** signing in as another user, for example with `prompt=login`, adds an account; the earlier one stays signed in. A browser keeps up to 10 accounts.
+- **The picker page** is shown at the authorization endpoint when the request has `prompt=select_account` (also with one account), or when the browser has two or more accounts and the request names none. It lists the accounts and "Use another account", which opens the sign-in page. The picked account then goes through the usual rules: `max_age`, step-up to a second factor, consent.
+- **`login_hint`** naming one of the browser's accounts (username or email address, any letter case; for Google also the `sub`) picks it without the page. A hint naming another user opens the sign-in page for that user.
+- **`prompt=none`** when the page would be needed answers `error=account_selection_required`.
+- **Sign-out** ends one account: the one the `id_token_hint` names (by its `sid`) when it is signed in in this browser, else the active one. The browser's other accounts stay signed in, and the most recent of them becomes the active one, so a next request without a hint signs in with it.
+- SAML, the device flow and CIBA use the active account and never show the picker. Without these profiles a browser has one account, and `prompt=select_account` is accepted and ignored.
+
+Not emulated: Entra's "signed out" account tiles and its page asking which account to sign out of, Google's "Sign out of all accounts", `domain_hint`, and `hd` filtering of the chooser.
 
 ## Replacing Entra ID
 
@@ -259,7 +273,7 @@ Settings (Python `google-auth` 2.63.5 is checked against IdPify: `verify_oauth2_
 | Spring Security | `spring.security.oauth2.client.provider.google.authorization-uri`, `token-uri`, `user-info-uri` and `jwk-set-uri` set to the paths above, and `user-name-attribute: sub`. Spring checks `iss` against `issuer-uri` when set: leave it out with `provider`, or use `local` and set it to IdPify's `issuer`. |
 | Generic OIDC libraries | `"issuer": "local"`, and IdPify's `issuer` as the issuer URL. |
 
-Not emulated: Google APIs other than sign-in (Drive, People and so on) and their scopes (other scope strings pass through), the `oauth2/v2/userinfo` shape with `id` and `verified_email`, service-account and domain-wide delegation tokens, Google Identity Services, One Tap and the account chooser, the incremental-authorization union of earlier grants, and Google's exact error texts. Google has no OpenID Connect logout; IdPify's `/logout` works as without the profile.
+Not emulated: Google APIs other than sign-in (Drive, People and so on) and their scopes (other scope strings pass through), the `oauth2/v2/userinfo` shape with `id` and `verified_email`, service-account and domain-wide delegation tokens, Google Identity Services, One Tap, the incremental-authorization union of earlier grants, and Google's exact error texts. Google has no OpenID Connect logout; IdPify's `/logout` works as without the profile.
 
 Examples: [`examples/emulate-google-auth-python`](../examples/emulate-google-auth-python/), [`examples/emulate-google-auth-node`](../examples/emulate-google-auth-node/).
 
