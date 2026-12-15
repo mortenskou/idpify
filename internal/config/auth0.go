@@ -11,6 +11,19 @@ import (
 // ProfileAuth0 is the Auth0 profile's emulate.profile value.
 const ProfileAuth0 = "auth0"
 
+// The access token profiles of an Auth0 API (access_token_profiles):
+// Auth0's own, the default, and RFC 9068's.
+const (
+	Auth0TokenProfile   = "auth0"
+	RFC9068TokenProfile = "rfc9068"
+)
+
+// RFC9068 reports whether the API's access tokens follow RFC 9068's
+// profile.
+func (a *Auth0Settings) RFC9068(api string) bool {
+	return a != nil && a.AccessTokenProfiles[api] == RFC9068TokenProfile
+}
+
 // Auth0Settings are the Auth0 profile's settings, all optional: the sub
 // prefix (the identity provider ID), the tenant's default API, its
 // allowed logout URLs, a namespaced claim for the user's groups, role-based
@@ -23,6 +36,9 @@ type Auth0Settings struct {
 	RBAC              map[string]Auth0RBAC `json:"rbac"`
 	OrganizationNames bool                 `json:"organization_names"`
 	Organizations     []Auth0Org           `json:"organizations"`
+	// AccessTokenProfiles maps an API to its access token profile: auth0
+	// (the default) or rfc9068.
+	AccessTokenProfiles map[string]string `json:"access_token_profiles"`
 }
 
 // Auth0RBAC is one API's role-based access control: the permissions (API
@@ -90,6 +106,14 @@ func (c *Config) checkAuth0() error {
 			if h == r || strings.HasSuffix(h, "."+r) {
 				return fmt.Errorf("emulate.auth0.groups_claim %q cannot use the namespace %s, which Auth0 reserves; use a domain of your own", g, r)
 			}
+		}
+	}
+	for id, p := range a.AccessTokenProfiles {
+		if api(id) == nil {
+			return fmt.Errorf("emulate.auth0.access_token_profiles: %q must be the client_id of a client in the file with api_scopes", id)
+		}
+		if p != Auth0TokenProfile && p != RFC9068TokenProfile {
+			return fmt.Errorf("emulate.auth0.access_token_profiles: API %q has %q; use %q (Auth0's default, typ JWT) or %q (typ at+jwt)", id, p, Auth0TokenProfile, RFC9068TokenProfile)
 		}
 	}
 	for id, rb := range a.RBAC {

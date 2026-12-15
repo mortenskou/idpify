@@ -18,8 +18,8 @@ type sessionsFile struct {
 	Version  int             `json:"version"`
 	Sessions json.RawMessage `json:"sessions"`
 	Refresh  json.RawMessage `json:"refresh"`
-	// Access holds opaque access tokens, under a profile whose access
-	// tokens are all opaque (opaqueAccess); absent otherwise.
+	// Access holds opaque access tokens, under a profile that issues them
+	// (persistsOpaque); absent otherwise.
 	Access json.RawMessage `json:"access,omitempty"`
 }
 
@@ -44,7 +44,7 @@ func (s *Server) loadSessions(path string) error {
 		if err == nil && f.Refresh != nil {
 			err = s.refresh.load(f.Refresh)
 		}
-		if err == nil && f.Access != nil && s.prof.opaqueAccess {
+		if err == nil && f.Access != nil && s.persistsOpaque() {
 			err = s.opaque.load(f.Access)
 		}
 		if err != nil {
@@ -89,7 +89,7 @@ func (s *Server) loadSessions(path string) error {
 	s.sessionsPath = path
 	s.sessions.onChange = s.saveSessions
 	s.refresh.onChange = s.saveSessions
-	if s.prof.opaqueAccess {
+	if s.persistsOpaque() {
 		s.opaque.onChange = s.saveSessions
 	}
 	// A user removed while the server was stopped keeps no tokens, nor
@@ -128,7 +128,7 @@ func (s *Server) writeSessions() error {
 		return err
 	}
 	file := sessionsFile{Version: sessionsFileVersion, Sessions: sess, Refresh: ref}
-	if s.prof.opaqueAccess {
+	if s.persistsOpaque() {
 		if file.Access, err = s.opaque.marshal(); err != nil {
 			return err
 		}
@@ -158,4 +158,11 @@ func (s *Server) writeSessions() error {
 		return err
 	}
 	return os.Rename(tmp, s.sessionsPath)
+}
+
+// persistsOpaque reports whether opaque access tokens are saved with the
+// sessions: under a profile that issues any (opaqueAccess, or an
+// accessToken hook such as Auth0's).
+func (s *Server) persistsOpaque() bool {
+	return s.prof.opaqueAccess || s.prof.accessToken != nil
 }

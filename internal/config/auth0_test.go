@@ -133,3 +133,16 @@ func TestDocsAuth0ExampleLoads(t *testing.T) {
 		t.Fatalf("docs example loaded as %+v", c.Emulate)
 	}
 }
+
+// Spec: emulation-profiles / Invalid access token profile
+func TestAuth0AccessTokenProfilesConfig(t *testing.T) {
+	t.Parallel()
+	clients := `, "clients": [{"client_id": "web", "client_secret": "s", "redirect_uris": ["https://app.test/cb"]},
+		{"client_id": "api", "client_secret": "s", "redirect_uris": ["https://api.test/cb"], "api_scopes": ["read"]}]`
+	c, err := Load(writeConfig(t, `{`+minimalAdmin+clients+`, "emulate": {"profile": "auth0", "auth0": {"access_token_profiles": {"api": "rfc9068"}}}}`))
+	if err != nil || c.Auth0().AccessTokenProfiles["api"] != "rfc9068" {
+		t.Fatalf("load: %v", err)
+	}
+	wantLoadErr(t, "unknown value", `{`+minimalAdmin+clients+`, "emulate": {"profile": "auth0", "auth0": {"access_token_profiles": {"api": "jwt"}}}}`, "access_token_profiles")
+	wantLoadErr(t, "not an API", `{`+minimalAdmin+clients+`, "emulate": {"profile": "auth0", "auth0": {"access_token_profiles": {"web": "auth0"}}}}`, "access_token_profiles")
+}
