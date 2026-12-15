@@ -79,6 +79,15 @@ type profile struct {
 	// all), and opaque makes the token an opaque string that only userinfo,
 	// introspection and revocation accept. nil keeps the JWT and its aud.
 	accessToken func(s *Server, c *store.Client, u *store.User, api *apiTarget, scope string) (aud any, opaque bool)
+	// accessTokenTyp is the typ header of a JWT access token for api (nil
+	// when it has none); nil means at+jwt. A profile that sets it must
+	// keep ID tokens without jti: verifyAccessToken tells a typ JWT access
+	// token from an ID token by its jti.
+	accessTokenTyp func(s *Server, api *apiTarget) string
+	// userinfoShape gives, for a userinfo request's path, a function that
+	// turns the claims into the provider's answer there (Google's v2
+	// fields), or nil for the claims as they are.
+	userinfoShape func(path string) func(map[string]any) map[string]any
 	// opaqueAccess makes every access token opaque, whatever accessToken
 	// says: its record (s.opaque) also holds aud, auth_time, amr and the
 	// grant, so userinfo, introspection, token exchange and tokeninfo

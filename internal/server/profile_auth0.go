@@ -78,6 +78,12 @@ var auth0Profile = profile{
 	},
 	apiScope:    auth0APIScope,
 	accessToken: auth0AccessToken,
+	accessTokenTyp: func(s *Server, api *apiTarget) string {
+		if api != nil && s.cfg.Auth0().RFC9068(api.Client.ID) {
+			return "at+jwt"
+		}
+		return "JWT"
+	},
 	// Userinfo takes an access token only when it was issued for it.
 	userinfoAudience: true,
 	// Auth0 SDKs (auth0-python, auth0.js) post JSON to these.
@@ -180,11 +186,18 @@ func auth0Claims(s *Server, c claimCtx, m map[string]any) {
 		delete(m, k)
 	}
 	a := s.cfg.Auth0()
-	if c.kind == claimsAccessToken {
+	if c.kind != claimsAccessToken {
+		// Auth0 restricts jti, and an ID token without one is what tells
+		// it from an access token of typ JWT (accessTokenTyp).
+		delete(m, "jti")
+	}
+	if c.kind == claimsAccessToken && (c.api == nil || !a.RFC9068(c.api.Client.ID)) {
 		m["azp"] = c.client.ID
 		if g := auth0GrantTypes[c.grant]; g != "" {
 			m["gty"] = g
 		}
+	}
+	if c.kind == claimsAccessToken {
 		if c.user == nil {
 			m["sub"] = c.client.ID + "@clients" // an app-only token
 			return

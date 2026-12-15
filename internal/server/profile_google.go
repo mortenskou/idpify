@@ -34,8 +34,9 @@ var googleProfile = profile{
 		}
 		return googleIssuer
 	},
-	routes:    googleRoutes,
-	discovery: googleDiscovery,
+	routes:        googleRoutes,
+	userinfoShape: googleUserinfoShape,
+	discovery:     googleDiscovery,
 	overview: func(s *Server) []option {
 		iss := s.cfg.Issuer
 		return []option{
@@ -107,7 +108,7 @@ const googleIssuer = "https://accounts.google.com"
 // for; the authorization endpoints, which a browser navigates to, and the
 // PEM map (no endpoint of the CORS table) answer none.
 func googleRoutes(s *Server) []route {
-	return []route{
+	rs := []route{
 		{"/o/oauth2/v2/auth", s.handleAuthorize, ""},
 		{"/o/oauth2/auth", s.handleAuthorize, ""},
 		{"/v1/userinfo", s.handleUserinfo, "/userinfo"},
@@ -118,6 +119,39 @@ func googleRoutes(s *Server) []route {
 		{"/oauth2/v3/tokeninfo", s.handleTokenInfo, ""},
 		{"/o/oauth2/revoke", s.outageWrap("revoke", s.googleRevoke), ""},
 	}
+	// Google's older userinfo, still called by many sign-in libraries;
+	// googleUserinfoShape gives its fields.
+	for _, p := range googleV2UserinfoPaths {
+		rs = append(rs, route{p, s.handleUserinfo, "/userinfo"})
+	}
+	return rs
+}
+
+// googleV2UserinfoPaths answer with Google's v2 userinfo fields.
+var googleV2UserinfoPaths = []string{"/oauth2/v2/userinfo", "/userinfo/v2/me"}
+
+// googleUserinfoShape is the profile's userinfoShape: Google's v2 fields
+// at its v2 paths.
+func googleUserinfoShape(path string) func(map[string]any) map[string]any {
+	if slices.Contains(googleV2UserinfoPaths, path) {
+		return googleUserinfoV2
+	}
+	return nil
+}
+
+// googleUserinfoV2 is the answer of Google's oauth2/v2/userinfo: id for
+// sub, verified_email for email_verified, and only its other fields.
+func googleUserinfoV2(claims map[string]any) map[string]any {
+	out := map[string]any{"id": claims["sub"]}
+	if e, ok := claims["email"]; ok {
+		out["email"], out["verified_email"] = e, claims["email_verified"]
+	}
+	for _, k := range []string{"name", "given_name", "family_name", "picture", "locale", "hd"} {
+		if v, ok := claims[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // googleDiscovery lists Google's paths, on IdPify's host, in the root

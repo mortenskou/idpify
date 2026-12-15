@@ -2307,3 +2307,57 @@ Under the Google profile an authorization request with `hd` SHALL consider only 
 - **GIVEN** the Google profile with hosted domain x.test and a browser with only erin (gmail.test)
 - **WHEN** the browser makes an authorization request with `hd=x.test`
 - **THEN** the sign-in page opens and no code is issued
+
+### Requirement: Google's v2 userinfo
+With the Google profile, `/oauth2/v2/userinfo` and `/userinfo/v2/me` SHALL accept the same access tokens as `/v1/userinfo` and answer 200 with Google's v2 fields: `id` (the `sub`), with the `email` scope `email` and `verified_email`, with the `profile` scope `name`, `given_name`, `family_name`, `picture` and `locale` where the user has them, and `hd` for a hosted-domain user; never `sub` or `email_verified`. A token userinfo refuses MUST get the same 401.
+
+#### Scenario: Google v2 userinfo
+- **GIVEN** the Google profile and an access token for alice with scope `openid email profile`
+- **WHEN** it is sent to `/oauth2/v2/userinfo` and to `/userinfo/v2/me`
+- **THEN** both answer 200 with `id` equal to the ID token's `sub`, `email` `alice@x.test`, `verified_email` `true` and `name` `Alice`, and without `sub` or `email_verified`
+
+#### Scenario: v2 userinfo without the email scope
+- **GIVEN** the Google profile and an access token for alice with scope `openid profile`
+- **WHEN** it is sent to `/oauth2/v2/userinfo`
+- **THEN** the answer has `id` and `name` and no `email` or `verified_email`
+
+#### Scenario: v2 userinfo with a bad token
+- **GIVEN** the Google profile
+- **WHEN** `/oauth2/v2/userinfo` receives a random token
+- **THEN** the response is 401 with `WWW-Authenticate` naming `invalid_token`
+
+### Requirement: Auth0's opaque access tokens are persisted
+Under the Auth0 profile with `sessions.persist`, opaque access tokens SHALL be saved with the sessions and accepted after a restart.
+
+#### Scenario: Auth0 opaque token survives a restart
+- **GIVEN** the Auth0 profile with `sessions.persist` and an opaque access token for alice (no audience)
+- **WHEN** the server is closed and started again on the same data directory and the token is sent to `/userinfo`
+- **THEN** the response is 200
+
+### Requirement: Auth0 access token profiles
+Under the Auth0 profile, `emulate.auth0.access_token_profiles` SHALL map an API (a client with API scopes) to `auth0` or `rfc9068`; APIs not listed use `auth0`. A JWT access token for an `auth0` API, or for no API, SHALL have the header `typ` `JWT` and the claims `azp` and `gty`; one for an `rfc9068` API SHALL have `typ` `at+jwt` and no `azp` or `gty`. Both SHALL keep IdPify's `client_id` and `jti` and be accepted wherever IdPify accepts access tokens.
+
+#### Scenario: Auth0 token profile access token
+- **GIVEN** the Auth0 profile and API `api` with no access token profile set
+- **WHEN** `web` gets tokens with `audience=api` and `scope=openid read:messages`
+- **THEN** the access token's header has `typ` `JWT`, it has `azp` `web`, and userinfo accepts it
+
+#### Scenario: RFC 9068 token profile access token
+- **GIVEN** the Auth0 profile with `access_token_profiles` `{"api": "rfc9068"}`
+- **WHEN** `web` gets tokens with `audience=api` and `scope=openid read:messages`
+- **THEN** the access token's header has `typ` `at+jwt`, it has `client_id` `web` and `jti`, no `azp`, and userinfo accepts it
+
+### Requirement: Access token profile settings are checked
+An `access_token_profiles` value other than `auth0` or `rfc9068`, or a key that is not a client with API scopes, MUST be refused at load.
+
+#### Scenario: Invalid access token profile
+- **WHEN** the configuration has `access_token_profiles` `{"api": "jwt"}`, or names a client without API scopes
+- **THEN** loading fails with an error naming `access_token_profiles`
+
+### Requirement: ID tokens are not access tokens under Auth0
+Under the Auth0 profile an ID token MUST NOT be accepted as an access token, at userinfo, introspection or token exchange, even when the user's custom claims include `jti` or `client_id`. ID tokens and userinfo MUST NOT carry a custom `jti`.
+
+#### Scenario: ID token refused as an access token
+- **GIVEN** the Auth0 profile and a user whose custom claims include `jti` and `client_id`
+- **WHEN** the user's ID token is sent to `/userinfo`
+- **THEN** the response is 401, and the ID token has no `jti`

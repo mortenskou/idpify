@@ -13,7 +13,13 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 - **Longer repeated lockouts:** with `lockout.max_duration` each lockout after the first lasts twice as long as the one before, up to that limit, as Entra and Cognito lengthen theirs. See [Account lockout](https://idpify.net/docs/faults#account-lockout).
 - **Required scopes:** a client's `required_scopes` are shown on the consent page without a checkbox, like `openid`, so an app can mark the scopes it cannot work without. See [Consent](https://idpify.net/docs/oidc#consent).
 - **Wildcard origins:** an `allowed_origins` entry may have a subdomain wildcard, as Auth0 allows (`https://*.preview.example.com`), for preview deployments. See [Browser apps (CORS)](https://idpify.net/docs/oidc#browser-apps-cors).
+- **Google's older userinfo:** under the Google profile `/oauth2/v2/userinfo` and `/userinfo/v2/me` answer with Google's v2 fields (`id`, `verified_email`, …), which many Google sign-in libraries still read. See [Replacing Google Sign-In](https://idpify.net/docs/profiles#replacing-google-sign-in).
+- **Auth0 token profiles:** `emulate.auth0.access_token_profiles` sets an API to Auth0's RFC 9068 token profile (`typ: at+jwt`, no `azp` or `gty`). Auth0's opaque access tokens now survive a restart with `sessions.persist`. See [Replacing Auth0](https://idpify.net/docs/profiles#replacing-auth0).
 - **Client keys from a URL:** a client can name a `jwks_uri` instead of pasting `jwks`, in the configuration, on the admin form and in registration. IdPify fetches the set when needed, keeps it for 5 minutes and fetches again when an app signs with a new key, so apps that rotate their own keys can be tested. See [Keys from a URL](https://idpify.net/docs/oidc#keys-from-a-url).
+
+### Changed
+
+- **Auth0 access tokens are `typ: JWT`:** under the Auth0 profile JWT access tokens now have the header `typ: JWT`, as with Auth0's default token profile, instead of `at+jwt`. An app that requires `at+jwt` sets its API to `rfc9068` in `emulate.auth0.access_token_profiles`. ID tokens and userinfo under the profile no longer carry a custom `jti` claim, which Auth0 restricts.
 
 ## [1.2.0] - 2026-12-15
 

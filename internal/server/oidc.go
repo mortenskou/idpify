@@ -1104,7 +1104,7 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 	// sign signs with alg's current key, applying the key and algorithm
 	// faults; the access token is signed before at_hash is taken, so the
 	// hash matches the token the client gets.
-	sign := func(alg string, claims map[string]any, typ string) (string, error) {
+	sign := func(alg string, claims map[string]any, typ string, access bool) (string, error) {
 		switch c.Fault {
 		case faultUnknownKID:
 			return keys.set.SignAlgWithKID(alg, claims, typ, unknownKID)
@@ -1113,7 +1113,7 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 		case faultAlgHS256:
 			return jose.SignHMAC(claims, typ, keys.current.signer.KID, rsaPublicPEM(keys.current.key))
 		case faultWrongAlg:
-			return signWrongAlg(keys, alg, claims, typ, typ == "at+jwt")
+			return signWrongAlg(keys, alg, claims, typ, access)
 		}
 		return keys.set.SignAlg(alg, claims, typ)
 	}
@@ -1144,7 +1144,7 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 		accessToken = s.issueOpaque(g)
 	} else {
 		var err error
-		if accessToken, err = sign(atAlg, at, "at+jwt"); err != nil {
+		if accessToken, err = sign(atAlg, at, s.accessTyp(target), true); err != nil {
 			return nil, &oauthError{500, "server_error", err.Error()}
 		}
 		if c.Fault == faultBadSignature {
@@ -1197,7 +1197,7 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 		idCtx := claimCtx{kind: claimsIDToken, user: u, client: c, scope: scope, lineage: lin, grant: o.grant, org: o.org, front: o.front}
 		s.profileClaims(idCtx, claims)
 		s.profileFault(idCtx, claims)
-		idToken, err := sign(algOr(c.IDTokenAlg), claims, "JWT")
+		idToken, err := sign(algOr(c.IDTokenAlg), claims, "JWT", false)
 		if err != nil {
 			return nil, &oauthError{500, "server_error", err.Error()}
 		}
@@ -1283,6 +1283,14 @@ func standardClaims(u *store.User, scope string) map[string]any {
 
 // ---- /userinfo, /introspect, /revoke ----
 
+// accessTyp is the typ header of a JWT access token for api.
+func (s *Server) accessTyp(api *apiTarget) string {
+	if f := s.prof.accessTokenTyp; f != nil {
+		return f(s, api)
+	}
+	return "at+jwt"
+}
+
 func (s *Server) verifyAccessToken(tok string) (map[string]any, error) {
 	if s.prof.opaqueAccess {
 		// Every access token is opaque: anything else is refused.
@@ -1296,7 +1304,7 @@ func (s *Server) verifyAccessToken(tok string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if h.Typ != "at+jwt" {
+	if jti, _ := claims["jti"].(string); h.Typ != "at+jwt" && (h.Typ != "JWT" || s.prof.accessTokenTyp == nil || jti == "") {
 		return nil, fmt.Errorf("not an access token")
 	}
 	if claims["iss"] != s.oidcIssuer {
@@ -1401,6 +1409,11 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 	emptyGroups(ctx.client, u, scope, out)
 	s.profileClaims(ctx, out)
 	s.profileFault(ctx, out)
+	if f := s.prof.userinfoShape; f != nil {
+		if shape := f(r.URL.Path); shape != nil {
+			out = shape(out)
+		}
+	}
 	writeJSON(w, 200, out)
 }
 

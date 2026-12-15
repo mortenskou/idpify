@@ -37,7 +37,7 @@ Everything IdPify does at a glance, its endpoints, and the specifications it imp
 - Consent page per client with a choice per scope, remembered per scope, with `prompt=consent`, `consent_required` and withdrawal on the account page
 - `prompt=none|login`, `max_age`, `acr_values=mfa`, `nonce`, the `iss` response parameter (RFC 9207)
 - ID tokens signed with RS256, or per client [PS256 or ES256](signing-keys.md#signing-algorithms), with `amr` (`pwd`, `otp`, `hwk`, `user`, `mfa`), `acr` (`1fa`/`mfa`), `auth_time`, `sid`, `at_hash`, `c_hash`, groups and custom claims
-- Access tokens are RFC 9068-style JWTs (`typ: at+jwt`)
+- Access tokens are RFC 9068-style JWTs (`typ: at+jwt`; under the Auth0 profile `typ: JWT` by default, as Auth0's)
 
 **SAML 2.0 IdP**
 - Metadata, SP-initiated SSO (HTTP-Redirect and HTTP-POST bindings), IdP-initiated SSO
