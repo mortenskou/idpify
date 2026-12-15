@@ -205,6 +205,7 @@ func (s *Server) seedClient(st *store.Store, cs config.ClientSeed, overwrite boo
 		AllowedOrigins: cs.AllowedOrigins, AllowAnyOrigin: cs.AllowAnyOrigin, EmptyGroups: cs.EmptyGroups,
 		BackchannelTokenDeliveryMode:          normalizeDeliveryMode(cs.BackchannelTokenDeliveryMode),
 		BackchannelClientNotificationEndpoint: cs.BackchannelClientNotificationEndpoint}
+	c.JWKSURI = cs.JWKSURI
 	if len(cs.JWKS) > 0 {
 		ks, err := jose.ParseClientKeys(cs.JWKS)
 		if err != nil {

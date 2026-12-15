@@ -86,6 +86,7 @@ func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
 	s.dpopNonces.clear()
 	s.opaque.clear()
 	s.toolkitMFA.clear()
+	s.jwks.clear()
 	s.scimLog.clear()
 	s.resetOutages()
 	s.log.Info("test API reset")

@@ -385,6 +385,8 @@ type clientForm struct {
 	FaultProfile string
 	// DeliveryModes are the CIBA token delivery modes.
 	DeliveryModes []option
+	// KeysFetch is the last fetch from the client's jwks_uri, nil for none.
+	KeysFetch *jwksStatus
 }
 
 // deliveryModes are the CIBA token delivery modes on the client form; ""
@@ -439,6 +441,9 @@ func (s *Server) newClientForm(c *store.Client, isNew bool) clientForm {
 	var b bytes.Buffer
 	if len(c.JWKS) > 0 && json.Indent(&b, c.JWKS, "", "  ") == nil {
 		f.JWKS = b.String()
+	}
+	if !isNew {
+		f.KeysFetch = s.jwksStatus(c)
 	}
 	return f
 }
@@ -518,6 +523,7 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		c.AuthMethod = typ
 	}
 	jwksText := strings.TrimSpace(form.Get("jwks"))
+	c.JWKSURI = strings.TrimSpace(form.Get("jwks_uri"))
 	storedFault := ""
 	if id != "" {
 		old, err := s.store.Client(id)
@@ -576,6 +582,11 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 	switch {
 	case typ != typeConfidential && typ != typePublic && typ != config.AuthPrivateKeyJWT && typ != config.AuthClientSecretJWT:
 		errMsg = "Choose a client type from the list."
+	case jwksText != "" && c.JWKSURI != "":
+		errMsg = "Public keys: enter either the JWK set or the URL it is fetched from, not both."
+	case c.JWKSURI != "" && !config.ValidJWKSURI(c.JWKSURI):
+		errMsg = "Public keys URL must be an absolute http or https URL without user info or a fragment."
+	case c.JWKSURI != "":
 	case jwksText != "":
 		ks, err := jose.ParseClientKeys([]byte(jwksText))
 		if err != nil {
@@ -584,7 +595,7 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 			c.JWKS = ks.JSON()
 		}
 	case c.AuthMethod == config.AuthPrivateKeyJWT:
-		errMsg = "A private key JWT client needs at least one public key. Paste its JWK set into Public keys."
+		errMsg = "A private key JWT client needs at least one public key. Paste its JWK set into Public keys, or enter the URL it is fetched from."
 	}
 	if len(c.RedirectURIs) == 0 {
 		errMsg = "At least one redirect URI is required."

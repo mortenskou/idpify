@@ -122,6 +122,9 @@ type Client struct {
 	// authenticates with an assertion signed by one of them, "" otherwise.
 	JWKS       json.RawMessage `json:"jwks,omitempty"`
 	AuthMethod string          `json:"token_endpoint_auth_method,omitempty"`
+	// JWKSURI is where the client's public keys are fetched from, instead
+	// of JWKS (jwksuri.go in the server).
+	JWKSURI string `json:"jwks_uri,omitempty"`
 	// RequireSignedRequestObject refuses authorization requests without a
 	// signed request object.
 	RequireSignedRequestObject bool `json:"require_signed_request_object,omitempty"`

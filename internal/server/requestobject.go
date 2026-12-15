@@ -17,16 +17,12 @@ import (
 // requestObjectParams verifies a request object for the client and returns
 // its parameters, or a description of why it is refused.
 func (s *Server) requestObjectParams(c *store.Client, tok string) (url.Values, string) {
-	if len(c.JWKS) == 0 {
+	if len(c.JWKS) == 0 && c.JWKSURI == "" {
 		return nil, "this client has no public keys to verify a request object with; add them to the client first"
 	}
-	ks, err := jose.ParseClientKeys(c.JWKS)
-	if err != nil {
-		return nil, "the client's key set is not usable: " + err.Error()
-	}
-	_, claims, err := jose.VerifyClientJWT(tok, ks)
-	if err != nil {
-		return nil, "request object: " + err.Error()
+	claims, msg := s.verifyClientJWT(c, tok)
+	if msg != "" {
+		return nil, "request object: " + msg
 	}
 	if !audienceHas(claims["aud"], []string{s.oidcIssuer, s.cfg.Issuer}) {
 		return nil, "request object: aud must be the issuer " + s.oidcIssuer

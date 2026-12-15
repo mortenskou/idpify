@@ -7,6 +7,7 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 ### Added
 
 - **Scheduled key rotation:** with `signing.rotation` (`{"every": "24h", "keep_previous": "2h"}`) IdPify rotates its signing keys on its own and retires the previous ones after a grace period, so apps that never refetch the JWKS fail in a long-running test as they would with a hosted provider. The admin overview and the test API show when the next rotation is due. See [Scheduled rotation](https://idpify.net/docs/signing-keys#scheduled-rotation).
+- **Client keys from a URL:** a client can name a `jwks_uri` instead of pasting `jwks`, in the configuration, on the admin form and in registration. IdPify fetches the set when needed, keeps it for 5 minutes and fetches again when an app signs with a new key, so apps that rotate their own keys can be tested. See [Keys from a URL](https://idpify.net/docs/oidc#keys-from-a-url).
 
 ## [1.2.0] - 2026-12-15
 

@@ -45,16 +45,21 @@ A confidential client SHALL be able to use the authentication method `private_ke
 - **THEN** each fails with an error naming the client and `token_endpoint_auth_method`
 
 ### Requirement: Registered clients can send keys
-With registration enabled, an app SHALL be able to register `jwks`, `token_endpoint_auth_method` `private_key_jwt` and `require_signed_request_object`, and reads of the registration SHALL return them. `jwks_uri`, an invalid key set, and `private_key_jwt` without `jwks` MUST give 400 `invalid_client_metadata` and create nothing.
+With registration enabled, an app SHALL be able to register `jwks` or `jwks_uri`, `token_endpoint_auth_method` `private_key_jwt` and `require_signed_request_object`, and reads of the registration SHALL return them. A `jwks_uri` MUST be an absolute `http` or `https` URL without user info or a fragment. An invalid key set, both `jwks` and `jwks_uri`, an invalid `jwks_uri`, and `private_key_jwt` with neither MUST give 400 `invalid_client_metadata` and create nothing.
 
 #### Scenario: Key client registered
 - **GIVEN** registration is enabled
 - **WHEN** an app registers with a valid `jwks`, `token_endpoint_auth_method` `private_key_jwt` and `grant_types` `["client_credentials"]`
 - **THEN** the answer is 201 with the `jwks` and no `client_secret`, and the app gets a token with an assertion signed by its key
 
+#### Scenario: Key URL registered
+- **GIVEN** registration is enabled and an app serving its key set at `http://app.test/jwks`
+- **WHEN** the app registers with that `jwks_uri` and `token_endpoint_auth_method` `private_key_jwt`
+- **THEN** the answer is 201 with the `jwks_uri`, and the app gets a token with an assertion signed by its key
+
 #### Scenario: Unsupported key metadata
 - **GIVEN** registration is enabled
-- **WHEN** an app registers with `jwks_uri`, with a `jwks` holding a private key, or with `private_key_jwt` and no `jwks`
+- **WHEN** an app registers with a `jwks` holding a private key, with both `jwks` and `jwks_uri`, with a `jwks_uri` of `ftp://app.test/jwks` or `http://user@app.test/jwks`, or with `private_key_jwt` and neither
 - **THEN** each answer is 400 `invalid_client_metadata` and no client is created
 
 ### Requirement: A client's signature is checked only with its own keys
@@ -793,3 +798,60 @@ A confidential client SHALL be able to use `client_secret_jwt` (configuration, a
 - **GIVEN** HS256 assertions made with Python's `cryptography` HMAC, valid and with the known pitfalls
 - **WHEN** they are verified with the client's secret
 - **THEN** exactly the valid ones are accepted
+
+### Requirement: Clients can name a key set URL
+A client SHALL be able to have a `jwks_uri` instead of `jwks`, in the configuration file and on the admin form. Its keys SHALL be used wherever a client's keys are (assertions, request objects). A client with both, or with a `jwks_uri` that is not an absolute `http` or `https` URL without user info or a fragment, MUST be refused: loading fails naming the client, and the admin form shows an error and saves nothing.
+
+#### Scenario: Assertion verified with keys from the URL
+- **GIVEN** a `private_key_jwt` client with `jwks_uri` pointing at a server that serves its public key
+- **WHEN** it requests a token with an assertion signed by that key
+- **THEN** it gets the token
+
+#### Scenario: Both or a bad URL
+- **GIVEN** a configuration with a client that has both `jwks` and `jwks_uri`, and one whose `jwks_uri` is `file:///etc/keys`
+- **WHEN** each is loaded, and the same is entered on the admin form
+- **THEN** loading fails naming the client and `jwks_uri`, and the form shows an error and saves nothing
+
+### Requirement: Key sets are fetched safely and cached
+The system SHALL fetch a client's key set with a GET only when it needs the keys, without following redirects, with a timeout of 5 seconds and reading at most 64 KiB, and SHALL accept it only with status 200 and a body that passes the rules for inline keys. Fetched keys SHALL be reused for 5 minutes. When a JWT names a `kid` the cached set lacks, or no cached key verifies it, the system SHALL fetch again, at most once every 10 seconds per client, and use the new set.
+
+#### Scenario: Cached
+- **GIVEN** a client whose key set was fetched for an assertion
+- **WHEN** it sends another assertion a minute later
+- **THEN** the key set is not fetched again
+
+#### Scenario: The app rotates its key
+- **GIVEN** a client whose key set was fetched, and the app then serving a set with a new key `k2` instead of the old one
+- **WHEN** it sends an assertion signed with `k2`
+- **THEN** the key set is fetched again and the assertion is accepted
+
+#### Scenario: Refetches are limited
+- **GIVEN** a client whose key set was fetched just now
+- **WHEN** it sends three assertions with an unknown `kid` within 10 seconds
+- **THEN** the key set is fetched once more at most, and the assertions are refused
+
+#### Scenario: Unusable answers
+- **GIVEN** a client whose key URL answers with a redirect, a 500, a body over 64 KiB, a set holding a private key, or nothing within the timeout
+- **WHEN** it sends an assertion
+- **THEN** each assertion is refused with `invalid_client`
+
+### Requirement: A failed fetch reveals nothing to the caller
+When a client's key set cannot be fetched or used, the caller SHALL get one description that names no cause; the cause SHALL be logged and shown on the client's admin page with the time of the fetch. The admin page SHALL also show when a successful fetch happened and how many keys it gave.
+
+#### Scenario: One message for every cause
+- **GIVEN** clients whose key URLs answer 404, answer 500, refuse the connection, and answer with something that is not JSON
+- **WHEN** each sends an assertion
+- **THEN** each answer is 401 `invalid_client` with the same `error_description`, and none mentions the status, the connection or the body
+
+#### Scenario: The cause on the admin page
+- **GIVEN** a client whose key URL answered 500 to the last fetch
+- **WHEN** an administrator opens the client
+- **THEN** the page shows the time of that fetch and that the answer was status 500
+
+### Requirement: Reset forgets fetched keys
+`/test/reset` SHALL clear the fetched key sets, so the next use fetches again.
+
+#### Scenario: Reset
+- **GIVEN** a client whose key set was fetched
+- **WHEN** a test calls `/test/reset` and the client sends an assertion
+- **THEN** the key set is fetched again

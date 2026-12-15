@@ -82,7 +82,9 @@ type clientMetadata struct {
 	FrontchannelURI              string
 	FrontchannelSessionRequired  bool
 	// JWKS is the canonical public key set, nil for none.
-	JWKS          json.RawMessage
+	JWKS json.RawMessage
+	// JWKSURI is where the keys are fetched from instead, "" for none.
+	JWKSURI       string
 	RequireObject bool
 	RequirePAR    bool
 	RequireDPoP   bool
@@ -207,8 +209,11 @@ func parseMetadata(r *http.Request, algs []string, ciba bool) (*clientMetadata, 
 	default:
 		return nil, badMetadata("token_endpoint_auth_method must be client_secret_basic, client_secret_post, none, private_key_jwt or client_secret_jwt")
 	}
-	if _, ok := in["jwks_uri"]; ok {
-		return nil, badMetadata("jwks_uri is not supported: this server fetches nothing; send the public keys inline in jwks")
+	if m.JWKSURI, err = str("jwks_uri"); err != nil {
+		return nil, err
+	}
+	if m.JWKSURI != "" && !config.ValidJWKSURI(m.JWKSURI) {
+		return nil, badMetadata("jwks_uri " + m.JWKSURI + " must be an absolute http or https URL without user info or a fragment")
 	}
 	if v, ok := in["jwks"]; ok && string(v) != "null" {
 		ks, err := jose.ParseClientKeys(v)
@@ -217,8 +222,11 @@ func parseMetadata(r *http.Request, algs []string, ciba bool) (*clientMetadata, 
 		}
 		m.JWKS = ks.JSON()
 	}
-	if m.AuthMethod == config.AuthPrivateKeyJWT && m.JWKS == nil {
-		return nil, badMetadata("token_endpoint_auth_method private_key_jwt needs the client's public keys in jwks")
+	if m.JWKS != nil && m.JWKSURI != "" {
+		return nil, badMetadata("send either jwks or jwks_uri, not both")
+	}
+	if m.AuthMethod == config.AuthPrivateKeyJWT && m.JWKS == nil && m.JWKSURI == "" {
+		return nil, badMetadata("token_endpoint_auth_method private_key_jwt needs the client's public keys in jwks, or their URL in jwks_uri")
 	}
 	if v, ok := in["require_signed_request_object"]; ok {
 		if err := json.Unmarshal(v, &m.RequireObject); err != nil {
@@ -334,7 +342,7 @@ func (m *clientMetadata) apply(c *store.Client) {
 	if m.AuthMethod == config.AuthPrivateKeyJWT || m.AuthMethod == config.AuthClientSecretJWT {
 		c.AuthMethod = m.AuthMethod
 	}
-	c.JWKS, c.RequireSignedRequestObject = m.JWKS, m.RequireObject
+	c.JWKS, c.JWKSURI, c.RequireSignedRequestObject = m.JWKS, m.JWKSURI, m.RequireObject
 	c.RequirePushedAuthorizationRequests = m.RequirePAR
 	c.DPoPBoundAccessTokens = m.RequireDPoP
 	c.IDTokenAlg = m.IDTokenAlg
@@ -379,6 +387,9 @@ func (s *Server) registrationResponse(c *store.Client) map[string]any {
 	}
 	if len(c.JWKS) > 0 {
 		out["jwks"] = c.JWKS
+	}
+	if c.JWKSURI != "" {
+		out["jwks_uri"] = c.JWKSURI
 	}
 	out["id_token_signed_response_alg"] = algOr(c.IDTokenAlg)
 	out["require_signed_request_object"] = c.RequireSignedRequestObject

@@ -262,6 +262,18 @@ func clientJWTClaims(payload string) (map[string]any, error) {
 	return claims, nil
 }
 
+// ErrNoClientKey is matched (errors.Is) by VerifyClientJWT's errors about
+// the keys: a kid that names no key, no key fitting alg, or a signature that
+// verifies with none. A fresher copy of the client's keys may fix them.
+var ErrNoClientKey = errors.New("no key of the client verifies the JWT")
+
+// keyError is an error about the client's keys: its own message, matching
+// ErrNoClientKey.
+type keyError string
+
+func (e keyError) Error() string        { return string(e) }
+func (e keyError) Is(target error) bool { return target == ErrNoClientKey }
+
 // VerifyClientJWT checks a compact JWS signed by a client with one of its
 // keys and returns header and claims. It does not check any claim.
 func VerifyClientJWT(token string, ks ClientKeys) (Header, map[string]any, error) {
@@ -289,7 +301,7 @@ func VerifyClientJWT(token string, ks ClientKeys) (Header, map[string]any, error
 			}
 		}
 		if len(candidates) == 0 {
-			return h, nil, fmt.Errorf("kid %q names no key of the client", h.Kid)
+			return h, nil, keyError(fmt.Sprintf("kid %q names no key of the client", h.Kid))
 		}
 	} else {
 		candidates = ks.keys
@@ -309,10 +321,10 @@ func VerifyClientJWT(token string, ks ClientKeys) (Header, map[string]any, error
 		}
 	}
 	if !fits {
-		return h, nil, fmt.Errorf("no key of the client fits alg %s", h.Alg)
+		return h, nil, keyError(fmt.Sprintf("no key of the client fits alg %s", h.Alg))
 	}
 	if !ok {
-		return h, nil, errors.New("the JWT signature does not verify with the client's keys")
+		return h, nil, keyError("the JWT signature does not verify with the client's keys")
 	}
 	claims, err := clientJWTClaims(parts[1])
 	if err != nil {

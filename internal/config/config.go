@@ -339,6 +339,9 @@ type ClientSeed struct {
 	// JWKS is the client's public signing keys, a JWK set object, for
 	// private_key_jwt and signed request objects.
 	JWKS json.RawMessage `json:"jwks,omitempty"`
+	// JWKSURI is where the client's public keys are fetched from, instead
+	// of JWKS.
+	JWKSURI string `json:"jwks_uri,omitempty"`
 	// TokenEndpointAuthMethod is "private_key_jwt" for a client that
 	// authenticates with a signed assertion; empty means a secret (or none
 	// for a public client).
@@ -423,6 +426,12 @@ func checkClientKeys(cl *ClientSeed) error {
 			return fmt.Errorf("client %q: jwks: %w", cl.ClientID, err)
 		}
 	}
+	switch {
+	case cl.JWKSURI != "" && len(cl.JWKS) > 0:
+		return fmt.Errorf("client %q: set either jwks or jwks_uri, not both", cl.ClientID)
+	case cl.JWKSURI != "" && !ValidJWKSURI(cl.JWKSURI):
+		return fmt.Errorf("client %q: jwks_uri %q must be an absolute http or https URL without user info or a fragment", cl.ClientID, cl.JWKSURI)
+	}
 	switch cl.TokenEndpointAuthMethod {
 	case "":
 	case AuthPrivateKeyJWT:
@@ -431,8 +440,8 @@ func checkClientKeys(cl *ClientSeed) error {
 			return fmt.Errorf("client %q: token_endpoint_auth_method private_key_jwt is for confidential clients; remove public", cl.ClientID)
 		case cl.ClientSecret != "":
 			return fmt.Errorf("client %q: token_endpoint_auth_method private_key_jwt authenticates with a key; remove client_secret", cl.ClientID)
-		case len(cl.JWKS) == 0:
-			return fmt.Errorf("client %q: token_endpoint_auth_method private_key_jwt needs the client's public keys in jwks", cl.ClientID)
+		case len(cl.JWKS) == 0 && cl.JWKSURI == "":
+			return fmt.Errorf("client %q: token_endpoint_auth_method private_key_jwt needs the client's public keys in jwks, or their URL in jwks_uri", cl.ClientID)
 		}
 	case AuthClientSecretJWT:
 		switch {
@@ -832,6 +841,15 @@ func ValidBackchannelLogoutURI(s string) bool {
 	}
 	u, err := url.Parse(s)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.Fragment == "" && !strings.HasSuffix(s, "#")
+}
+
+// ValidJWKSURI is the rule for a client's jwks_uri, in the configuration,
+// the admin UI and registration: an absolute http or https URL with a host,
+// without user info or a fragment.
+func ValidJWKSURI(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Opaque == "" && u.Host != "" && u.Hostname() != "" &&
+		u.User == nil && u.Fragment == "" && !strings.Contains(s, "#")
 }
 
 // ValidFrontchannelLogoutURI is the rule for a client's front-channel
