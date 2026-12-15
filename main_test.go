@@ -49,8 +49,46 @@ func freeAddr(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
-	return l.Addr().String()
+	addr := l.Addr().String()
+	held.Store(addr, l)
+	t.Cleanup(func() {
+		if v, ok := held.LoadAndDelete(addr); ok {
+			v.(net.Listener).Close()
+		}
+	})
+	return addr
+}
+
+// held are the listeners freeAddr opened, by address, until a server the
+// test starts takes its own (heldListen). Holding the port from the start
+// keeps parallel tests from binding it in between (IDPIFY-43). Each test
+// has its own addresses, so the tests share no entry.
+var held sync.Map
+
+// heldListen is the test environment's listen: the listener freeAddr
+// holds for addr, else a new one.
+func heldListen(addr string) (net.Listener, error) {
+	if v, ok := held.LoadAndDelete(addr); ok {
+		return v.(net.Listener), nil
+	}
+	return net.Listen("tcp", addr)
+}
+
+// testEnv is the process environment with heldListen.
+func testEnv() environment {
+	return environment{lookupEnv: os.LookupEnv, listen: heldListen}
+}
+
+// TestFreeAddrHeld reproduces IDPIFY-43: an address freeAddr hands out
+// must stay taken until the test's server serves on it, or a parallel test
+// can bind it first.
+func TestFreeAddrHeld(t *testing.T) {
+	t.Parallel()
+	addr := freeAddr(t)
+	if l, err := net.Listen("tcp", addr); err == nil {
+		l.Close()
+		t.Fatalf("another listener could bind %s, which freeAddr handed out", addr)
+	}
 }
 
 // writeConfig writes a config file with the given extra top-level JSON
@@ -71,7 +109,7 @@ func exits(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	var out bytes.Buffer
 	var errb syncBuf
 	done := make(chan int, 1)
-	go func() { done <- run(args, &out, &errb, make(chan os.Signal)) }()
+	go func() { done <- runIn(testEnv(), args, &out, &errb, make(chan os.Signal)) }()
 	select {
 	case code = <-done:
 	case <-time.After(20 * time.Second):
@@ -86,7 +124,7 @@ func serving(t *testing.T, client *http.Client, url string, stop chan os.Signal,
 	t.Helper()
 	var errb syncBuf
 	done := make(chan int, 1)
-	go func() { done <- run(args, io.Discard, &errb, stop) }()
+	go func() { done <- runIn(testEnv(), args, io.Discard, &errb, stop) }()
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		select {
@@ -356,8 +394,8 @@ func TestVersionInStartupLog(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-ldflags", "-X main.version=1.2.3", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
-	addr := freeAddr(t)
-	cmd := exec.Command(bin, "-config", writeConfig(t, "http://"+addr, addr, `, "in_memory": true`))
+	// Another process cannot take a held listener: the OS picks the port.
+	cmd := exec.Command(bin, "-config", writeConfig(t, "http://127.0.0.1", "127.0.0.1:0", `, "in_memory": true`))
 	var errb syncBuf
 	cmd.Stderr = &errb
 	if err := cmd.Start(); err != nil {
@@ -425,7 +463,7 @@ func TestProfileInStartupLog(t *testing.T) {
 // envOf returns an environment with only the given variables and dir as the
 // working directory.
 func envOf(dir string, vars map[string]string) environment {
-	return environment{dir: dir, lookupEnv: func(name string) (string, bool) {
+	return environment{dir: dir, listen: heldListen, lookupEnv: func(name string) (string, bool) {
 		v, ok := vars[name]
 		return v, ok
 	}}
