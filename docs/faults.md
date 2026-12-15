@@ -133,7 +133,8 @@ Hosted providers lock an account for a while after too many wrong passwords. Wit
 - **After the lockout** the next wrong password locks the account again, as Entra and Cognito do. A successful sign-in sets the count to zero.
 - **Longer each time:** with `max_duration` (from `duration` to `"24h"`), each lockout after the first lasts twice as long as the one before, up to `max_duration`: `{"attempts": 10, "duration": "1m", "max_duration": "15m"}` locks for 1, 2, 4, 8, 15, 15, … minutes. Entra and Cognito lengthen repeated lockouts too (Entra does not say by how much; Cognito doubles per failure up to about 15 minutes). A successful sign-in starts again at `duration`.
 - **Unlocking:** the user's admin page shows **Locked until …** with an **Unlock** button; the test API has [`POST /test/users/{username}/unlock`](test-api.md). `/test/reset` and a restart unlock every account.
-- Without `lockout` no account is ever locked.
+- **From a test:** [`POST /test/users/{username}/lock`](test-api.md) locks an account as the wrong passwords would, and `PUT` and `DELETE /test/lockout` turn lockout on with other settings or off for the tests that follow; `GET /test/lockout` lists the locked accounts. `/test/reset` restores the configured settings.
+- Without `lockout` no account is ever locked, unless a test turns it on.
 
 What a locked account gets:
 

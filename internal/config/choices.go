@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -52,6 +53,12 @@ func (c choice) check(entry, v string) error {
 		}
 	}
 	return fmt.Errorf("%s: %s %q is not one of: %s", entry, c.field, v, strings.Join(c.accepted, ", "))
+}
+
+// CheckClientChoices checks a client's mfa and fault as the configuration
+// file does, for the test API; entry names the client in the message.
+func CheckClientChoices(entry, mfa, fault string) error {
+	return errors.Join(clientMFA.check(entry, mfa), oidcFaults.check(entry, fault))
 }
 
 // checkChoices refuses a choice field with a value it does not accept, so

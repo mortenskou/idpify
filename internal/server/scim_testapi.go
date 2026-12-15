@@ -29,6 +29,7 @@ func (s *Server) provisioningAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /test/users/{username}", k(s.handleTestUserDelete))
 	mux.HandleFunc("POST /test/users/{username}/revoke-sessions", k(s.handleTestUserRevokeSessions))
 	mux.HandleFunc("POST /test/users/{username}/unlock", k(s.handleTestUserUnlock))
+	s.registerTestClientRoutes(mux, k)
 }
 
 func testAPIError(w http.ResponseWriter, status int, msg string) {

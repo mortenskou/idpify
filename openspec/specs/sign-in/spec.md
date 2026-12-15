@@ -826,3 +826,47 @@ The system MUST refuse at start a `lockout.max_duration` shorter than `duration`
 #### Scenario: Invalid max_duration
 - **WHEN** the configuration has `lockout` with `duration` "5m" and `max_duration` "1m", or `max_duration` "48h"
 - **THEN** loading fails with an error that starts with "lockout:" and names `max_duration`
+
+### Requirement: Lockout settings through the test API
+With the key, `GET /test/lockout` SHALL answer the lockout settings in force (or `null`) and the locked accounts with when each lock ends; `PUT /test/lockout` SHALL set the settings, checked as the configuration's `lockout` block, keeping counts and locks; `DELETE /test/lockout` SHALL turn lockout off and clear every count and lock. `/test/reset` and a restart SHALL restore the configured settings.
+
+#### Scenario: Lockout switched on at runtime
+- **GIVEN** a server without lockout
+- **WHEN** a test sends `{"attempts": 2, "duration": "1m"}` to `PUT /test/lockout` and then signs in twice with a wrong password
+- **THEN** the answer is 204, the correct password is refused as locked, and `GET /test/lockout` lists the account
+
+#### Scenario: Lockout switched off at runtime
+- **GIVEN** a configured lockout and a locked account
+- **WHEN** a test calls `DELETE /test/lockout`
+- **THEN** the correct password signs the user in, wrong passwords no longer lock, and `GET /test/lockout` answers `null` settings
+
+#### Scenario: Refused lockout settings
+- **WHEN** a test sends `{"attempts": 0, "duration": "1m"}`, a member that is not a setting, or a body that is not JSON to `PUT /test/lockout`
+- **THEN** the answers are 400 with the configuration check's message, and the settings are unchanged
+
+#### Scenario: Reset restores the configured lockout
+- **GIVEN** a configured lockout that a test turned off
+- **WHEN** `/test/reset` is called
+- **THEN** wrong passwords lock the account again after the configured number
+
+### Requirement: Locking an account through the test API
+With the key and lockout on, `POST /test/users/{username}/lock` SHALL lock the account as the threshold's wrong passwords would (the same length, growing as repeated lockouts do) and answer 200 with when the lock ends; on a locked account it SHALL change nothing. With lockout off it SHALL answer 409, and 404 for an unknown user.
+
+#### Scenario: Test API locks an account
+- **GIVEN** a lockout of 1 minute
+- **WHEN** a test calls `POST /test/users/alice/lock`
+- **THEN** the answer is 200 with `seconds` 60, and the correct password is refused as locked
+
+#### Scenario: Repeated locks grow
+- **GIVEN** a lockout of 1 minute with `max_duration` 10 minutes
+- **WHEN** a test locks `alice`, lets the lock end, and locks her again
+- **THEN** the second answer's `seconds` is 120
+
+#### Scenario: Lock of a locked account
+- **GIVEN** a locked account
+- **WHEN** a test calls `POST /test/users/alice/lock` again
+- **THEN** the lock's end is unchanged
+
+#### Scenario: Lock refused
+- **WHEN** a test locks an account on a server without lockout, or locks user `nosuch`
+- **THEN** the answers are 409 and 404

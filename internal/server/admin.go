@@ -541,6 +541,55 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		c.ID, c.Secret, c.Registration = old.ID, old.Secret, old.Registration
 		storedFault = old.Fault
 	}
+	errMsg := s.checkClient(c, typ, jwksText, mode, storedFault)
+	if c.Public || c.AuthMethod == config.AuthPrivateKeyJWT {
+		c.Secret = ""
+	} else if c.Secret == "" || c.AuthMethod == config.AuthClientSecretJWT && len(c.Secret) < config.MinSecretJWTLength {
+		// A client secret JWT client keys HS256 with its secret, which
+		// needs 256 bits: a shorter one is replaced, and the page shows
+		// the new one.
+		c.Secret = store.RandomToken(32)
+	}
+	if c.Registration != nil {
+		// What registration reads return follows the type.
+		switch {
+		case c.Public:
+			c.Registration.AuthMethod = authNone
+		case c.AuthMethod != "":
+			c.Registration.AuthMethod = c.AuthMethod
+		case c.Registration.AuthMethod != authPost:
+			c.Registration.AuthMethod = authBasic
+		}
+	}
+	if errMsg == "" {
+		if err := s.store.PutClient(c, id == ""); err != nil {
+			errMsg = err.Error()
+			if errors.Is(err, store.ErrExists) {
+				errMsg = "A client with that client_id already exists."
+			}
+		}
+	}
+	if errMsg != "" {
+		f := s.newClientForm(c, id == "")
+		f.Type, f.JWKS = typ, jwksText
+		p := s.adminPage(r, sess, u, "clients", "OIDC client", f)
+		p.Error, p.Flash = errMsg, ""
+		s.render(w, 400, "admin_client", p)
+		return
+	}
+	msg := "saved"
+	if id == "" {
+		msg = "created"
+	}
+	redirectMsg(w, r, "/admin/clients/"+url.PathEscape(c.ID), msg)
+}
+
+// checkClient checks a client's settings as the admin form and the test
+// API set them, and returns the message for the first problem found last
+// (the form's order), or "". typ is the client type (the form's select),
+// jwksText a pasted JWK set (it sets c.JWKS when valid), mode the CIBA
+// delivery mode as given, and storedFault the fault the client had.
+func (s *Server) checkClient(c *store.Client, typ, jwksText, mode, storedFault string) string {
 	errMsg := ""
 	// A fault of another profile can stay as stored (it then does
 	// nothing), but not be newly chosen.
@@ -610,46 +659,7 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 	if len(c.RedirectURIs) == 0 {
 		errMsg = "At least one redirect URI is required."
 	}
-	if c.Public || c.AuthMethod == config.AuthPrivateKeyJWT {
-		c.Secret = ""
-	} else if c.Secret == "" || c.AuthMethod == config.AuthClientSecretJWT && len(c.Secret) < config.MinSecretJWTLength {
-		// A client secret JWT client keys HS256 with its secret, which
-		// needs 256 bits: a shorter one is replaced, and the page shows
-		// the new one.
-		c.Secret = store.RandomToken(32)
-	}
-	if c.Registration != nil {
-		// What registration reads return follows the type.
-		switch {
-		case c.Public:
-			c.Registration.AuthMethod = authNone
-		case c.AuthMethod != "":
-			c.Registration.AuthMethod = c.AuthMethod
-		case c.Registration.AuthMethod != authPost:
-			c.Registration.AuthMethod = authBasic
-		}
-	}
-	if errMsg == "" {
-		if err := s.store.PutClient(c, id == ""); err != nil {
-			errMsg = err.Error()
-			if errors.Is(err, store.ErrExists) {
-				errMsg = "A client with that client_id already exists."
-			}
-		}
-	}
-	if errMsg != "" {
-		f := s.newClientForm(c, id == "")
-		f.Type, f.JWKS = typ, jwksText
-		p := s.adminPage(r, sess, u, "clients", "OIDC client", f)
-		p.Error, p.Flash = errMsg, ""
-		s.render(w, 400, "admin_client", p)
-		return
-	}
-	msg := "saved"
-	if id == "" {
-		msg = "created"
-	}
-	redirectMsg(w, r, "/admin/clients/"+url.PathEscape(c.ID), msg)
+	return errMsg
 }
 
 // allowedOriginsMessage is the admin form's error for a refused entry of
