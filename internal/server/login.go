@@ -50,6 +50,9 @@ type Pending struct {
 	// was shown with.
 	Picked    bool
 	PickToken string
+	// HD is Google's hd: the chooser lists only accounts of that hosted
+	// domain ("*": any).
+	HD string
 	// ConsentSession is the session the consent page for this request was
 	// shown to; only that session can answer it.
 	ConsentSession string

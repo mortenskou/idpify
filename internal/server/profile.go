@@ -235,8 +235,12 @@ type profile struct {
 	// accountPicker is the account picker page's title; non-empty keeps
 	// several accounts per browser and shows the picker (accounts.go).
 	accountPicker string
-	lockedPage    string
-	lockedGrant   func(s *Server, w http.ResponseWriter, r *http.Request) bool
+	// signOutPicker asks which account to sign out of when a sign-out
+	// names none of several; signedOutTiles keeps signed-out accounts on
+	// the picker (Entra, accounts.go).
+	signOutPicker, signedOutTiles bool
+	lockedPage                    string
+	lockedGrant                   func(s *Server, w http.ResponseWriter, r *http.Request) bool
 }
 
 // claimKind is what a claims hook is adding to.

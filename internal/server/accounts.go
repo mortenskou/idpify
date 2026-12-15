@@ -147,6 +147,20 @@ func (s *Server) chooseAccount(w http.ResponseWriter, r *http.Request, p *Pendin
 		return sess, user, false
 	}
 	accounts := s.browserAccounts(r)
+	if p.HD != "" {
+		// Google's hd: only accounts of that hosted domain count; the
+		// active one too.
+		accounts = slices.DeleteFunc(accounts, func(a account) bool {
+			hd := googleHD(s, a.user)
+			return hd == "" || (p.HD != "*" && !strings.EqualFold(hd, p.HD))
+		})
+		if len(accounts) == 0 {
+			return nil, nil, false
+		}
+		if sess != nil && !slices.ContainsFunc(accounts, func(a account) bool { return a.sess.ID == sess.ID }) {
+			sess, user = nil, nil
+		}
+	}
 	if p.LoginHint != "" {
 		if a, ok := accountByHint(accounts, p.LoginHint); ok {
 			if a.sess.ID != activeID(r) {
@@ -161,12 +175,16 @@ func (s *Server) chooseAccount(w http.ResponseWriter, r *http.Request, p *Pendin
 	prompts := strings.Fields(p.Prompt)
 	login := slices.Contains(prompts, "login")
 	n := len(accounts)
-	show := (slices.Contains(prompts, "select_account") && n >= 1) ||
-		(!login && n >= 2) || (!login && sess == nil && n >= 1)
+	out := s.signedOutUsers(r, accounts)
+	show := (slices.Contains(prompts, "select_account") && n+len(out) >= 1) ||
+		(!login && n >= 2) || (!login && sess == nil && n+len(out) >= 1)
 	if !show {
 		return sess, user, false
 	}
 	if slices.Contains(prompts, "none") {
+		if n == 0 {
+			return nil, nil, false // signed-out accounts only: login_required
+		}
 		s.pending.del(p.ID)
 		s.oidcErrorRedirect(w, r, p, "account_selection_required", "the browser has several accounts and the request names none; send login_hint or let the user pick one")
 		return nil, nil, true
@@ -176,6 +194,9 @@ func (s *Server) chooseAccount(w http.ResponseWriter, r *http.Request, p *Pendin
 	d := pickerData{ReqID: p.ID, Pick: token, AppName: p.AppName}
 	for _, a := range accounts {
 		d.Accounts = append(d.Accounts, pickerAccount{Handle: a.sess.Handle, Name: displayName(a.user.Name, a.user.Username), Login: displayName(a.user.Email, a.user.Username)})
+	}
+	for _, u := range out {
+		d.Accounts = append(d.Accounts, pickerAccount{Handle: "out:" + u.ID, Name: displayName(u.Name, u.Username), Login: displayName(u.Email, u.Username), SignedOut: true})
 	}
 	s.render(w, http.StatusOK, "account_picker", page{Title: s.prof.accountPicker, D: d})
 	return nil, nil, true
@@ -191,9 +212,14 @@ func activeID(r *http.Request) string {
 type pickerData struct {
 	ReqID, Pick, AppName string
 	Accounts             []pickerAccount
+	// SignOut: the sign-out picker (posts to /logout/account).
+	SignOut bool
 }
 
-type pickerAccount struct{ Handle, Name, Login string }
+type pickerAccount struct {
+	Handle, Name, Login string
+	SignedOut           bool
+}
 
 // handlePickAccount is POST /authorize/account, the picker's answer: an
 // account of this browser by its handle, or "new" for another account.
@@ -216,6 +242,19 @@ func (s *Server) handlePickAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	choice := r.PostFormValue("account")
+	if uid, ok := strings.CutPrefix(choice, "out:"); ok {
+		// A signed-out account: the sign-in page with its username.
+		i := slices.IndexFunc(s.signedOutUsers(r, s.browserAccounts(r)), func(u *store.User) bool { return u.ID == uid })
+		if i < 0 {
+			s.renderError(w, r, 400, "Account not picked", "That account was not signed in in this browser. Go back to the application and try again.")
+			return
+		}
+		u := s.signedOutUsers(r, s.browserAccounts(r))[i]
+		s.pending.update(id, func(x *Pending) { x.Picked, x.PickToken, x.LoginHint = true, "", u.Username })
+		p, _ = s.pending.get(id)
+		s.startFlow(w, r, p, "", nil)
+		return
+	}
 	if choice == "new" {
 		s.pending.update(id, func(x *Pending) { x.Picked, x.PickToken, x.LoginHint = true, "", "" })
 		p, _ = s.pending.get(id)
@@ -233,36 +272,153 @@ func (s *Server) handlePickAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 // sessionToEnd is the session a sign-out ends: under the picker the one
-// the id_token_hint's sid names when it is one of the browser's accounts,
-// else the active one.
-func (s *Server) sessionToEnd(r *http.Request) string {
+// the id_token_hint's sid or the logout_hint (username or email address)
+// names when it is one of the browser's accounts (named), else the active
+// one.
+func (s *Server) sessionToEnd(r *http.Request) (id string, named bool) {
 	active := activeID(r)
 	if s.prof.accountPicker == "" {
-		return active
+		return active, false
 	}
-	hint := r.FormValue("id_token_hint")
-	if hint == "" {
-		return active
-	}
-	_, claims, err := s.keys().set.Verify(hint)
-	if err != nil || claims["iss"] != s.oidcIssuer {
-		return active
-	}
-	sid, _ := claims["sid"].(string)
-	for _, a := range s.browserAccounts(r) {
-		if sid != "" && a.sess.Handle == sid {
-			return a.sess.ID
+	accounts := s.browserAccounts(r)
+	if hint := r.FormValue("id_token_hint"); hint != "" {
+		if _, claims, err := s.keys().set.Verify(hint); err == nil && claims["iss"] == s.oidcIssuer {
+			if sid, _ := claims["sid"].(string); sid != "" {
+				for _, a := range accounts {
+					if a.sess.Handle == sid {
+						return a.sess.ID, true
+					}
+				}
+			}
 		}
 	}
-	return active
+	if a, ok := accountByHint(accounts, r.FormValue("logout_hint")); ok {
+		return a.sess.ID, true
+	}
+	return active, false
+}
+
+// signOutPick is a sign-out waiting on the sign-out picker: where it goes
+// when done.
+type signOutPick struct{ Final string }
+
+// signOutPickerShown shows the sign-out picker when the profile has one
+// and the browser has two or more accounts, and reports whether it did.
+func (s *Server) signOutPickerShown(w http.ResponseWriter, r *http.Request, final string) bool {
+	if !s.prof.signOutPicker {
+		return false
+	}
+	accounts := s.browserAccounts(r)
+	if len(accounts) < 2 {
+		return false
+	}
+	token := store.RandomToken(24)
+	s.signOuts.put(token, &signOutPick{Final: final}, flowTTL)
+	d := pickerData{Pick: token, SignOut: true}
+	for _, a := range accounts {
+		d.Accounts = append(d.Accounts, pickerAccount{Handle: a.sess.Handle, Name: displayName(a.user.Name, a.user.Username), Login: displayName(a.user.Email, a.user.Username)})
+	}
+	s.render(w, http.StatusOK, "account_picker", page{Title: s.prof.accountPicker, D: d})
+	return true
+}
+
+// handleSignOutPick is POST /logout/account, the sign-out picker's answer:
+// one of this browser's accounts by its handle, with the page's token.
+func (s *Server) handleSignOutPick(w http.ResponseWriter, r *http.Request) {
+	if !s.prof.signOutPicker {
+		http.NotFound(w, r)
+		return
+	}
+	token := r.PostFormValue("token")
+	st, ok := s.signOuts.get(token)
+	if !ok || token == "" {
+		s.renderError(w, r, 400, "Sign-out expired", "This sign-out expired or was already used. Go back to the application and sign out again.")
+		return
+	}
+	choice := r.PostFormValue("account")
+	i := slices.IndexFunc(s.browserAccounts(r), func(a account) bool { return a.sess.Handle == choice })
+	if i < 0 || choice == "" {
+		s.renderError(w, r, 400, "Account not signed out", "That account is not signed in in this browser. Go back to the application and sign out again.")
+		return
+	}
+	if _, ok := s.signOuts.take(token); !ok {
+		s.renderError(w, r, 400, "Sign-out expired", "This sign-out expired or was already used. Go back to the application and sign out again.")
+		return
+	}
+	s.logoutSession(w, r, st.Final, s.browserAccounts(r)[i].sess.ID)
+}
+
+// signedOutCookie lists the user IDs of accounts signed out in this
+// browser, most recent first (signedOutTiles).
+const signedOutCookie = "idpify_signed_out"
+
+func signedOutIDs(r *http.Request) []string {
+	c, err := r.Cookie(signedOutCookie)
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, id := range strings.Split(c.Value, ".") {
+		if id != "" && !slices.Contains(ids, id) && len(ids) < maxAccounts {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func (s *Server) setSignedOut(w http.ResponseWriter, ids []string) {
+	if len(ids) > maxAccounts {
+		ids = ids[:maxAccounts]
+	}
+	if len(ids) == 0 {
+		s.setCookie(w, signedOutCookie, "", -1)
+		return
+	}
+	s.setCookie(w, signedOutCookie, strings.Join(ids, "."), 0)
+}
+
+// unmarkSignedOut removes userID's signed-out mark (it is signing in).
+func (s *Server) unmarkSignedOut(w http.ResponseWriter, r *http.Request, userID string) {
+	if !s.prof.signedOutTiles {
+		return
+	}
+	if ids := signedOutIDs(r); slices.Contains(ids, userID) {
+		s.setSignedOut(w, slices.DeleteFunc(ids, func(id string) bool { return id == userID }))
+	}
+}
+
+// signedOutUsers is the browser's signed-out accounts that are not also
+// signed in, and still exist enabled.
+func (s *Server) signedOutUsers(r *http.Request, accounts []account) []*store.User {
+	if !s.prof.signedOutTiles {
+		return nil
+	}
+	var out []*store.User
+	for _, id := range signedOutIDs(r) {
+		u, err := s.store.User(id)
+		if err != nil || u.Disabled || slices.ContainsFunc(accounts, func(a account) bool { return a.user.ID == id }) {
+			continue
+		}
+		out = append(out, u)
+	}
+	return out
 }
 
 // afterEnd fixes the cookies after the session ended was taken: the
 // active one's end makes the most recent other account active.
-func (s *Server) afterEnd(w http.ResponseWriter, r *http.Request, ended string) {
+func (s *Server) afterEnd(w http.ResponseWriter, r *http.Request, ended string, sess *Session) {
 	if s.prof.accountPicker == "" {
 		s.setCookie(w, sessionCookie, "", -1)
 		return
+	}
+	if s.prof.signedOutTiles && sess != nil {
+		ids := []string{sess.UserID}
+		for _, id := range signedOutIDs(r) {
+			if id != sess.UserID {
+				ids = append(ids, id)
+			}
+		}
+		s.setSignedOut(w, ids)
 	}
 	var rest []string
 	for _, a := range s.browserAccounts(r) {

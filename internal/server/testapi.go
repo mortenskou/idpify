@@ -80,6 +80,7 @@ func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
 	s.codes.clear()
 	s.refresh.clear()
 	s.logouts.clear()
+	s.signOuts.clear()
 	s.devices.clear()
 	s.userCodes.clear()
 	s.ciba.clear()

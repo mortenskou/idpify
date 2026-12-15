@@ -268,7 +268,7 @@ func TestAccountPickerSignOutHinted(t *testing.T) {
 // Spec: emulation-profiles / Sign-out of the active account
 func TestAccountPickerSignOutActive(t *testing.T) {
 	t.Parallel()
-	e := newPickerEnv(t, false)
+	e := newPickerEnv(t, true)
 	b := e.twoAccounts()
 	b.get("/logout")
 	if e.liveSessions("carol") != 0 || e.liveSessions("alice") != 1 {

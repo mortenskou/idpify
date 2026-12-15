@@ -99,7 +99,16 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 // back- and front-channel clients, continues SAML Single Logout, and then
 // redirects to final ("" for IdPify's signed-out page).
 func (s *Server) logoutTo(w http.ResponseWriter, r *http.Request, final string) {
-	sess := s.endSession(w, r)
+	id, named := s.sessionToEnd(r)
+	if !named && s.signOutPickerShown(w, r, final) {
+		return
+	}
+	s.logoutSession(w, r, final, id)
+}
+
+// logoutSession is logoutTo for the browser's session id.
+func (s *Server) logoutSession(w http.ResponseWriter, r *http.Request, final, id string) {
+	sess := s.endSessionID(w, r, id)
 	st := &logoutState{ID: store.RandomToken(24), Final: final}
 	st.Done, st.Failed = s.notifyLogout(sess)
 	st.setFrames(s.frontchannelFrames(sess))
@@ -134,12 +143,17 @@ func (s *Server) handleLogoutContinue(w http.ResponseWriter, r *http.Request) {
 
 // endSession deletes the browser's session and cookies, returning it.
 func (s *Server) endSession(w http.ResponseWriter, r *http.Request) *Session {
+	id, _ := s.sessionToEnd(r)
+	return s.endSessionID(w, r, id)
+}
+
+// endSessionID ends the browser's session id (one of its accounts).
+func (s *Server) endSessionID(w http.ResponseWriter, r *http.Request, id string) *Session {
 	var sess *Session
-	id := s.sessionToEnd(r)
 	if id != "" {
 		sess, _ = s.sessions.take(id)
 	}
-	s.afterEnd(w, r, id)
+	s.afterEnd(w, r, id, sess)
 	s.setCookie(w, flowCookie, "", -1)
 	return sess
 }

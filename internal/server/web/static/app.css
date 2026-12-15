@@ -155,3 +155,4 @@ a.ma-stat:hover { border-color: var(--line-strong); }
 .app-account-text { display: flex; flex-direction: column; min-width: 0; }
 .app-account-name { font-size: 15px; line-height: 22px; font-weight: 500; }
 .app-account-login { font-size: 13px; line-height: 20px; color: var(--ink-muted); overflow-wrap: anywhere; }
+.app-account--out .ma-avatar, .app-account--out .app-account-name { opacity: .6; }

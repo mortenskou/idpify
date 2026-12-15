@@ -194,10 +194,22 @@ func googleClaims(s *Server, c claimCtx, m map[string]any) {
 		}
 	}
 	if _, custom := u.Claims["hd"]; !custom {
-		if _, domain, ok := strings.Cut(u.Email, "@"); ok && slices.Contains(s.cfg.Google().HostedDomains, strings.ToLower(domain)) {
-			m["hd"] = strings.ToLower(domain)
+		if hd := googleHD(s, u); hd != "" {
+			m["hd"] = hd
 		}
 	}
+}
+
+// googleHD is the user's hosted domain: a custom hd claim, else the email
+// address's domain when it is one of the configured hosted domains.
+func googleHD(s *Server, u *store.User) string {
+	if v, ok := u.Claims["hd"].(string); ok {
+		return v
+	}
+	if _, domain, ok := strings.Cut(u.Email, "@"); ok && slices.Contains(s.cfg.Google().HostedDomains, strings.ToLower(domain)) {
+		return strings.ToLower(domain)
+	}
+	return ""
 }
 
 // googleFault applies the Google faults to ID tokens and userinfo:
@@ -250,6 +262,7 @@ func googleAuthorize(s *Server, q url.Values, p *Pending) (string, string) {
 		return "invalid_request", fmt.Sprintf("access_type %q is not online or offline; send access_type=offline for a refresh token", q.Get("access_type"))
 	}
 	p.LoginHint = googleUserByHint(s, p.LoginHint)
+	p.HD = q.Get("hd")
 	return "", ""
 }
 
