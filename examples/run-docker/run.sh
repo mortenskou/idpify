@@ -6,7 +6,7 @@
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-IDPIFY_IMAGE=${IDPIFY_IMAGE:-ghcr.io/mortenskou/idpify:1.2.0}
+IDPIFY_IMAGE=${IDPIFY_IMAGE:-ghcr.io/mortenskou/idpify:1.3.0}
 IDP_PORT=${IDP_PORT:-8080}
 IDP=http://localhost:$IDP_PORT
 export IDP_PORT
