@@ -40,6 +40,18 @@ type ClientKey struct {
 // ClientKeys is a client's public key set.
 type ClientKeys struct{ keys []ClientKey }
 
+// EncryptionKey returns the client's first RSA key with use enc, which
+// tokens are encrypted to; ok is false without one. Such a key never
+// verifies a signature.
+func (ks ClientKeys) EncryptionKey() (kid string, key *rsa.PublicKey, ok bool) {
+	for _, k := range ks.keys {
+		if k.Use == "enc" && k.RSA != nil {
+			return k.KID, k.RSA, true
+		}
+	}
+	return "", nil, false
+}
+
 // Len returns the number of keys.
 func (ks ClientKeys) Len() int { return len(ks.keys) }
 
@@ -48,11 +60,12 @@ var b64s = b64.Strict()
 // privateMembers are JWK members that hold private or symmetric key material.
 var privateMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
 
-// ParseClientKeys reads a JWK set ({"keys": [...]}) of public signing keys:
-// RSA of at least 2048 bits, EC P-256 or P-384, or OKP Ed25519, without
-// private parts, use absent
-// or sig, alg absent or one that fits the key, and distinct kids when there
-// are several keys. Errors name the key (counted from 1) and the rule.
+// ParseClientKeys reads a JWK set ({"keys": [...]}) of public keys: RSA of
+// at least 2048 bits, EC P-256 or P-384, or OKP Ed25519, without private
+// parts, use absent or sig (or enc for an RSA key, which only ever
+// encrypts to the client: see EncryptionKey), alg absent or one that fits
+// the key, and distinct kids when there are several keys. Errors name the
+// key (counted from 1) and the rule.
 func ParseClientKeys(raw []byte) (ClientKeys, error) {
 	var doc struct {
 		Keys []map[string]json.RawMessage `json:"keys"`
@@ -66,7 +79,7 @@ func ParseClientKeys(raw []byte) (ClientKeys, error) {
 	var ks ClientKeys
 	kids := map[string]bool{}
 	for i, m := range doc.Keys {
-		k, err := parseClientKey(m)
+		k, err := parseClientKey(m, true)
 		if err != nil {
 			return ClientKeys{}, fmt.Errorf("key %d: %v", i+1, err)
 		}
@@ -91,8 +104,9 @@ func ParseClientKeys(raw []byte) (ClientKeys, error) {
 // the 4096 bits that clients and providers use in practice.
 const MaxRSABits = 8192
 
-func parseClientKey(m map[string]json.RawMessage) (ClientKey, error) {
-	var k ClientKey
+// parseClientKey reads one public key; allowEnc admits an RSA key with use
+// enc (a client's key set, never a DPoP proof's jwk).
+func parseClientKey(m map[string]json.RawMessage, allowEnc bool) (k ClientKey, err error) {
 	for _, p := range privateMembers {
 		if _, ok := m[p]; ok {
 			return k, fmt.Errorf("private key part %s; paste only the public key", p)
@@ -130,11 +144,23 @@ func parseClientKey(m map[string]json.RawMessage) (ClientKey, error) {
 	if k.Use, err = str("use"); err != nil {
 		return k, err
 	}
-	if k.Use != "" && k.Use != "sig" {
+	encKey := k.Use == "enc" && allowEnc && kty == "RSA"
+	if k.Use != "" && k.Use != "sig" && !encKey {
+		if allowEnc && k.Use == "enc" {
+			return k, fmt.Errorf("use enc on a %s key; only RSA keys can be encryption keys (use enc)", kty)
+		}
 		return k, fmt.Errorf("use %q; only signing keys (use sig) are accepted", k.Use)
 	}
 	if k.Alg, err = str("alg"); err != nil {
 		return k, err
+	}
+	if encKey {
+		if k.Alg != "" && !slices.Contains(JWEAlgs, k.Alg) {
+			return k, fmt.Errorf("alg %q does not fit an encryption key; use %s, or leave alg out", k.Alg, strings.Join(JWEAlgs, " or "))
+		}
+		alg := k.Alg
+		k.Alg = "" // the RSA checks below are about signature algorithms
+		defer func() { k.Alg = alg }()
 	}
 	switch kty {
 	case "RSA":
@@ -332,7 +358,7 @@ func VerifyClientJWT(token string, ks ClientKeys) (Header, map[string]any, error
 	var candidates []ClientKey
 	if _, named := hm["kid"]; named {
 		for _, k := range ks.keys {
-			if k.KID == h.Kid {
+			if k.KID == h.Kid && k.Use != "enc" {
 				candidates = append(candidates, k)
 			}
 		}
@@ -340,7 +366,11 @@ func VerifyClientJWT(token string, ks ClientKeys) (Header, map[string]any, error
 			return h, nil, keyError(fmt.Sprintf("kid %q names no key of the client", h.Kid))
 		}
 	} else {
-		candidates = ks.keys
+		for _, k := range ks.keys {
+			if k.Use != "enc" {
+				candidates = append(candidates, k)
+			}
+		}
 	}
 	in := parts[0] + "." + parts[1]
 	fits, ok := false, false

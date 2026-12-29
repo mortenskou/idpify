@@ -22,7 +22,7 @@ func mustKey(t *testing.T, jwk string) ClientKey {
 	if err := json.Unmarshal([]byte(jwk), &m); err != nil {
 		t.Fatal(err)
 	}
-	k, err := parseClientKey(m)
+	k, err := parseClientKey(m, false)
 	if err != nil {
 		t.Fatal(err)
 	}

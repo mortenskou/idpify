@@ -51,6 +51,9 @@ type testClient struct {
 	IDTokenAlg                            *string          `json:"id_token_signed_response_alg"`
 	AccessTokenAlg                        *string          `json:"access_token_signed_response_alg"`
 	AuthorizationAlg                      *string          `json:"authorization_signed_response_alg"`
+	UserinfoAlg                           *string          `json:"userinfo_signed_response_alg"`
+	IDTokenEncAlg                         *string          `json:"id_token_encrypted_response_alg"`
+	IDTokenEncEnc                         *string          `json:"id_token_encrypted_response_enc"`
 	AllowedOrigins                        *[]string        `json:"allowed_origins"`
 	AllowAnyOrigin                        *bool            `json:"allow_any_origin"`
 	EmptyGroups                           *bool            `json:"empty_groups"`
@@ -96,6 +99,12 @@ func (t testClient) apply(c *store.Client) (mode, jwksText string) {
 	}
 	if t.AuthorizationAlg != nil {
 		c.AuthorizationAlg = normalizeAlg(*t.AuthorizationAlg)
+	}
+	set(&c.UserinfoAlg, t.UserinfoAlg)
+	set(&c.IDTokenEncAlg, t.IDTokenEncAlg)
+	set(&c.IDTokenEncEnc, t.IDTokenEncEnc)
+	if c.IDTokenEncAlg == "" {
+		c.IDTokenEncEnc = ""
 	}
 	set(&c.AllowedOrigins, t.AllowedOrigins)
 	set(&c.AllowAnyOrigin, t.AllowAnyOrigin)

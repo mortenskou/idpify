@@ -116,6 +116,7 @@ other_ed = ed25519.Ed25519PrivateKey.generate()
 # The largest modulus allowed, and one just above it.
 largest = rsa.generate_private_key(public_exponent=65537, key_size=8192)
 oversize = rsa.generate_private_key(public_exponent=65537, key_size=8200)
+enc_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 sets = {
     "client": {"keys": [rsa_jwk(rsa_key, "rsa1", use="sig"), ec_jwk(ec_key, "ec1")]},
@@ -126,6 +127,8 @@ sets = {
     "added": {"keys": [rsa_jwk(rsa_key, "rsa1"), ec_jwk(ec_key, "ec1"), p384_jwk(p384_key, "p384"), ed_jwk(ed_key, "ed")]},
     # The RSA key pinned to RS512.
     "pinned512": {"keys": [rsa_jwk(rsa_key, "rsa1", alg="RS512")]},
+    # A signature key and an encryption key (use enc), which never verifies.
+    "withenc": {"keys": [rsa_jwk(rsa_key, "rsa1", use="sig"), rsa_jwk(enc_key, "enc1", use="enc")]},
 }
 claims = {"iss": "api", "sub": "api", "aud": "http://idp.test", "jti": "j1", "exp": 4102444800}
 vectors = []
@@ -202,6 +205,9 @@ add("x5u header", "client", sign({"alg": "RS256", "kid": "rsa1", "x5u": "http://
 add("x5c header", "client", sign({"alg": "RS256", "kid": "rsa1", "x5c": ["MIIB"]}, claims, lambda si: rs256(rsa_key, si)), False)
 add("unknown kid", "client", sign({"alg": "RS256", "kid": "nope"}, claims, lambda si: rs256(rsa_key, si)), False)
 add("encrypted (five parts)", "client", b64(b'{"alg":"RSA-OAEP","enc":"A256GCM"}') + ".a.b.c.d", False)
+add("RS256 beside an encryption key", "withenc", sign({"alg": "RS256", "kid": "rsa1"}, claims, lambda si: rs256(rsa_key, si)), True)
+add("RS256 by the encryption key, its kid", "withenc", sign({"alg": "RS256", "kid": "enc1"}, claims, lambda si: rs256(enc_key, si)), False)
+add("RS256 by the encryption key, no kid", "withenc", sign({"alg": "RS256"}, claims, lambda si: rs256(enc_key, si)), False)
 add("signature not base64url", "client", good[:good.rindex(".") + 1] + "+/=", False)
 
 # client_secret_jwt: assertions MACed with the client secret, verified with

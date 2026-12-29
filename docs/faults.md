@@ -34,6 +34,8 @@ The algorithm faults are described in detail under [Algorithm faults](signing-ke
 | Fault | What IdPify sends | What your app must do |
 |---|---|---|
 | `jarm_expired`, `jarm_wrong_audience`, `jarm_wrong_issuer`, `jarm_bad_signature`, `jarm_alg_none` | A [JARM](oidc.md#signed-authorization-responses-jarm) response JWT that is expired, for another audience or issuer, badly signed, or unsigned (`alg` `none`); the code inside is good | Refuse the response and don't redeem the code. |
+| `id_token_unencrypted`, `id_token_wrong_key` | For a client with [ID token encryption](oidc.md#encrypted-id-tokens-and-signed-userinfo): a plain signed ID token, or one encrypted to a key that is not the client's (under its `kid`). | Refuse an ID token that is not encrypted when you asked for encryption; treat one that does not decrypt as invalid. |
+| `userinfo_unsigned`, `userinfo_bad_signature` | For a client with [signed userinfo](oidc.md#encrypted-id-tokens-and-signed-userinfo): userinfo as plain JSON, or a JWT whose signature does not verify. | Refuse a userinfo answer that is not a JWT verifying with the JWKS when you asked for one. |
 | `logout_expired`, `logout_wrong_audience`, `logout_wrong_issuer`, `logout_bad_signature`, `logout_nonce` | A [back-channel logout token](oidc.md#back-channel-logout) that is expired, for another audience or issuer, badly signed, or carries a `nonce` | Answer with an error and keep the session. |
 | `frontchannel_wrong_iss`, `frontchannel_wrong_sid` | A [front-channel logout](oidc.md#front-channel-logout) frame with a wrong `iss`, or the `sid` of no session | End no session. |
 | `ciba_ping_wrong_token`, `ciba_ping_missing` | A [CIBA](oidc.md#ciba) ping with another bearer token, or none | Refuse the ping and keep polling. |

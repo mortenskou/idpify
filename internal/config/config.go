@@ -377,6 +377,13 @@ type ClientSeed struct {
 	// AuthorizationAlg signs its JARM authorization responses; empty
 	// means RS256, and like AccessTokenAlg it is never HS256.
 	AuthorizationAlg string `json:"authorization_signed_response_alg"`
+	// UserinfoAlg makes userinfo answer a JWT signed with it; empty
+	// means JSON. Never HS256.
+	UserinfoAlg string `json:"userinfo_signed_response_alg"`
+	// IDTokenEncAlg and IDTokenEncEnc encrypt its ID tokens to its RSA
+	// key with use enc (CheckIDTokenEncryption); empty is no encryption.
+	IDTokenEncAlg string `json:"id_token_encrypted_response_alg"`
+	IDTokenEncEnc string `json:"id_token_encrypted_response_enc"`
 	// AllowedOrigins are origins whose JavaScript may call the token
 	// endpoint, userinfo and the other CORS endpoints for this client,
 	// besides the origins of its redirect URIs. "*" needs AllowAnyOrigin.
@@ -746,10 +753,13 @@ func (c *Config) applyDefaults() error {
 		return err
 	}
 	for _, cl := range c.Clients {
-		for _, s := range [][2]string{{"id_token_signed_response_alg", cl.IDTokenAlg}, {"access_token_signed_response_alg", cl.AccessTokenAlg}, {"authorization_signed_response_alg", cl.AuthorizationAlg}} {
+		for _, s := range [][2]string{{"id_token_signed_response_alg", cl.IDTokenAlg}, {"access_token_signed_response_alg", cl.AccessTokenAlg}, {"authorization_signed_response_alg", cl.AuthorizationAlg}, {"userinfo_signed_response_alg", cl.UserinfoAlg}} {
 			if err := c.CheckClientAlg(s[0], s[1]); err != nil {
 				return fmt.Errorf("client %q: %w", cl.ClientID, err)
 			}
+		}
+		if err := CheckIDTokenEncryption(cl.IDTokenEncAlg, cl.IDTokenEncEnc, cl.JWKS, cl.JWKSURI); err != nil {
+			return fmt.Errorf("client %q: %w", cl.ClientID, err)
 		}
 		if err := CheckClientSecretAlgs(cl.Public, cl.TokenEndpointAuthMethod, cl.ClientSecret, cl.IDTokenAlg, cl.Fault); err != nil {
 			return fmt.Errorf("client %q: %w", cl.ClientID, err)
@@ -1072,6 +1082,36 @@ func (c *Config) checkSigning() error {
 	return nil
 }
 
+// CheckIDTokenEncryption checks a client's ID token encryption settings:
+// alg one of jose.JWEAlgs, enc one of jose.JWEEncs and only with alg, and
+// inline keys (jwks) holding an RSA key with use enc. With jwksURI the key
+// is looked for when a token is issued.
+func CheckIDTokenEncryption(alg, enc string, jwks json.RawMessage, jwksURI string) error {
+	const a, e = "id_token_encrypted_response_alg", "id_token_encrypted_response_enc"
+	switch {
+	case alg == "" && enc != "":
+		return fmt.Errorf("%s %q needs %s; set it to %s", e, enc, a, strings.Join(jose.JWEAlgs, " or "))
+	case alg == "":
+		return nil
+	case !slices.Contains(jose.JWEAlgs, alg):
+		return fmt.Errorf("%s %q is not supported; use %s", a, alg, strings.Join(jose.JWEAlgs, " or "))
+	case enc != "" && !slices.Contains(jose.JWEEncs, enc):
+		return fmt.Errorf("%s %q is not supported; use one of: %s", e, enc, strings.Join(jose.JWEEncs, ", "))
+	case jwksURI != "":
+		return nil
+	case len(jwks) == 0:
+		return fmt.Errorf("%s needs the client's encryption key: add an RSA key with use enc to jwks, or set jwks_uri", a)
+	}
+	ks, err := jose.ParseClientKeys(jwks)
+	if err != nil {
+		return nil // reported with jwks
+	}
+	if _, _, ok := ks.EncryptionKey(); !ok {
+		return fmt.Errorf("%s needs the client's encryption key: jwks has no RSA key with use enc", a)
+	}
+	return nil
+}
+
 // CheckClientAlg refuses a client's algorithm setting that is not enabled,
 // or not RS256 under the Google and Firebase profiles, or HS256 for access
 // tokens or under a profile whose provider has no HS256 ID tokens, naming
@@ -1079,9 +1119,10 @@ func (c *Config) checkSigning() error {
 func (c *Config) CheckClientAlg(setting, alg string) error {
 	if alg == jose.HS256 && c.AlgorithmEnabled(alg) {
 		switch {
-		case setting == "authorization_signed_response_alg":
-			return fmt.Errorf("%s %q: authorization responses cannot be HS256, as IdPify signs them with its published keys only; use one of: %s",
-				setting, alg, strings.Join(c.ClientAlgorithms(), ", "))
+		case setting == "authorization_signed_response_alg" || setting == "userinfo_signed_response_alg":
+			what := map[string]string{"authorization_signed_response_alg": "authorization responses", "userinfo_signed_response_alg": "userinfo answers"}[setting]
+			return fmt.Errorf("%s %q: %s cannot be HS256, as IdPify signs them with its published keys only; use one of: %s",
+				setting, alg, what, strings.Join(c.ClientAlgorithms(), ", "))
 		case setting != "id_token_signed_response_alg":
 			return fmt.Errorf("%s %q: access tokens cannot be HS256, as the API that checks them cannot know the client's secret; use one of: %s",
 				setting, alg, strings.Join(c.ClientAlgorithms(), ", "))

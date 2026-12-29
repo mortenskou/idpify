@@ -1505,3 +1505,63 @@ At the authorization paths and discovery documents of an emulated provider (Entr
 - **GIVEN** the Entra profile and a signed-in browser
 - **WHEN** it sends `/authorize` with `response_mode=query.jwt`
 - **THEN** the redirect carries a signed `response` with the code
+
+### Requirement: Userinfo can be a signed JWT
+A client with `userinfo_signed_response_alg` SHALL receive its userinfo answer as a JWT signed with that algorithm (`Content-Type: application/jwt`), holding the userinfo claims plus `iss` and `aud` (the client ID). The setting MUST be an algorithm the client's access tokens may use and is set in the configuration, the admin client form, the test API's client call and registration, which returns it. Without it the answer stays JSON.
+
+#### Scenario: Signed userinfo
+- **GIVEN** ES256 enabled and client `web` with `userinfo_signed_response_alg` `ES256`
+- **WHEN** userinfo receives an access token of `web`
+- **THEN** the answer is 200 with `Content-Type` `application/jwt`, a JWT with `alg` `ES256` and the `kid` of the published ES256 key that verifies with it, whose claims are `sub`, the scope's claims, `iss` and `aud` `web`
+
+#### Scenario: JSON without the setting
+- **GIVEN** client `web` without `userinfo_signed_response_alg`
+- **WHEN** userinfo receives its access token
+- **THEN** the answer is JSON as before
+
+#### Scenario: Userinfo algorithm refused
+- **GIVEN** only RS256 enabled, and registration on
+- **WHEN** a configured client has `userinfo_signed_response_alg` `ES256` or `none`, an administrator saves a client with `ES256`, and an app registers with `ES256`
+- **THEN** loading fails naming the client and the setting, the form answers 400 and saves nothing, and registration answers 400 `invalid_client_metadata`
+
+### Requirement: ID tokens can be encrypted
+A client with `id_token_encrypted_response_alg` (`RSA-OAEP` or `RSA-OAEP-256`) SHALL receive every ID token, from the token endpoint and the authorization endpoint, signed as usual and then encrypted as a compact JWE to its RSA key with `use` `enc` (from `jwks` or `jwks_uri`), with `cty` `JWT` and that key's `kid` in the header. `id_token_encrypted_response_enc` SHALL be `A128CBC-HS256` (the default), `A256CBC-HS512`, `A128GCM` or `A256GCM`. Logout tokens stay signed only.
+
+#### Scenario: Encrypted ID token
+- **GIVEN** client `web` with an RSA key `e1` with `use` `enc` and `id_token_encrypted_response_alg` `RSA-OAEP-256`
+- **WHEN** it redeems a code
+- **THEN** the `id_token` has five parts, its header has `alg` `RSA-OAEP-256`, `enc` `A128CBC-HS256`, `cty` `JWT` and `kid` `e1`, and decrypting it with `e1`'s private key gives a signed ID token that verifies with the published key and carries the right `aud`, `nonce` and `at_hash`
+
+#### Scenario: Every content encryption
+- **GIVEN** client `web` with an encryption key
+- **WHEN** it receives ID tokens with each `id_token_encrypted_response_enc` value and with `RSA-OAEP`
+- **THEN** each decrypts to the signed ID token, and changing one byte of the ciphertext or the tag makes decryption fail
+
+#### Scenario: Encrypted ID token from the authorization endpoint
+- **GIVEN** client `spa` allowed the implicit response types, with an encryption key and `id_token_encrypted_response_alg` `RSA-OAEP`
+- **WHEN** a signed-in browser sends `response_type=id_token` with a `nonce`
+- **THEN** the fragment's `id_token` is a JWE that decrypts to a signed ID token with that `nonce`
+
+#### Scenario: Encryption key from a URL
+- **GIVEN** ID token encryption set for client `web`, whose `jwks_uri` serves an RSA key with `use` `enc`, for client `down`, whose `jwks_uri` answers 500, and for client `nokey`, whose `jwks_uri` serves only a signature key
+- **WHEN** each redeems a code
+- **THEN** `web`'s ID token decrypts with that key, `down` gets 500 `server_error` saying the client's keys could not be fetched, `nokey` gets 500 `server_error` naming the missing key with `use` `enc`, and neither of those two gets a token
+
+#### Scenario: Encryption settings refused
+- **WHEN** a configured client sets `id_token_encrypted_response_enc` without `_alg`, `_alg` `RSA1_5` or `ECDH-ES`, `_enc` `A192GCM`, or `_alg` with inline `jwks` holding no RSA key with `use` `enc`, and an app registers with each of these
+- **THEN** each load fails naming the client and the setting, and each registration answers 400 `invalid_client_metadata`
+
+### Requirement: Discovery lists signed userinfo and ID token encryption
+Discovery at IdPify's own paths SHALL list `userinfo_signing_alg_values_supported` (the client algorithms), `id_token_encryption_alg_values_supported` (`["RSA-OAEP","RSA-OAEP-256"]`) and `id_token_encryption_enc_values_supported` (`["A128CBC-HS256","A256CBC-HS512","A128GCM","A256GCM"]`).
+
+#### Scenario: Listed in discovery
+- **WHEN** a client reads the root discovery document
+- **THEN** it holds the three members with those values
+
+### Requirement: Providers without them keep plain answers
+No emulated provider offers signed userinfo or encrypted ID tokens, so at an emulated provider's token, authorization and userinfo paths the system SHALL issue plain signed ID tokens and JSON userinfo whatever the client's settings, and the provider's discovery documents SHALL leave the three members out.
+
+#### Scenario: Entra tenant paths
+- **GIVEN** the Entra profile and client `web` with ID token encryption set, and the Okta profile with client `web` set to signed userinfo
+- **WHEN** under Entra `web` redeems a code at the tenant token path and reads the tenant discovery, and under Okta it sends its access token to `/oauth2/default/v1/userinfo` and to `/userinfo`
+- **THEN** the tenant ID token has three parts, the tenant discovery has none of the three members, Okta's userinfo answers JSON, and `/userinfo` answers a signed JWT

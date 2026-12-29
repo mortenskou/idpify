@@ -10,6 +10,7 @@ The OpenID Connect and OAuth 2.0 features that have settings or rules worth know
 - [Signed request objects](#signed-request-objects)
 - [Pushed authorization requests](#pushed-authorization-requests)
 - [Signed authorization responses (JARM)](#signed-authorization-responses-jarm)
+- [Encrypted ID tokens and signed userinfo](#encrypted-id-tokens-and-signed-userinfo)
 - [DPoP](#dpop)
 - [Browser apps (CORS)](#browser-apps-cors)
 - [APIs and token exchange](#apis-and-token-exchange)
@@ -197,6 +198,24 @@ http://localhost:3000/callback?response=eyJhbGciOiJSUzI1NiIsImtpZCI6...
 
 Discovery lists the four modes in `response_modes_supported` and `authorization_signing_alg_values_supported` (the enabled algorithms but HS256). No emulated provider offers JARM, so their paths (Entra's tenant paths, Okta's, Cognito's, Google's) refuse the modes as an unsupported `response_mode`, and their discovery documents leave both out; IdPify's own `/authorize` keeps them under every profile.
 
+## Encrypted ID tokens and signed userinfo
+
+Apps built for Keycloak, Ping, Connect2id or regulated profiles may ask for ID tokens encrypted to their own key, and for userinfo as a signed JWT (OpenID Connect Core 10.2 and 5.3.2). Per client:
+
+```json
+{"client_id": "web", "jwks": {"keys": [{"kty": "RSA", "use": "enc", "kid": "app-enc", "n": "...", "e": "AQAB"}]},
+ "id_token_encrypted_response_alg": "RSA-OAEP-256", "id_token_encrypted_response_enc": "A256GCM",
+ "userinfo_signed_response_alg": "ES256"}
+```
+
+- **Encrypted ID tokens:** every ID token, from `/token` and from the [authorization endpoint](#implicit-and-hybrid-flows), is signed as usual and then encrypted as a compact JWE (five parts, `cty` `JWT`, the key's `kid`) to the client's RSA key with `use` `enc`. Decrypt it with your private key, then verify the inner token as always. `id_token_encrypted_response_alg` is `RSA-OAEP` or `RSA-OAEP-256`; `id_token_encrypted_response_enc` is `A128CBC-HS256` (the default), `A256CBC-HS512`, `A128GCM` or `A256GCM`. Access, refresh and logout tokens are not encrypted.
+- **The key** is an RSA key with `use` `enc` in the client's `jwks` or at its [`jwks_uri`](#keys-from-a-url). It only ever encrypts: an assertion or request object signed with it is refused. With inline keys a set without such a key is refused when the client is saved; with `jwks_uri` the token request answers 500 `server_error` when the keys can't be fetched or have none.
+- **Signed userinfo:** with `userinfo_signed_response_alg`, `/userinfo` answers `Content-Type: application/jwt`, a JWT signed with that algorithm (any [enabled algorithm](signing-keys.md#signing-algorithms) but HS256) holding the usual claims plus `iss` and `aud` (the client ID). Without it, userinfo is JSON.
+- **Settings** are in the configuration, the admin client form ("Userinfo response", "ID token encryption", "Content encryption"), [registration](#dynamic-client-registration) and the test API's client call.
+- **Faults:** `id_token_unencrypted` (a plain signed ID token although encryption is set), `id_token_wrong_key` (encrypted to another key under the client's `kid`), `userinfo_unsigned` (JSON although a JWT is set) and `userinfo_bad_signature`; see [Faults](faults.md#faults-and-what-your-app-must-do).
+
+Discovery lists `userinfo_signing_alg_values_supported`, `id_token_encryption_alg_values_supported` and `id_token_encryption_enc_values_supported`. No emulated provider offers either feature, so their paths (Entra's tenant paths, Okta's, Google's and the others) issue plain ID tokens and JSON userinfo, and their discovery documents leave the three out.
+
 ## DPoP
 
 DPoP (RFC 9449) binds an access token to a key the client holds, so a stolen token is useless without the key. Clients that send a `DPoP` header get bound tokens; clients that don't see no change at all.
@@ -361,6 +380,7 @@ curl -s -X DELETE -H "Authorization: Bearer $RAT" http://localhost:8080/register
 - **Browser apps:** `allowed_origins` and `allow_any_origin`, checked like the [configuration settings](#browser-apps-cors) (400 `invalid_client_metadata` for a value that is not an origin, or `*` without `allow_any_origin`). Reads return them.
 - **CIBA:** `backchannel_token_delivery_mode` (`poll` or `ping`; `push` is refused), `backchannel_client_notification_endpoint` (required for `ping`), and `backchannel_user_code_parameter` (only `false`). With CIBA on, `grant_types` may list `urn:openid:params:grant-type:ciba` (not for a public client). `backchannel_authentication_request_signing_alg` is refused: signed CIBA requests are not supported. Reads return them. See [CIBA](#ciba).
 - **Keys:** `jwks` (inline public keys, checked like the `jwks` setting) or `jwks_uri` ([fetched](#keys-from-a-url); not both), `token_endpoint_auth_method` `private_key_jwt` (needs one of them; no secret is issued) or `client_secret_jwt` (a secret is issued, for [HS256 assertions](#secret-signed-assertions)), `require_signed_request_object`, `require_pushed_authorization_requests` and `dpop_bound_access_tokens` (see [DPoP](#dpop); `dpop_nonce` is not registration metadata and is ignored). Reads return them.
+- **Userinfo and ID token encryption:** `userinfo_signed_response_alg`, `id_token_encrypted_response_alg` and `id_token_encrypted_response_enc` (see [Encrypted ID tokens and signed userinfo](#encrypted-id-tokens-and-signed-userinfo)), checked like the configuration settings; reads return them when set, the content encryption with its default.
 - **Authorization response algorithm:** `authorization_signed_response_alg` for [JARM](#signed-authorization-responses-jarm), any enabled algorithm allowed for the profile but HS256; reads return it (RS256 when not given).
 - **ID token algorithm:** `id_token_signed_response_alg`, any enabled algorithm allowed for the profile (see [Signing algorithms](signing-keys.md#signing-algorithms)); reads return it. `HS256` needs a client with a secret (not `none` or `private_key_jwt`), and the issued secret is long enough for it.
 - **Not supported:** software statements, and per-client restrictions: `grant_types` is checked and echoed, but a client can use every grant, like any other client.

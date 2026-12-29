@@ -83,7 +83,7 @@ func VerifyDPoPProof(proof string) (DPoPProof, error) {
 	} else if err := json.Unmarshal(raw, &jwk); err != nil || jwk == nil {
 		return p, errors.New("the proof header member jwk must be a JSON object")
 	}
-	key, err := parseClientKey(jwk)
+	key, err := parseClientKey(jwk, false)
 	if err != nil {
 		return p, fmt.Errorf("jwk: %v", err)
 	}

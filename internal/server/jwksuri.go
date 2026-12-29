@@ -133,16 +133,35 @@ func (s *Server) refetchJWKS(c *store.Client, e *jwksEntry, now time.Time) {
 // verifyClientJWT verifies a JWT signed by the client with its inline keys
 // or the keys at its jwks_uri. The error is the description for the caller.
 func (s *Server) verifyClientJWT(c *store.Client, tok string) (map[string]any, string) {
+	var claims map[string]any
+	var err error
+	_, msg := s.clientKeys(c, func(ks jose.ClientKeys) bool {
+		_, claims, err = jose.VerifyClientJWT(tok, ks)
+		return !errors.Is(err, jose.ErrNoClientKey)
+	})
+	if msg != "" {
+		return nil, msg
+	}
+	if err != nil {
+		return nil, err.Error()
+	}
+	return claims, ""
+}
+
+// clientKeys gives the client's inline keys or the keys at its jwks_uri
+// (cached), and calls use with them. When use reports that the set lacks
+// the key it needs, a jwks_uri set is fetched again (at most every
+// jwksRefetch: the app may have rotated its keys) and use called once
+// more. The message is the description for the caller when there are no
+// usable keys.
+func (s *Server) clientKeys(c *store.Client, use func(jose.ClientKeys) bool) (jose.ClientKeys, string) {
 	if c.JWKSURI == "" {
 		ks, err := jose.ParseClientKeys(c.JWKS)
 		if err != nil {
-			return nil, "the client's key set is not usable: " + err.Error()
+			return ks, "the client's key set is not usable: " + err.Error()
 		}
-		_, claims, err := jose.VerifyClientJWT(tok, ks)
-		if err != nil {
-			return nil, err.Error()
-		}
-		return claims, ""
+		use(ks)
+		return ks, ""
 	}
 	e := s.jwks.entry(c.ID, c.JWKSURI)
 	e.mu.Lock()
@@ -153,19 +172,14 @@ func (s *Server) verifyClientJWT(c *store.Client, tok string) (map[string]any, s
 		s.refetchJWKS(c, e, now)
 	}
 	if !e.ok {
-		return nil, errJWKSFetch
+		return jose.ClientKeys{}, errJWKSFetch
 	}
-	_, claims, err := jose.VerifyClientJWT(tok, e.keys)
-	if errors.Is(err, jose.ErrNoClientKey) && refetchable() {
-		// The app may have rotated its keys.
+	if !use(e.keys) && refetchable() {
 		s.refetchJWKS(c, e, now)
 		if e.err != nil {
-			return nil, errJWKSFetch
+			return jose.ClientKeys{}, errJWKSFetch
 		}
-		_, claims, err = jose.VerifyClientJWT(tok, e.keys)
+		use(e.keys)
 	}
-	if err != nil {
-		return nil, err.Error()
-	}
-	return claims, ""
+	return e.keys, ""
 }

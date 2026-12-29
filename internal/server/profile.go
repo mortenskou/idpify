@@ -563,4 +563,8 @@ func (s *Server) providerDiscovery(doc map[string]any) {
 		doc["response_modes_supported"] = slices.DeleteFunc(slices.Clone(m), func(m string) bool { return slices.Contains(jarmModes, m) })
 	}
 	delete(doc, "authorization_signing_alg_values_supported")
+	// No emulated provider signs userinfo or encrypts ID tokens.
+	delete(doc, "userinfo_signing_alg_values_supported")
+	delete(doc, "id_token_encryption_alg_values_supported")
+	delete(doc, "id_token_encryption_enc_values_supported")
 }

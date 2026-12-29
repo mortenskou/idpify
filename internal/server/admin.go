@@ -56,6 +56,10 @@ var (
 		{faultJARMWrongIssuer, "JARM response with wrong issuer (iss)"},
 		{faultJARMBadSignature, "JARM response with invalid signature"},
 		{faultJARMAlgNone, "JARM response unsigned (alg none)"},
+		{faultIDTokenUnencrypted, "ID token not encrypted"},
+		{faultIDTokenWrongKey, "ID token encrypted to another key"},
+		{faultUserinfoUnsigned, "Userinfo as JSON, not signed"},
+		{faultUserinfoBadSig, "Userinfo JWT with invalid signature"},
 		{faultFrontchannelWrongIss, "Front-channel logout with wrong issuer (iss)"},
 		{faultFrontchannelWrongSid, "Front-channel logout with unknown session (sid)"},
 		{faultCIBAPingWrongToken, "CIBA ping with another bearer token"},
@@ -387,7 +391,10 @@ type clientForm struct {
 	// Algs are the algorithms of the access token select, IDAlgs those of
 	// the ID token select (which may add HS256).
 	Algs, IDAlgs []option
-	TryURL       string
+	// UserinfoAlgs, EncAlgs and EncEncs are the userinfo and ID token
+	// encryption selects, each starting with its empty choice.
+	UserinfoAlgs, EncAlgs, EncEncs []option
+	TryURL                         string
 	// Type is the client type select's value, ClientTypes its options;
 	// JWKS is the public keys field.
 	Type, JWKS  string
@@ -439,6 +446,12 @@ var algLabels = map[string]string{
 func (s *Server) algOptions() []option   { return algOptionsOf(s.cfg.ClientAlgorithms()) }
 func (s *Server) idAlgOptions() []option { return algOptionsOf(s.cfg.IDTokenAlgorithms()) }
 
+// The ID token encryption selects.
+var (
+	encAlgOptions = []option{{"", "Not encrypted"}, {jose.JWERSAOAEP, "RSA-OAEP"}, {jose.JWERSAOAEP256, "RSA-OAEP-256"}}
+	encEncOptions = []option{{"", "A128CBC-HS256 (default)"}, {jose.EncA256CBCHS512, "A256CBC-HS512"}, {jose.EncA128GCM, "A128GCM"}, {jose.EncA256GCM, "A256GCM"}}
+)
+
 func algOptionsOf(algs []string) []option {
 	var out []option
 	for _, a := range algs {
@@ -465,6 +478,9 @@ func upperFirst(msg string) string {
 func (s *Server) newClientForm(c *store.Client, isNew bool) clientForm {
 	f := clientForm{C: c, IsNew: isNew, MFAOptions: mfaOptions, Faults: append(slices.Clone(oidcFaults), s.prof.faults...),
 		Type: clientType(c), ClientTypes: clientTypes, Algs: s.algOptions(), IDAlgs: s.idAlgOptions(),
+		UserinfoAlgs:  append([]option{{"", "JSON (not signed)"}}, s.algOptions()...),
+		EncAlgs:       encAlgOptions,
+		EncEncs:       encEncOptions,
 		DeliveryModes: deliveryModes}
 	// A stored fault of another profile (saved before a profile switch)
 	// stays selected, with a warning that it does nothing here.
@@ -540,10 +556,16 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		IDTokenAlg:                            normalizeAlg(form.Get("id_token_signed_response_alg")),
 		AccessTokenAlg:                        normalizeAlg(form.Get("access_token_signed_response_alg")),
 		AuthorizationAlg:                      normalizeAlg(form.Get("authorization_signed_response_alg")),
+		UserinfoAlg:                           form.Get("userinfo_signed_response_alg"),
+		IDTokenEncAlg:                         form.Get("id_token_encrypted_response_alg"),
+		IDTokenEncEnc:                         form.Get("id_token_encrypted_response_enc"),
 		BackchannelClientNotificationEndpoint: strings.TrimSpace(form.Get("backchannel_client_notification_endpoint")),
 		AllowedOrigins:                        splitList(form.Get("allowed_origins")),
 		AllowAnyOrigin:                        form.Get("allow_any_origin") == "on",
 		EmptyGroups:                           form.Get("empty_groups") == "on",
+	}
+	if c.IDTokenEncAlg == "" {
+		c.IDTokenEncEnc = "" // the select keeps its value when encryption is off
 	}
 	mode := form.Get("backchannel_token_delivery_mode")
 	c.BackchannelTokenDeliveryMode = normalizeDeliveryMode(mode)
@@ -662,7 +684,7 @@ func (s *Server) checkClient(c *store.Client, typ, jwksText, mode, storedFault s
 			errMsg = "CIBA notification endpoint must be an absolute http or https URL without a fragment."
 		}
 	}
-	for _, a := range [][3]string{{"ID token algorithm", "id_token_signed_response_alg", c.IDTokenAlg}, {"Access token algorithm", "access_token_signed_response_alg", c.AccessTokenAlg}, {"Authorization response algorithm", "authorization_signed_response_alg", c.AuthorizationAlg}} {
+	for _, a := range [][3]string{{"ID token algorithm", "id_token_signed_response_alg", c.IDTokenAlg}, {"Access token algorithm", "access_token_signed_response_alg", c.AccessTokenAlg}, {"Authorization response algorithm", "authorization_signed_response_alg", c.AuthorizationAlg}, {"Userinfo algorithm", "userinfo_signed_response_alg", c.UserinfoAlg}} {
 		switch {
 		case !s.cfg.AlgorithmEnabled(a[2]):
 			errMsg = fmt.Sprintf("%s %s is not enabled. Choose one of %s, or enable it in signing.algorithms.", a[0], a[2], strings.Join(s.cfg.SigningAlgorithms(), ", "))
@@ -696,6 +718,14 @@ func (s *Server) checkClient(c *store.Client, typ, jwksText, mode, storedFault s
 		}
 	case c.AuthMethod == config.AuthPrivateKeyJWT:
 		errMsg = "A private key JWT client needs at least one public key. Paste its JWK set into Public keys, or enter the URL it is fetched from."
+	}
+	if errMsg == "" {
+		if err := config.CheckIDTokenEncryption(c.IDTokenEncAlg, c.IDTokenEncEnc, c.JWKS, c.JWKSURI); err != nil {
+			errMsg = "ID token encryption: " + err.Error() + "."
+			if strings.Contains(err.Error(), "encryption key") {
+				errMsg = `ID token encryption needs the client's encryption key. Add an RSA key with "use": "enc" to Public keys, or enter the URL its keys are fetched from.`
+			}
+		}
 	}
 	if len(c.RedirectURIs) == 0 {
 		errMsg = "At least one redirect URI is required."

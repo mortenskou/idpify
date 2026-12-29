@@ -389,6 +389,84 @@ def check_jarm(sdir):
                 report(f"{label}: alg none and an empty signature", h.get("alg") == "none" and tok.endswith("."))
 
 
+def jwe_decrypt(token, priv):
+    """Decrypt a compact JWE (RSA-OAEP / RSA-OAEP-256 with A128CBC-HS256,
+    A256CBC-HS512, A128GCM or A256GCM) as RFC 7516 and 7518 say, with
+    cryptography's primitives only. Returns the plaintext or None."""
+    from cryptography.hazmat.primitives import hmac as chmac, padding as spadding
+    parts = token.split(".")
+    if len(parts) != 5:
+        return None
+    h = json.loads(b64u(parts[0]))
+    oaep_hash = {"RSA-OAEP": hashes.SHA1(), "RSA-OAEP-256": hashes.SHA256()}[h["alg"]]
+    try:
+        cek = priv.decrypt(b64u(parts[1]), padding.OAEP(mgf=padding.MGF1(oaep_hash), algorithm=oaep_hash, label=None))
+    except ValueError:
+        return None
+    iv, ct, tag, aad = b64u(parts[2]), b64u(parts[3]), b64u(parts[4]), parts[0].encode()
+    enc = h["enc"]
+    try:
+        if enc in ("A128GCM", "A256GCM"):
+            assert len(cek) == {"A128GCM": 16, "A256GCM": 32}[enc] and len(iv) == 12
+            return AESGCM(cek).decrypt(iv, ct + tag, aad)
+        size, hsh = {"A128CBC-HS256": (32, hashes.SHA256()), "A256CBC-HS512": (64, hashes.SHA512())}[enc]
+        assert len(cek) == size and len(iv) == 16
+        mac_key, enc_key = cek[:size // 2], cek[size // 2:]
+        m = chmac.HMAC(mac_key, hsh)
+        m.update(aad + iv + ct + (len(aad) * 8).to_bytes(8, "big"))
+        if not hmac.compare_digest(m.finalize()[:size // 2], tag):
+            return None
+        d = Cipher(algorithms.AES(enc_key), modes.CBC(iv)).decryptor()
+        padded = d.update(ct) + d.finalize()
+        u = spadding.PKCS7(128).unpadder()
+        return u.update(padded) + u.finalize()
+    except Exception:
+        return None
+
+
+def check_jwe(jdir):
+    """Encrypted ID tokens (every alg and enc) decrypt with the client's
+    private key to an ID token that verifies with the published key; a
+    changed ciphertext or tag byte does not decrypt; the id_token_wrong_key
+    token does not decrypt; signed userinfo verifies with its published key."""
+    files = sorted(glob.glob(os.path.join(jdir, "*.json")))
+    names = [os.path.basename(f)[:-5] for f in files]
+    report("jwe: artifacts written", len([n for n in names if n not in ("userinfo", "wrong_key")]) == 8 and "userinfo" in names and "wrong_key" in names, str(names))
+    for f, name in zip(files, names):
+        a = json.load(open(f))
+        by_kid = {k["kid"]: k for k in a["jwks"]["keys"]}
+        if name == "userinfo":
+            h = jws_header(a["token"])
+            k = by_kid.get(h.get("kid"))
+            claims = json.loads(b64u(a["token"].split(".")[1]))
+            report("jwe: signed userinfo verifies with its published key",
+                   k is not None and h["alg"] == k["alg"] and jws_verifies(a["token"], h["alg"], jwk_public_key(k))
+                   and claims.get("aud") == a["aud"] and bool(claims.get("iss")) and bool(claims.get("sub")))
+            continue
+        priv = serialization.load_pem_private_key(a["key"].encode(), None)
+        tok = a["token"]
+        hdr = json.loads(b64u(tok.split(".")[0]))
+        inner = jwe_decrypt(tok, priv)
+        if name == "wrong_key":
+            report("jwe: id_token_wrong_key does not decrypt with the client's key", inner is None and hdr.get("cty") == "JWT")
+            continue
+        ok = inner is not None
+        if ok:
+            inner = inner.decode()
+            h = jws_header(inner)
+            k = by_kid.get(h.get("kid"))
+            claims = json.loads(b64u(inner.split(".")[1]))
+            ok = k is not None and jws_verifies(inner, h["alg"], jwk_public_key(k)) and claims.get("aud") == a["aud"]
+        report(f"jwe {hdr['alg']} {hdr['enc']}: decrypts to an ID token that verifies (cty {hdr.get('cty')})", ok and hdr.get("cty") == "JWT")
+        parts = tok.split(".")
+        for i, what in ((3, "ciphertext"), (4, "tag")):
+            b = bytearray(b64u(parts[i]))
+            b[len(b) // 2] ^= 1
+            p = list(parts)
+            p[i] = base64.urlsafe_b64encode(bytes(b)).rstrip(b"=").decode()
+            report(f"jwe {hdr['alg']} {hdr['enc']}: a changed {what} byte does not decrypt", jwe_decrypt(".".join(p), priv) is None)
+
+
 def check_jwt_server(sdir):
     """Tokens issued by the server with every algorithm enabled, and the
     algorithm fault tokens: each is checked the way an app's verifier sees it.
@@ -460,6 +538,7 @@ if __name__ == "__main__":
     check_jwt_algs(os.path.join(out, "jwt"))
     check_jwt_server(os.path.join(out, "jwt", "server"))
     check_jarm(os.path.join(out, "jwt", "server"))
+    check_jwe(os.path.join(out, "jwt", "jwe"))
     check_qr(os.path.join(out, "qr"))
     print(f"\n{'all checks passed' if failures == 0 else f'{failures} check(s) FAILED'}")
     sys.exit(1 if failures else 0)
