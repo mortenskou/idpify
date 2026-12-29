@@ -894,7 +894,7 @@ func TestAdminFormValuesLoad(t *testing.T) {
 		entries = append(entries, `{"client_id": "mfa-`+o.Value+`", "public": true, "mfa": `+quote(o.Value)+`}`)
 	}
 	for _, o := range oidcFaults {
-		entries = append(entries, `{"client_id": "fault-`+o.Value+`", "public": true, "fault": `+quote(o.Value)+`}`)
+		entries = append(entries, `{"client_id": "fault-`+o.Value+`", "client_secret": "s", "redirect_uris": ["https://app/cb"], "fault": `+quote(o.Value)+`}`)
 	}
 	var sps []string
 	n := 0

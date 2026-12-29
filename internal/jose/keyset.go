@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-// Pair is one algorithm's signing key and, after a rotation and until
-// retirement, the key it replaced (nil when there is none).
+// Pair is one algorithm's signing key and, after rotations and until
+// retirement, the keys it replaced, newest first.
 type Pair struct {
 	Current  *Signer
-	Previous *Signer
+	Previous []*Signer
 }
 
 // KeySet is the published keys: the RS256 pair in Current and Previous and
@@ -19,8 +19,8 @@ type Pair struct {
 // published; tokens are signed with the current key of their algorithm.
 type KeySet struct {
 	Current  *Signer
-	Previous *Signer // nil when there is none
-	// Others maps PS256 and ES256, when enabled, to their keys.
+	Previous []*Signer // newest first; none without a rotation
+	// Others maps the other enabled algorithms to their keys.
 	Others map[string]Pair
 }
 
@@ -45,18 +45,29 @@ func (ks KeySet) Enabled() []string {
 	return out
 }
 
-// Signers returns the published keys: the current keys in the order RS256,
-// PS256, ES256, then the previous keys in the same order.
+// Signers returns the published keys: the current keys in the order of
+// Algs, then the newest previous key of each algorithm in the same order,
+// then the next older ones, and so on.
 func (ks KeySet) Signers() []*Signer {
-	var cur, prev []*Signer
+	var out []*Signer
+	var pairs []Pair
 	for _, alg := range ks.Enabled() {
 		p, _ := ks.Pair(alg)
-		cur = append(cur, p.Current)
-		if p.Previous != nil {
-			prev = append(prev, p.Previous)
+		out = append(out, p.Current)
+		pairs = append(pairs, p)
+	}
+	for i := 0; ; i++ {
+		more := false
+		for _, p := range pairs {
+			if i < len(p.Previous) {
+				out = append(out, p.Previous[i])
+				more = true
+			}
+		}
+		if !more {
+			return out
 		}
 	}
-	return append(cur, prev...)
 }
 
 // Sign signs with the current RS256 key.

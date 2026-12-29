@@ -544,15 +544,15 @@ func TestHalfHash(t *testing.T) {
 		"":    {0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24},
 		"abc": {0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23},
 	} {
-		if got, want := HalfHash(in), base64.RawURLEncoding.EncodeToString(wantHex); got != want {
+		if got, want := HalfHash(RS256, in), base64.RawURLEncoding.EncodeToString(wantHex); got != want {
 			t.Errorf("HalfHash(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if got := HalfHash(""); got != "47DEQpj8HBSa-_TImW-5JA" {
+	if got := HalfHash(RS256, ""); got != "47DEQpj8HBSa-_TImW-5JA" {
 		t.Errorf("HalfHash(\"\") = %q", got)
 	}
 	// 128 bits -> 22 characters, no padding.
-	if got := HalfHash("some-access-token"); len(got) != 22 || strings.Contains(got, "=") {
+	if got := HalfHash(RS256, "some-access-token"); len(got) != 22 || strings.Contains(got, "=") {
 		t.Errorf("HalfHash length/padding: %q", got)
 	}
 }

@@ -2361,3 +2361,65 @@ Under the Auth0 profile an ID token MUST NOT be accepted as an access token, at 
 - **GIVEN** the Auth0 profile and a user whose custom claims include `jti` and `client_id`
 - **WHEN** the user's ID token is sent to `/userinfo`
 - **THEN** the response is 401, and the ID token has no `jti`
+
+### Requirement: Device authorization answers as the provider's
+With the device flow on, a device authorization at a profile's own path SHALL answer with the members its provider sends: Entra `verification_uri` and `message` without `verification_uri_complete`; Okta and Auth0 `verification_uri` and `verification_uri_complete` without `message`; Google `verification_url` alone. Each also has `device_code`, `user_code`, `expires_in` and `interval`. IdPify's own `/device_authorization` keeps all of its members under every profile.
+
+#### Scenario: Entra device code
+- **GIVEN** the Entra profile with tenant `T` and the device flow on
+- **WHEN** client `cli` posts `scope=openid` to `/T/oauth2/v2.0/devicecode`
+- **THEN** the answer is 200 with `device_code`, `user_code`, `verification_uri` `{issuer}/device`, `expires_in`, `interval` and a `message` naming the URI and the code, and no `verification_uri_complete`
+
+#### Scenario: Okta and Auth0 device codes
+- **GIVEN** the Okta profile, and then the Auth0 profile, with the device flow on
+- **WHEN** `cli` posts to `/oauth2/default/v1/device/authorize`, and to `/oauth/device/code`
+- **THEN** each answer has `verification_uri` and `verification_uri_complete` (the URI with `?user_code=`) and no `message`
+
+#### Scenario: Root path keeps every member
+- **GIVEN** the Entra profile with the device flow on
+- **WHEN** `cli` posts to `/device_authorization`
+- **THEN** the answer has `verification_uri`, `verification_uri_complete` and `message`
+
+### Requirement: Device polling answers as Entra's
+With the Entra profile, the device grant's refusals at the tenant token path SHALL be Entra's, in Entra's error body: 400 `authorization_pending` (AADSTS70016), also for polling too fast, as Entra has no `slow_down`; `authorization_declined` (AADSTS65004) after the user declines; `expired_token` (AADSTS70019); and `bad_verification_code` (AADSTS70018) for an unknown device code.
+
+#### Scenario: Entra polling
+- **GIVEN** the Entra profile with tenant `T`, the device flow on and a device code of `cli`
+- **WHEN** `cli` polls `/T/oauth2/v2.0/token` before the user answers, polls again at once, polls an unknown device code, and polls after the user declines
+- **THEN** the answers are 400 `authorization_pending` with `error_codes` `[70016]` twice, 400 `bad_verification_code` with `[70018]`, and 400 `authorization_declined` with `[65004]`, each with an `AADSTS` description
+
+#### Scenario: Entra expiry
+- **GIVEN** the Entra profile with tenant `T` and a device code of `cli`
+- **WHEN** the code's lifetime passes and `cli` polls `/T/oauth2/v2.0/token`
+- **THEN** the answer is 400 `expired_token` with `error_codes` `[70019]`
+
+### Requirement: Device polling answers as Google's, Auth0's and Okta's
+At the Google and Auth0 profiles' token paths, the device grant's refusals SHALL use their providers' statuses: Google 428 `authorization_pending`, 403 `slow_down` and 403 `access_denied`, with the descriptions `Precondition Required` and `Forbidden`; Auth0 403 `authorization_pending`, 429 `slow_down`, 403 `access_denied` and 403 `expired_token`, with Auth0's descriptions. Okta's SHALL be RFC 8628's with Okta's pending description. Root paths that are not a provider's keep IdPify's answers.
+
+#### Scenario: Google polling
+- **GIVEN** the Google profile with the device flow on and a device code of `tv`
+- **WHEN** `tv` polls `/token` before the user answers, polls again at once, and polls after the user denies
+- **THEN** the answers are 428 `authorization_pending` (`Precondition Required`), 403 `slow_down` (`Forbidden`) and 403 `access_denied` (`Forbidden`)
+
+#### Scenario: Auth0 polling
+- **GIVEN** the Auth0 profile with the device flow on and a device code of `cli`
+- **WHEN** `cli` polls `/oauth/token` before the user answers, polls again at once, polls after the user denies, and with another code polls after it expired and once more
+- **THEN** the answers are 403 `authorization_pending`, 429 `slow_down` naming the interval, 403 `access_denied`, 403 `expired_token`, and 400 `invalid_grant`
+
+#### Scenario: Okta polling and root paths
+- **GIVEN** the Okta profile, and then the Entra profile, each with the device flow on and a device code of `cli`
+- **WHEN** `cli` polls before the user answers at `/oauth2/default/v1/token`, and under Entra at `/token`
+- **THEN** both answers are 400 `authorization_pending`, the Okta one with `The device authorization is pending. Please try again later.`, and the root one in IdPify's body without `error_codes`
+
+### Requirement: Google device code path
+With the Google profile and the device flow on, the server SHALL serve `POST /device/code` as Google's device authorization endpoint, named by discovery's `device_authorization_endpoint`, and allow there only the scopes `openid`, `email` and `profile` (others: 400 `invalid_scope`). Every device grant under the profile SHALL return a refresh token. Without the device flow `/device/code` MUST be 404, and IdPify's `/device` pages MUST work as before.
+
+#### Scenario: Google device flow
+- **GIVEN** the Google profile with the device flow on and a confidential client `tv`
+- **WHEN** `tv` posts `scope=openid email` to `/device/code`, `alice` approves the code at `/device`, and `tv` polls `/token` with its secret
+- **THEN** the device answer is 200 with `verification_url` `{issuer}/device` and no `verification_uri`, and the token answer has an `access_token`, an `id_token` and a `refresh_token` without `offline_access` in the scope
+
+#### Scenario: Google scopes and discovery
+- **GIVEN** the Google profile with the device flow on, and then off
+- **WHEN** `tv` posts `scope=openid https://www.googleapis.com/auth/calendar` to `/device/code`, and root discovery is read
+- **THEN** the answer is 400 `invalid_scope`, discovery's `device_authorization_endpoint` is `{issuer}/device/code`, and with the flow off `/device/code` is 404 and discovery has no `device_authorization_endpoint`

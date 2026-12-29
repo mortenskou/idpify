@@ -33,13 +33,14 @@
     <dl class="app-kv">{{range index .D "AlgKeys"}}
       <dt>Algorithm</dt><dd><span class="ma-badge">{{.Alg}}</span></dd>
       <dt>Current key ID</dt><dd class="app-inline"><code>{{.Current}}</code>{{template "copy" .Current}}</dd>
-      <dt>Previous key ID</dt><dd>{{if .Previous}}<span class="app-inline"><code>{{.Previous}}</code>{{template "copy" .Previous}}</span>{{else}}<span class="app-muted">None</span>{{end}}</dd>
+      <dt>Previous key ID</dt><dd>{{if .Previous}}<span class="app-inline"><code>{{.Previous}}</code>{{template "copy" .Previous}}</span>{{else}}<span class="app-muted">None</span>{{end}}</dd>{{if .Older}}
+      <dt>Older key IDs</dt><dd>{{range .Older}}<span class="app-inline"><code>{{.}}</code>{{template "copy" .}}</span>{{end}}</dd>{{end}}
     {{end}}{{with index .D "Rotation"}}
       <dt>Schedule</dt><dd>Every {{.Every}}</dd>
       <dt>Next rotation</dt><dd>{{fmtTime .Next}}</dd>
       <dt>Previous keys retire</dt><dd>{{if .Retire.IsZero}}<span class="app-muted">None published</span>{{else}}{{fmtTime .Retire}}{{end}}</dd>
     {{end}}</dl>
-    <p class="app-small app-muted">Rotate to test how your apps pick up a new key: every algorithm gets one, and both keys stay published until you retire the previous ones.</p>
+    <p class="app-small app-muted">Rotate to test how your apps pick up a new key: every algorithm gets one, and the keys it replaces stay published until you retire them.</p>
   </div>
   <div class="ma-card-footer">
     {{with index .D "Keys"}}{{if .previous}}<form method="post" action="/admin/keys/retire" data-confirm="Retire the previous signing {{if gt (len (index $.D "AlgKeys")) 1}}keys{{else}}key{{end}}?" data-confirm-text="{{if gt (len (index $.D "AlgKeys")) 1}}They are{{else}}It is{{end}} removed from the JWKS and the SAML metadata. Tokens signed with {{if gt (len (index $.D "AlgKeys")) 1}}them{{else}}it{{end}} stop working." data-confirm-action="Retire key"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="ma-btn ma-btn--ghost ma-btn--sm">Retire previous key</button></form>{{end}}{{end}}
