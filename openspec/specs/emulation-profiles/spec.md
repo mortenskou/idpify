@@ -1853,7 +1853,7 @@ The configuration SHALL accept the optional settings `emulate.firebase.toolkit_c
 - **THEN** loading fails naming that setting
 
 ### Requirement: Identity Toolkit paths
-With the Firebase profile and a toolkit client, the server SHALL answer `POST` at `/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword`, `…/v1/accounts:lookup`, `…/v2/accounts/mfaSignIn:finalize` and `/securetoken.googleapis.com/v1/token`. Without the profile, or without a toolkit client, these paths MUST answer 404. A toolkit client deleted after loading MUST make them answer 400 `CONFIGURATION_NOT_FOUND`.
+With the Firebase profile and a toolkit client, the server SHALL answer `POST` at `/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword`, `…/v1/accounts:lookup`, `…/v1/accounts:signUp`, `…/v2/accounts/mfaSignIn:finalize` and `/securetoken.googleapis.com/v1/token`. Without the profile, or without a toolkit client, these paths MUST answer 404. A toolkit client deleted after loading MUST make them answer 400 `CONFIGURATION_NOT_FOUND`.
 
 #### Scenario: Paths without a toolkit client
 - **GIVEN** the Firebase profile with project `demo-idpify` and no `emulate.firebase.toolkit_client`, and a second server without an `emulate` block
@@ -2423,3 +2423,37 @@ With the Google profile and the device flow on, the server SHALL serve `POST /de
 - **GIVEN** the Google profile with the device flow on, and then off
 - **WHEN** `tv` posts `scope=openid https://www.googleapis.com/auth/calendar` to `/device/code`, and root discovery is read
 - **THEN** the answer is 400 `invalid_scope`, discovery's `device_authorization_endpoint` is `{issuer}/device/code`, and with the flow off `/device/code` is 404 and discovery has no `device_authorization_endpoint`
+
+### Requirement: Sign-up and enumeration protection settings
+The configuration SHALL accept `emulate.firebase.sign_up` (default `false`), which lets the toolkit create accounts, and `emulate.firebase.email_enumeration_protection` (default `true`, as in Firebase projects since 2023). With protection off, the sign-in path SHALL answer `EMAIL_NOT_FOUND` for an unknown email and `INVALID_PASSWORD` for a wrong password or a user without one, instead of `INVALID_LOGIN_CREDENTIALS`.
+
+#### Scenario: Defaults
+- **GIVEN** the Firebase profile with toolkit client `web` and neither setting
+- **WHEN** a sign-up is posted, and an unknown email is posted to the sign-in path
+- **THEN** they answer 400 with `error.message` `ADMIN_ONLY_OPERATION` and `INVALID_LOGIN_CREDENTIALS`
+
+#### Scenario: Sign-in errors without enumeration protection
+- **GIVEN** the Firebase profile with toolkit client `web` and `emulate.firebase.email_enumeration_protection` `false`
+- **WHEN** `alice`'s email is posted with a wrong password, an unknown email is posted, and a user without a password is posted with any password
+- **THEN** they answer 400 with `error.message` `INVALID_PASSWORD`, `EMAIL_NOT_FOUND` and `INVALID_PASSWORD`, and no `idToken`
+
+### Requirement: Sign-up with email and password
+With `sign_up` on, `accounts:signUp` SHALL create an enabled user from the JSON `email` (in lower case, also its username), `password` and optional `displayName`, its email not verified, provisioned like any new user, and answer 200 with `kind` `identitytoolkit#SignupNewUserResponse`, `idToken`, `refreshToken`, `expiresIn`, `localId` and `email`. The ID token SHALL be the sign-in's, with `amr` `["pwd"]`.
+
+#### Scenario: Sign-up
+- **GIVEN** the Firebase profile with toolkit client `web` and `sign_up` on
+- **WHEN** `{"email":"New@Example.com","password":"secret1","displayName":"New User","returnSecureToken":true}` is posted to the sign-up path, then that email and password to the sign-in path, and the sign-up's `idToken` to the lookup path
+- **THEN** the sign-up answers 200 with `email` `new@example.com`, a `localId`, a `refreshToken` and an `idToken` with `firebase.sign_in_provider` `password` and `email_verified` `false`; the sign-in answers 200 with the same `localId`; and the lookup returns `emailVerified` `false` and `displayName` `New User`
+
+### Requirement: Sign-up refusals
+A sign-up MUST be refused, creating nothing, with `ADMIN_ONLY_OPERATION` when `sign_up` is off or without email and password (an anonymous sign-up), `MISSING_PASSWORD`, `MISSING_EMAIL`, `INVALID_EMAIL`, `WEAK_PASSWORD : Password should be at least 6 characters`, `EMAIL_EXISTS` for any user's email in any case, `UNSUPPORTED_TENANT_OPERATION` with `tenantId`, and `OPERATION_NOT_ALLOWED` when the toolkit client requires a second factor.
+
+#### Scenario: Refused sign-ups
+- **GIVEN** the Firebase profile with toolkit client `web`, `sign_up` on, and `alice` with email `alice@example.com`
+- **WHEN** sign-ups are posted with `{}`, an email without a password, a password without an email, the email `not-an-email`, the password `12345`, the email `Alice@Example.com`, and a `tenantId`
+- **THEN** they answer 400 with `error.message` `ADMIN_ONLY_OPERATION`, `MISSING_PASSWORD`, `MISSING_EMAIL`, `INVALID_EMAIL`, `WEAK_PASSWORD : Password should be at least 6 characters`, `EMAIL_EXISTS` and `UNSUPPORTED_TENANT_OPERATION`, and no user is created
+
+#### Scenario: Sign-up with a second factor required
+- **GIVEN** the Firebase profile with toolkit client `web`, whose MFA policy is `required`, and `sign_up` on
+- **WHEN** a valid sign-up is posted
+- **THEN** the response is 400 with `error.message` starting with `OPERATION_NOT_ALLOWED` and no user is created

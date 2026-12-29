@@ -27,6 +27,7 @@ const (
 	toolkitSignInPath   = "/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword"
 	toolkitFinalizePath = "/identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:finalize"
 	toolkitLookupPath   = "/identitytoolkit.googleapis.com/v1/accounts:lookup"
+	toolkitSignUpPath   = "/identitytoolkit.googleapis.com/v1/accounts:signUp"
 	secureTokenPath     = "/securetoken.googleapis.com/v1/token"
 )
 
@@ -39,6 +40,7 @@ func (s *Server) toolkitRoutes() []route {
 	for path, h := range map[string]http.HandlerFunc{
 		toolkitSignInPath: s.handleToolkitSignIn, toolkitFinalizePath: s.handleToolkitFinalize,
 		toolkitLookupPath: s.handleToolkitLookup, secureTokenPath: s.handleSecureToken,
+		toolkitSignUpPath: s.handleToolkitSignUp,
 	} {
 		// The toolkit's own CORS policy (toolkitCORS), not an alias of
 		// the CORS table.
@@ -307,7 +309,16 @@ func (s *Server) handleToolkitSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !pwOK {
-		writeToolkitError(w, toolkitFail("INVALID_LOGIN_CREDENTIALS", ""))
+		// Without email enumeration protection, Firebase's older errors
+		// tell an unknown email from a wrong password.
+		code := "INVALID_LOGIN_CREDENTIALS"
+		if !s.cfg.Firebase().EnumerationProtection() {
+			code = "INVALID_PASSWORD"
+			if !ok {
+				code = "EMAIL_NOT_FOUND"
+			}
+		}
+		writeToolkitError(w, toolkitFail(code, ""))
 		return
 	}
 	if u.Disabled {
