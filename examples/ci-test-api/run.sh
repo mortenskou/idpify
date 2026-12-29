@@ -88,6 +88,18 @@ amr=$(printf '%s' "$idt" | jq -c .amr)
 [ "$(printf '%s' "$resp" | jq -r '.refresh_token // empty')" != "" ] || fail "no refresh token for offline_access"
 echo "bob via /test/token: acr=$acr amr=$amr, with a refresh token"
 
+# A browser test skips the sign-in form: a one-time link signs a browser
+# (here curl with a cookie jar) in as alice.
+link=$(curl -sf -H "$auth" -H "Content-Type: application/json" -d '{"amr": ["pwd"]}' \
+  "$IDP/test/users/alice/sign-in" | jq -r .url)
+code=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -c "$work/jar" "$link")
+[ "$code" = "303 $IDP/account" ] || fail "the link answered $code, want 303 to /account"
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$work/jar" "$IDP/account")
+[ "$code" = 200 ] || fail "/account answered $code, want 200 (signed in)"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$link")
+[ "$code" = 400 ] || fail "the used link answered $code, want 400"
+echo "browser sign-in link: alice signed in, the link works once"
+
 # The password grant: alice gets tokens, bob would need a second factor.
 token=$(curl -sf -u "app:$IDP_CLIENT_SECRET" -d grant_type=password \
   -d username=alice -d password=alice-pass -d scope="openid email" "$IDP/token" | jq -r .access_token)

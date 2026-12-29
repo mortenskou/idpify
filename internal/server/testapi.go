@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 )
 
@@ -23,6 +22,9 @@ func (s *Server) testAPIRoutes(mux *http.ServeMux) {
 	s.log.Warn("the test API is enabled: /test/ issues tokens for any user without a sign-in; use it only in test environments")
 	mux.HandleFunc("POST /test/reset", s.requireAPIKey(s.handleTestReset))
 	mux.HandleFunc("POST /test/token", s.requireAPIKey(s.handleTestToken))
+	mux.HandleFunc("POST /test/users/{username}/sign-in", s.requireAPIKey(s.handleTestSignInLink))
+	// The browser opens the link without the key: the token is the credential.
+	mux.HandleFunc("GET /test/sign-in/{token}", s.handleTestSignIn)
 	mux.HandleFunc("GET /test/clock", s.requireAPIKey(s.handleTestClockGet))
 	mux.HandleFunc("POST /test/clock", s.requireAPIKey(s.handleTestClockAdvance))
 	mux.HandleFunc("DELETE /test/clock", s.requireAPIKey(s.handleTestClockReset))
@@ -93,6 +95,7 @@ func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
 	s.dpopNonces.clear()
 	s.opaque.clear()
 	s.toolkitMFA.clear()
+	s.signInLinks.clear()
 	s.jwks.clear()
 	s.scimLog.clear()
 	s.startCycles()
@@ -135,15 +138,12 @@ func (s *Server) handleTestToken(w http.ResponseWriter, r *http.Request) {
 	if req.Scope == "" {
 		req.Scope = "openid"
 	}
-	if len(req.AMR) == 0 {
-		req.AMR = []string{"pwd"}
+	amr, msg := testAMR(req.AMR)
+	if msg != "" {
+		tokenError(w, oauthError{400, "invalid_request", msg})
+		return
 	}
-	for _, m := range req.AMR {
-		if !slices.Contains([]string{"pwd", "otp", "hwk", "user"}, m) {
-			tokenError(w, oauthError{400, "invalid_request", fmt.Sprintf("amr %q is not one of: pwd, otp, hwk, user", m)})
-			return
-		}
-	}
+	req.AMR = amr
 	if req.DPoPJKT != "" && !validJKT(req.DPoPJKT) {
 		tokenError(w, oauthError{400, "invalid_request", "dpop_jkt must be the base64url SHA-256 thumbprint (RFC 7638) of a DPoP key: 43 characters"})
 		return

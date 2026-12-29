@@ -986,3 +986,66 @@ With `tls.client_certificates`, the server SHALL ask every TLS client for a cert
 #### Scenario: CA file without client certificates
 - **WHEN** the configuration sets `tls.client_ca` without `tls.client_certificates`
 - **THEN** loading fails naming both settings
+
+### Requirement: Browser sign-in without the sign-in pages
+With the key, `POST /test/users/{username}/sign-in` and a JSON body with optional `amr` (from `pwd`, `otp`, `hwk`, `user`; default `["pwd"]`) and `return_to` (a local path; default `/account`) SHALL answer 200 with a one-time `url` and `expires_in` 60. Opening the URL in a browser, without the key, SHALL create a normal session for the user with those methods (adding `mfa` as the sign-in pages do), set the session cookie and redirect with 303 to `return_to`.
+
+#### Scenario: Sign-in link
+- **GIVEN** the test API is on
+- **WHEN** the test API is asked for a sign-in link for `alice` and a browser opens it
+- **THEN** the browser is redirected to `/account`, which shows `alice` signed in, and the session list has one session for `alice`
+
+#### Scenario: Link returns to the app's authorization request
+- **GIVEN** a sign-in link for `alice` with `return_to` set to an authorization request of client `web`
+- **WHEN** a browser opens the link and follows the redirects
+- **THEN** it arrives at `web`'s redirect URI with a code, without seeing the sign-in page, and the ID token for that code has `sub` of `alice`, `amr` `["pwd"]` and a `sid`
+
+#### Scenario: MFA link
+- **GIVEN** a sign-in link for `alice` with `amr` `["pwd","otp"]`, and client `web` with MFA required
+- **WHEN** a browser opens the link and then `web`'s authorization request
+- **THEN** no second-factor page is shown, and the ID token has `amr` `["pwd","otp","mfa"]` and `acr` `mfa`
+
+#### Scenario: Refused link requests
+- **WHEN** the test API is asked for a sign-in link for an unknown user, a disabled user, `amr` `["sms"]`, `return_to` `https://evil.test/`, `return_to` `//evil.test/`, a body that is not JSON, or without the key
+- **THEN** the responses are 404, 400, 400, 400, 400, 400 and 401, and no link is made
+
+### Requirement: A sign-in link works once and briefly
+A sign-in link SHALL work only once and only for 60 seconds on IdPify's clock. A used, unknown or expired link, and a link whose user was disabled or deleted meanwhile, MUST be answered with a 400 page that says to ask the test API for a new link, and MUST NOT set a session cookie. The answer MUST carry `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. `/test/reset` SHALL forget every unused link. Without `test_mode.api_key` the link path MUST answer 404.
+
+#### Scenario: Link used twice
+- **GIVEN** a sign-in link that one browser has opened
+- **WHEN** a second browser opens the same link
+- **THEN** the response is 400 and the second browser has no session
+
+#### Scenario: Expired link
+- **GIVEN** a sign-in link for `alice`
+- **WHEN** the test clock moves 61 seconds forward and a browser opens the link
+- **THEN** the response is 400 and the browser has no session
+
+#### Scenario: User disabled before the link is used
+- **GIVEN** a sign-in link for `alice`
+- **WHEN** `alice` is disabled through the test API and a browser opens the link
+- **THEN** the response is 400 and the browser has no session
+
+#### Scenario: Reset forgets links
+- **GIVEN** a sign-in link for `alice`
+- **WHEN** the test API resets and a browser opens the link
+- **THEN** the response is 400
+
+#### Scenario: Link path without the test API
+- **GIVEN** no `test_mode.api_key`
+- **WHEN** a browser opens `/test/sign-in/anything`
+- **THEN** the response is 404
+
+### Requirement: A link's session is a normal session
+A session made by a sign-in link SHALL behave as one made on the sign-in pages: its apps get `sid`, sign-out ends it and notifies apps, and revoking the user's sessions ends it.
+
+#### Scenario: Sign-out ends a link's session
+- **GIVEN** a browser signed in by a link that has signed in to client `web` with a back-channel logout URI
+- **WHEN** the browser signs out at `/logout`
+- **THEN** `web` receives a logout token with the session's `sid`, and `/account` asks the browser to sign in again
+
+#### Scenario: Revocation ends a link's session
+- **GIVEN** a browser signed in by a link for `alice`
+- **WHEN** the test API revokes `alice`'s sessions
+- **THEN** the answer counts one session, and `/account` asks the browser to sign in again
