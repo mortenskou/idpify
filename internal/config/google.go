@@ -37,6 +37,18 @@ type FirebaseSettings struct {
 	Issuer        string `json:"issuer"`
 	ToolkitClient string `json:"toolkit_client"`
 	APIKey        string `json:"api_key"`
+	// SignUp lets the toolkit's accounts:signUp create accounts.
+	SignUp bool `json:"sign_up"`
+	// EmailEnumerationProtection, on unless false, gives every failed
+	// toolkit sign-in INVALID_LOGIN_CREDENTIALS; read it with
+	// EnumerationProtection.
+	EmailEnumerationProtection *bool `json:"email_enumeration_protection"`
+}
+
+// EnumerationProtection says whether email enumeration protection is on:
+// unless the setting is false, as in Firebase projects since 2023.
+func (f *FirebaseSettings) EnumerationProtection() bool {
+	return f.EmailEnumerationProtection == nil || *f.EmailEnumerationProtection
 }
 
 // firebaseAPIKeyPattern is what an API key may hold: letters, digits, - and _.

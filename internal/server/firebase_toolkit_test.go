@@ -641,7 +641,7 @@ func TestFirebaseToolkitCORS(t *testing.T) {
 	// The other toolkit paths answer the same way.
 	rt, _ := out["refreshToken"].(string)
 	for path, body := range map[string]string{toolkitLookup: `{"idToken": "` + out["idToken"].(string) + `"}`,
-		secureToken: "grant_type=refresh_token&refresh_token=" + rt, toolkitFinalize: `{}`} {
+		secureToken: "grant_type=refresh_token&refresh_token=" + rt, toolkitFinalize: `{}`, toolkitSignUp: `{}`} {
 		if _, h, _ := e.toolkit(path, body, fromOrigin("https://app.test")); h.Get("Access-Control-Allow-Origin") != "https://app.test" {
 			t.Errorf("%s from the app's origin: %v", path, h)
 		}
