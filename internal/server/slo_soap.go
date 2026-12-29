@@ -50,7 +50,7 @@ func (s *Server) handleSAMLSLOSOAP(w http.ResponseWriter, r *http.Request) {
 	// from a provider without a certificate, is refused whatever
 	// require_signed_requests says.
 	if strings.TrimSpace(sp.Certificate) == "" {
-		s.log.Info("SOAP SLO: LogoutRequest refused: the service provider has no certificate to verify its signature", "sp", sp.EntityID)
+		s.log.InfoContext(r.Context(), "SOAP SLO: LogoutRequest refused: the service provider has no certificate to verify its signature", "sp", sp.EntityID)
 		s.soapAnswer(w, req.ID, saml.StatusRequester, saml.StatusRequestDenied)
 		return
 	}
@@ -64,11 +64,11 @@ func (s *Server) handleSAMLSLOSOAP(w http.ResponseWriter, r *http.Request) {
 	signed, err := xmlSigned(m.VerifySignature(cert))
 	switch {
 	case err != nil:
-		s.log.Info("SOAP SLO: LogoutRequest signature invalid", "sp", sp.EntityID, "err", err)
+		s.log.InfoContext(r.Context(), "SOAP SLO: LogoutRequest signature invalid", "sp", sp.EntityID, "err", err)
 		s.soapAnswer(w, req.ID, saml.StatusRequester, saml.StatusRequestDenied)
 		return
 	case !signed:
-		s.log.Info("SOAP SLO: unsigned LogoutRequest refused; the SOAP binding needs a signed request", "sp", sp.EntityID)
+		s.log.InfoContext(r.Context(), "SOAP SLO: unsigned LogoutRequest refused; the SOAP binding needs a signed request", "sp", sp.EntityID)
 		s.soapAnswer(w, req.ID, saml.StatusRequester, saml.StatusRequestDenied)
 		return
 	}
@@ -94,7 +94,7 @@ func (s *Server) handleSAMLSLOSOAP(w http.ResponseWriter, r *http.Request) {
 	partial := false
 	for _, k := range keys {
 		if sess, ok := s.sessions.take(k); ok {
-			s.log.Info("SOAP SLO: session ended by SP", "sp", sp.EntityID)
+			s.log.InfoContext(r.Context(), "SOAP SLO: session ended by SP", "sp", sp.EntityID)
 			if !s.propagateSOAPLogout(sess, sp.EntityID) {
 				partial = true
 			}
@@ -149,6 +149,7 @@ func (s *Server) soapAnswer(w http.ResponseWriter, inResponseTo, top, second str
 
 // soapFault answers with HTTP 500 and a SOAP 1.1 Fault.
 func (s *Server) soapFault(w http.ResponseWriter, code, msg string) {
+	noteRefusal(w, code, msg)
 	s.log.Info("SOAP SLO: fault", "code", code, "msg", msg)
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	w.WriteHeader(http.StatusInternalServerError)

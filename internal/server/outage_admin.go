@@ -107,7 +107,7 @@ func (s *Server) handleAdminOutageAdd(w http.ResponseWriter, r *http.Request, se
 		s.render(w, http.StatusBadRequest, "admin_outage", p)
 		return
 	}
-	s.log.Info("outage added", "id", id, "by", u.Username)
+	s.log.InfoContext(r.Context(), "outage added", "id", id, "by", u.Username)
 	redirectMsg(w, r, "/admin/outages", "outage-added")
 }
 

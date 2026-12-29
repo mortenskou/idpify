@@ -1049,3 +1049,87 @@ A session made by a sign-in link SHALL behave as one made on the sign-in pages: 
 - **GIVEN** a browser signed in by a link for `alice`
 - **WHEN** the test API revokes `alice`'s sessions
 - **THEN** the answer counts one session, and `/account` asks the browser to sign in again
+
+### Requirement: Log level and format
+The configuration's `log.level` (`debug`, `info`, `warn`, `error`; default `info`) and `log.format` (`text`, `json`; default `text`) SHALL set the log's level and format. The flags `-log-level` and `-log-format` and the environment variables `IDPIFY_LOG_LEVEL` and `IDPIFY_LOG_FORMAT` SHALL override the file, a flag winning over its variable. A value not accepted MUST stop startup with a message naming the setting, flag or variable and the accepted values.
+
+#### Scenario: Debug level from the file
+- **GIVEN** `log.level` `debug`
+- **WHEN** IdPify refuses a token request
+- **THEN** the log has a line at level DEBUG for it
+
+#### Scenario: JSON format
+- **GIVEN** `log.format` `json`
+- **WHEN** IdPify starts and answers a request
+- **THEN** every log line is one JSON object with `time`, `level` and `msg`
+
+#### Scenario: Variable and flag override the file
+- **GIVEN** `log.level` `info` in the file
+- **WHEN** IdPify starts with `IDPIFY_LOG_LEVEL=debug`, and again with `IDPIFY_LOG_LEVEL=debug` and `-log-level warn`
+- **THEN** the first run logs DEBUG lines, and the second logs no INFO or DEBUG lines
+
+#### Scenario: Refused log settings
+- **WHEN** IdPify starts with `log.level` `verbose`, with `-log-format xml`, or with `IDPIFY_LOG_LEVEL=loud`
+- **THEN** it exits with an error naming `log.level`, `-log-format` or `IDPIFY_LOG_LEVEL` respectively and the accepted values
+
+### Requirement: Every request has an ID
+Every response SHALL carry `X-Request-Id`. An incoming `X-Request-Id` of 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `.`, `_` and `-` SHALL be kept; any other value MUST be replaced by a new ID and MUST NOT appear in the log. Every log line written while handling the request SHALL carry it as `request_id`, and the error page SHALL show it.
+
+#### Scenario: Request ID in the answer and the log
+- **WHEN** a client calls discovery
+- **THEN** the answer has an `X-Request-Id`, and the request's log line has the same `request_id`
+
+#### Scenario: Incoming request ID kept
+- **WHEN** a client sends `X-Request-Id: ci-run-42.step_7`
+- **THEN** the answer's `X-Request-Id` and the log's `request_id` are `ci-run-42.step_7`
+
+#### Scenario: Unsafe incoming request ID replaced
+- **WHEN** a client sends an `X-Request-Id` of 65 characters, or one with a space and a quote
+- **THEN** the answer's `X-Request-Id` is another value, and the log does not contain the sent one
+
+#### Scenario: Error page shows the request ID
+- **WHEN** a browser gets the error page for an unknown client at `/authorize`
+- **THEN** the page shows the answer's `X-Request-Id`
+
+### Requirement: Refusals are explained at debug level
+At level `debug`, IdPify SHALL write one line for each request it refuses: an error answer, an error redirected to the app, an error page, a form shown again with an error, a SAML error response, or any other answer with status 400 or more. The line SHALL give the status, the error code and description when there is one, and the client when the request named one. Below `debug` no such line SHALL be written, and the answer MUST be the same at every level.
+
+#### Scenario: Token refusal explained
+- **GIVEN** `log.level` `debug`
+- **WHEN** client `web` redeems a code with a wrong PKCE verifier
+- **THEN** a DEBUG line has status 400, `error` `invalid_grant`, its description, `client_id` `web` and the answer's `request_id`
+
+#### Scenario: Error redirect explained
+- **GIVEN** `log.level` `debug`
+- **WHEN** a signed-in browser asks `/authorize` for a scope of an unknown API
+- **THEN** a DEBUG line has `error` `invalid_scope` and `client_id` `web`
+
+#### Scenario: Wrong password explained without the password
+- **GIVEN** `log.level` `debug`
+- **WHEN** a browser signs in with a wrong password
+- **THEN** a DEBUG line explains the refusal, and the log does not contain the password
+
+#### Scenario: No refusal lines at info
+- **GIVEN** `log.level` `info`
+- **WHEN** IdPify refuses a token request
+- **THEN** the log has no DEBUG line
+
+### Requirement: Secrets are never logged
+Client secrets, passwords, authorization codes, tokens and client assertions MUST NOT appear in the log at any level.
+
+#### Scenario: Secrets never logged
+- **GIVEN** `log.level` `debug`
+- **WHEN** a client sends a wrong secret, a password grant, a code, a refresh token and a client assertion, and calls userinfo with an access token
+- **THEN** none of those values appears in the log
+
+### Requirement: One log line per request
+With `log.requests` (default `true`) IdPify SHALL write one line at INFO per request, except for static assets, with the method, path, status, duration, `request_id` and, when the request named a client, `client_id`. The query string MUST NOT be logged. With `log.requests` `false` no such line SHALL be written.
+
+#### Scenario: Request line by default
+- **WHEN** client `web` uses the client credentials grant, and a browser calls `/authorize?client_id=web&state=secret-state`
+- **THEN** the log has a line for `POST /token` with status 200 and `client_id` `web`, and no line contains `secret-state`
+
+#### Scenario: Request lines switched off
+- **GIVEN** `log.requests` `false` and `log.level` `debug`
+- **WHEN** IdPify answers a request and refuses another
+- **THEN** the log has no request line, and still has the refusal line

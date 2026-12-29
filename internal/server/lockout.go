@@ -200,6 +200,6 @@ func (s *Server) handleAdminUserUnlock(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	s.lockout.unlock(id)
-	s.log.Info("account unlocked", "user", id, "by", admin.Username)
+	s.log.InfoContext(r.Context(), "account unlocked", "user", id, "by", admin.Username)
 	redirectMsg(w, r, "/admin/users/"+id, "unlocked")
 }

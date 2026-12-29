@@ -353,6 +353,9 @@ type authzError struct {
 // in, or reports the error.
 func (s *Server) authorizeWith(w http.ResponseWriter, r *http.Request, q url.Values) {
 	p, _, aerr := s.validateAuthorization(q, authzSource{provider: s.onProviderSurface(r), loopback: s.loopbackFor(r)})
+	if p != nil {
+		noteClient(r, p.ClientID)
+	}
 	if aerr != nil {
 		if aerr.page {
 			s.renderError(w, r, 400, aerr.title, aerr.desc)
@@ -751,6 +754,10 @@ func (s *Server) oidcRespond(w http.ResponseWriter, r *http.Request, p *Pending,
 		return
 	}
 	params["iss"] = s.oidcIssuer
+	noteClient(r, p.ClientID)
+	if params["error"] != "" {
+		noteRefusal(w, params["error"], params["error_description"])
+	}
 	if p.State != "" {
 		params["state"] = p.State
 	}

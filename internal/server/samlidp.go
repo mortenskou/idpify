@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"crypto/x509"
 	"encoding/base64"
 	"errors"
@@ -56,7 +57,7 @@ func (s *Server) relayStateOK(w http.ResponseWriter, r *http.Request, relay, tit
 		return false
 	}
 	if len(relay) > specRelayState {
-		s.log.Info("SAML: RelayState longer than the 80 bytes the bindings specification allows; accepted, as other identity providers do", "bytes", len(relay))
+		s.log.InfoContext(r.Context(), "SAML: RelayState longer than the 80 bytes the bindings specification allows; accepted, as other identity providers do", "bytes", len(relay))
 	}
 	return true
 }
@@ -288,6 +289,8 @@ func (s *Server) sendSAMLResponse(w http.ResponseWriter, r *http.Request, p *Pen
 }
 
 func (s *Server) samlError(w http.ResponseWriter, r *http.Request, p *Pending, top, second, msg string) {
+	noteClient(r, p.SPEntityID)
+	noteRefusal(w, cmp.Or(second, top), msg)
 	xmlStr := saml.BuildErrorResponse(s.samlIssuer, p.ACSURL, p.RequestID, top, second, msg, s.now())
 	s.postToSP(w, p.ACSURL, xmlStr, p.RelayState)
 }
@@ -317,11 +320,11 @@ func (s *Server) checkPOSTSignature(w http.ResponseWriter, r *http.Request, xmlD
 			return false
 		}
 	case err != nil:
-		s.log.Info("rejected signature", "sp", sp.EntityID, "message", what, "err", err)
+		s.log.InfoContext(r.Context(), "rejected signature", "sp", sp.EntityID, "message", what, "err", err)
 		s.renderError(w, r, 400, what+" signature invalid", err.Error())
 		return false
 	default:
-		s.log.Info("verified XML signature", "sp", sp.EntityID, "message", what)
+		s.log.InfoContext(r.Context(), "verified XML signature", "sp", sp.EntityID, "message", what)
 	}
 	return true
 }

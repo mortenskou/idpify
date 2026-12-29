@@ -204,7 +204,7 @@ func (s *Server) handleSAMLSLO(w http.ResponseWriter, r *http.Request) {
 			st.Done = append(st.Done, st.PendingSP)
 		} else {
 			st.Failed = append(st.Failed, st.PendingSP)
-			s.log.Info("SLO: SP did not confirm logout", "sp", st.PendingSP, "err", err)
+			s.log.InfoContext(r.Context(), "SLO: SP did not confirm logout", "sp", st.PendingSP, "err", err)
 		}
 		st.Pending, st.PendingSP = "", ""
 		s.continueLogout(w, r, st)
@@ -295,9 +295,9 @@ func (s *Server) handleSAMLSLO(w http.ResponseWriter, r *http.Request) {
 		done, failed := s.notifyLogout(sess)
 		st.Done, st.Failed = append(st.Done, done...), append(st.Failed, failed...)
 		st.setFrames(s.frontchannelFrames(sess))
-		s.log.Info("SLO: session ended by SP", "sp", sp.EntityID, "others", len(st.Remaining))
+		s.log.InfoContext(r.Context(), "SLO: session ended by SP", "sp", sp.EntityID, "others", len(st.Remaining))
 	} else {
-		s.log.Info("SLO: no matching session (already signed out)", "sp", sp.EntityID)
+		s.log.InfoContext(r.Context(), "SLO: no matching session (already signed out)", "sp", sp.EntityID)
 	}
 	s.continueLogout(w, r, st)
 }
@@ -389,7 +389,7 @@ func (s *Server) continueLogout(w http.ResponseWriter, r *http.Request, st *logo
 		if err != nil {
 			// Without a usable certificate the provider can't be told;
 			// report it as not confirmed and go on with the others.
-			s.log.Info("SLO: can't build the LogoutRequest", "sp", sp.EntityID, "err", err)
+			s.log.InfoContext(r.Context(), "SLO: can't build the LogoutRequest", "sp", sp.EntityID, "err", err)
 			st.Failed = append(st.Failed, sp.EntityID)
 			continue
 		}

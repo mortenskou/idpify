@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/subtle"
@@ -292,7 +293,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 		log.Warn(`entra.tenant_id is deprecated and will be removed in the next major version; use emulate.profile "entra" with emulate.entra.tenant_id`)
 	}
 	s := &Server{
-		cfg: cfg, store: st, keyDir: keyDir, algDir: dataDir, algConfigured: algConfigured, keyCN: u.Hostname(), log: log,
+		cfg: cfg, store: st, keyDir: keyDir, algDir: dataDir, algConfigured: algConfigured, keyCN: u.Hostname(), log: slog.New(contextHandler{log.Handler()}),
 		prof: prof, oidcIssuer: profileIssuer(prof, cfg), samlIssuer: cfg.Issuer,
 		rp:       webauthn.RP{ID: cfg.WebAuthn.RPID, Name: cfg.WebAuthn.RPName, Origins: cfg.WebAuthn.Origins},
 		sessions: newCache[*Session](), flows: newCache[*Flow](), pending: newCache[*Pending](),
@@ -597,7 +598,10 @@ func handleFavicon(w http.ResponseWriter, r *http.Request) {
 type statusWriter struct {
 	http.ResponseWriter
 	status int
+	log    *reqLog
 }
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *statusWriter) WriteHeader(code int) { w.status = code; w.ResponseWriter.WriteHeader(code) }
 
@@ -623,7 +627,10 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", basePolicy)
 		h.Set("X-Frame-Options", "DENY")
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-		sw := &statusWriter{ResponseWriter: w, status: 200}
+		rl := &reqLog{ID: newRequestID(r)}
+		h.Set(requestIDHeader, rl.ID)
+		r = r.WithContext(context.WithValue(r.Context(), reqLogKey{}, rl))
+		sw := &statusWriter{ResponseWriter: w, status: 200, log: rl}
 		defer func() {
 			if rec := recover(); rec != nil {
 				if rec == http.ErrAbortHandler {
@@ -631,11 +638,11 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 					// closes the connection without an answer.
 					panic(rec)
 				}
-				s.log.Error("panic", "err", rec, "path", r.URL.Path)
+				s.log.ErrorContext(r.Context(), "panic", "err", rec, "path", r.URL.Path)
 				http.Error(sw, "internal error", http.StatusInternalServerError)
 			}
 			if !strings.HasPrefix(r.URL.Path, "/static/") {
-				s.log.Info("http", "method", r.Method, "path", r.URL.Path, "status", sw.status, "dur", time.Since(start).Round(time.Millisecond))
+				s.logRequest(r, sw, time.Since(start).Round(time.Millisecond))
 			}
 		}()
 		next.ServeHTTP(sw, r)
@@ -815,6 +822,8 @@ type page struct {
 	ProvFailed []option
 	// ProvLabel introduces them: "Failed at" or "Held back at".
 	ProvLabel string
+	// RequestID is the answer's X-Request-Id, shown on the error page.
+	RequestID string
 }
 
 var funcs = template.FuncMap{
@@ -888,6 +897,10 @@ func (s *Server) render(w http.ResponseWriter, status int, name string, p page) 
 		return
 	}
 	p.Issuer, p.CIBA = s.cfg.Issuer, s.cfg.CIBA.Enabled
+	p.RequestID = w.Header().Get(requestIDHeader)
+	if p.Error != "" {
+		noteRefusal(w, "", p.Error)
+	}
 	if p.Session != nil {
 		p.CSRF = p.Session.CSRF
 	}
@@ -914,6 +927,9 @@ func (s *Server) renderError(w http.ResponseWriter, r *http.Request, status int,
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
+	if status >= 400 {
+		noteJSONRefusal(w, v)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)

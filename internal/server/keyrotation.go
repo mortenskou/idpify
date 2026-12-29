@@ -455,7 +455,7 @@ func loadPreviousKeyFile(dir, commonName string, current *rsa.PrivateKey, keyNam
 func (s *Server) handleAdminKeys(op func() (*keySnapshot, error), msg string) func(http.ResponseWriter, *http.Request, *Session, *store.User) {
 	return func(w http.ResponseWriter, r *http.Request, sess *Session, u *store.User) {
 		if _, err := op(); err != nil {
-			s.log.Error("signing key change failed", "err", err)
+			s.log.ErrorContext(r.Context(), "signing key change failed", "err", err)
 			s.renderError(w, r, http.StatusInternalServerError, "Could not save the signing keys",
 				"Nothing was changed. Check that the data directory is writable: "+err.Error())
 			return
@@ -656,7 +656,7 @@ func (s *Server) handleTestKeys(op func() (*keySnapshot, error)) http.HandlerFun
 	return func(w http.ResponseWriter, r *http.Request) {
 		snap, err := op()
 		if err != nil {
-			s.log.Error("signing key change failed", "err", err)
+			s.log.ErrorContext(r.Context(), "signing key change failed", "err", err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error", "error_description": "the keys could not be saved, nothing was changed: " + err.Error()})
 			return
 		}

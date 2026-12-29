@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -76,6 +77,8 @@ func runIn(env environment, args []string, stdout, stderr io.Writer, stop <-chan
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "config.json", "path to the JSON config file")
 	showVersion := fs.Bool("version", false, "print version and exit")
+	logLevel := fs.String("log-level", "", "log level: debug, info, warn or error (overrides IDPIFY_LOG_LEVEL and log.level)")
+	logFormat := fs.String("log-format", "", "log format: text or json (overrides IDPIFY_LOG_FORMAT and log.format)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -89,7 +92,33 @@ func runIn(env environment, args []string, stdout, stderr io.Writer, stop <-chan
 		return 0
 	}
 
-	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	for _, f := range []struct {
+		name, v  string
+		accepted []string
+	}{{"-log-level", *logLevel, config.LogLevels}, {"-log-format", *logFormat, config.LogFormats}} {
+		if err := config.CheckLogValue(f.name, f.v, f.accepted); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+	}
+	// A flag wins over its variable, which wins over the file.
+	ls := logSettings{level: *logLevel, format: *logFormat}
+	log := ls.logger(stderr)
+	for _, v := range []struct {
+		name     string
+		dst      *string
+		accepted []string
+	}{{"IDPIFY_LOG_LEVEL", &ls.level, config.LogLevels}, {"IDPIFY_LOG_FORMAT", &ls.format, config.LogFormats}} {
+		val, _ := env.lookupEnv(v.name)
+		if err := config.CheckLogValue(v.name, val, v.accepted); err != nil {
+			log.Error("config", "err", err)
+			return 1
+		}
+		if *v.dst == "" {
+			*v.dst = val
+		}
+	}
+	log = ls.logger(stderr)
 	given := false
 	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "config" })
 	cfg, source, err := loadConfig(env, *cfgPath, given, log)
@@ -97,6 +126,8 @@ func runIn(env environment, args []string, stdout, stderr io.Writer, stop <-chan
 		log.Error("config", "err", err)
 		return 1
 	}
+	ls.level, ls.format = cmp.Or(ls.level, cfg.Log.Level), cmp.Or(ls.format, cfg.Log.Format)
+	log = ls.logger(stderr)
 	srv, err := server.New(cfg, log)
 	if err != nil {
 		log.Error("startup", "err", err)
@@ -204,4 +235,17 @@ func loadConfig(env environment, path string, given bool, log *slog.Logger) (*co
 		return nil, "", fmt.Errorf("no configuration: %s not found; pass -config with a file or set %s to the JSON configuration", path, configEnv)
 	}
 	return cfg, path, err
+}
+
+// logSettings are the log's level and format, each "" for the default
+// (info, text).
+type logSettings struct{ level, format string }
+
+// logger is a logger writing to w with the settings.
+func (ls logSettings) logger(w io.Writer) *slog.Logger {
+	opts := &slog.HandlerOptions{Level: map[string]slog.Level{"debug": slog.LevelDebug, "warn": slog.LevelWarn, "error": slog.LevelError}[ls.level]}
+	if ls.format == "json" {
+		return slog.New(slog.NewJSONHandler(w, opts))
+	}
+	return slog.New(slog.NewTextHandler(w, opts))
 }

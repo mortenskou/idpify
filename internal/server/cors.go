@@ -119,6 +119,9 @@ type corsState struct {
 // "" when it does or the request has none; only the token endpoint
 // refuses such a request (corsRefuse).
 func (s *Server) corsClient(r *http.Request, c *store.Client) string {
+	if c != nil {
+		noteClient(r, c.ID)
+	}
 	if st, ok := r.Context().Value(corsKey{}).(*corsState); ok {
 		st.client = c
 	}
@@ -158,7 +161,7 @@ func (s *Server) corsDecide(h http.Header, r *http.Request, st *corsState) {
 	if st.client != nil {
 		id = st.client.ID
 	}
-	s.log.Info("cors origin not allowed", "origin", st.origin, "path", r.URL.Path, "client", id,
+	s.log.InfoContext(r.Context(), "cors origin not allowed", "origin", st.origin, "path", r.URL.Path, "client", id,
 		"hint", "add it to the client's redirect URIs or allowed_origins")
 }
 

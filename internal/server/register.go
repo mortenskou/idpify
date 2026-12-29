@@ -553,7 +553,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		s.log.Error("registering a client", "err", err)
+		s.log.ErrorContext(r.Context(), "registering a client", "err", err)
 		registrationError(w, http.StatusInternalServerError, "server_error", "the client could not be saved")
 		return
 	}
@@ -623,7 +623,7 @@ func (s *Server) handleRegistrationUpdate(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err != nil {
-		s.log.Error("updating a registered client", "client", c.ID, "err", err)
+		s.log.ErrorContext(r.Context(), "updating a registered client", "client", c.ID, "err", err)
 		registrationError(w, http.StatusInternalServerError, "server_error", "the client could not be saved")
 		return
 	}
@@ -632,7 +632,7 @@ func (s *Server) handleRegistrationUpdate(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleRegistrationDelete(w http.ResponseWriter, r *http.Request, c *store.Client) {
 	if err := s.store.DeleteClient(c.ID); err != nil {
-		s.log.Error("deleting a registered client", "client", c.ID, "err", err)
+		s.log.ErrorContext(r.Context(), "deleting a registered client", "client", c.ID, "err", err)
 		registrationError(w, http.StatusInternalServerError, "server_error", "the client could not be deleted")
 		return
 	}

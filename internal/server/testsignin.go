@@ -92,6 +92,6 @@ func (s *Server) handleTestSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	s.createSession(w, r, u.ID, s.now(), withMFA(l.AMR))
 	_, _ = s.store.UpdateUser(u.ID, func(x *store.User) error { x.LastLogin = s.now().UTC(); return nil })
-	s.log.Info("test API sign-in link used", "user", u.Username, "amr", strings.Join(l.AMR, " "))
+	s.log.InfoContext(r.Context(), "test API sign-in link used", "user", u.Username, "amr", strings.Join(l.AMR, " "))
 	http.Redirect(w, r, l.ReturnTo, http.StatusSeeOther)
 }
