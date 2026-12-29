@@ -35,7 +35,7 @@ Everything IdPify does at a glance, its endpoints, and the specifications it imp
 - [CORS](oidc.md#browser-apps-cors) for single-page apps on another origin: the token endpoint, userinfo, revocation, introspection, PAR, device authorization, discovery and the key set, checked per client
 - [Back-channel logout](oidc.md#back-channel-logout): signed logout tokens POSTed to apps when a session ends
 - [Front-channel logout](oidc.md#front-channel-logout): apps' logout pages loaded in hidden frames on the signed-out page, with `iss` and `sid`
-- Dynamic client registration and management (RFC 7591/7592), when enabled
+- Dynamic client registration and management (RFC 7591/7592), when enabled, with [software statements](oidc.md#software-statements) from trusted issuers
 - Consent page per client with a choice per scope, remembered per scope, with `prompt=consent`, `consent_required` and withdrawal on the account page
 - `prompt=none|login`, `max_age`, `acr_values=mfa`, `nonce`, the `iss` response parameter (RFC 9207)
 - ID tokens signed with RS256, or per client [PS256, ES256, RS384, RS512, ES384, EdDSA](signing-keys.md#signing-algorithms) or [HS256](signing-keys.md#hs256-id-tokens), with `amr` (`pwd`, `otp`, `hwk`, `user`, `mfa`), `acr` (`1fa`/`mfa`), `auth_time`, `sid`, `at_hash`, `c_hash`, groups and custom claims
@@ -118,7 +118,7 @@ IdPify implements these specifications, or the parts listed. It is not certified
 - [RFC 7636](https://rfc.dk/rfc7636): PKCE (`S256` and `plain`)
 - [RFC 7009](https://rfc.dk/rfc7009): Token revocation (`/revoke`)
 - [RFC 7662](https://rfc.dk/rfc7662): Token introspection (`/introspect`)
-- [RFC 7591](https://rfc.dk/rfc7591): Dynamic client registration (`/register`)
+- [RFC 7591](https://rfc.dk/rfc7591): Dynamic client registration (`/register`), with software statements
 - [RFC 7592](https://rfc.dk/rfc7592): Reading, updating and deleting registered clients
 - [RFC 8414](https://rfc.dk/rfc8414): Authorization server metadata (`/.well-known/oauth-authorization-server`)
 - [RFC 7515](https://rfc.dk/rfc7515): JSON Web Signature

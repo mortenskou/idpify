@@ -95,6 +95,7 @@ internal/server
   encryption.go              encrypted ID tokens (encryptIDToken, called by buildTokens) and signed userinfo (writeUserinfo), with their faults
   consent.go                 consent page, per-scope check, withdrawal helpers
   register.go                dynamic client registration (RFC 7591/7592), only with registration.enabled
+  softwarestatement.go       software statements in registration: trusted issuers' keys, metadata merged over the request's before parseMetadata checks it
   device.go                  device authorization grant (RFC 8628): codes, /device pages, polling; only with device_flow.enabled
   ciba.go                    CIBA (poll and ping): /bc-authorize, the account's Sign-in requests pages, the grant, pings, its test API; only with ciba.enabled
   poll.go                    pollState: the polling rules the device flow and CIBA share (slow_down, expiry, single use)
