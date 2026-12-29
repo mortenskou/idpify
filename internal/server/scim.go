@@ -60,6 +60,8 @@ const (
 	trigFullSync    = "full sync"
 	trigRestart     = "restart"
 	trigOnDemand    = "on demand"
+	trigCycle       = "cycle"
+	trigRetry       = "retry"
 )
 
 var (
@@ -155,6 +157,11 @@ type scimOutcome struct {
 	Target    string `json:"target"`
 	Succeeded int    `json:"succeeded"`
 	Failed    int    `json:"failed"`
+	// Held is set when the target is in quarantine and the change was
+	// held back.
+	Held bool `json:"held,omitempty"`
+	// denied is set when the app answered a request with 401.
+	denied bool
 }
 
 // scimRun is one trigger's work for one target, under the target's lock.
@@ -193,9 +200,25 @@ func (s *Server) provisionUser(trigger, userID string) []scimOutcome {
 		if t.Disabled {
 			continue
 		}
+		if s.inQuarantine(t.ID) {
+			// The next successful retry or sync catches up.
+			out = append(out, scimOutcome{Target: t.ID, Held: true})
+			continue
+		}
 		out = append(out, s.runTarget(t, trigger, func(r *scimRun) { r.reconcileUserAndGroups(userID) }))
 	}
 	return out
+}
+
+// heldTargets returns the IDs of the targets that held a change back.
+func heldTargets(out []scimOutcome) []string {
+	var ids []string
+	for _, o := range out {
+		if o.Held {
+			ids = append(ids, o.Target)
+		}
+	}
+	return ids
 }
 
 // failedTargets returns the IDs of the targets with a failed request.
@@ -256,10 +279,9 @@ func (s *Server) deprovisionOnDemand(target, username string) (scimOutcome, erro
 	}), nil
 }
 
-// syncTarget reconciles every user and group of a target: the users by
-// username, then recorded users no longer in IdPify, then every group in
-// use or recorded. Restart forgets the records first, so every user is
-// looked up again.
+// syncTarget is "Provision now" (a full sync) or, with restart, "Restart
+// provisioning", which forgets the records first, so every user is looked
+// up again.
 func (s *Server) syncTarget(target string, restart bool) (scimOutcome, error) {
 	t, err := s.enabledTarget(target)
 	if err != nil {
@@ -267,39 +289,47 @@ func (s *Server) syncTarget(target string, restart bool) (scimOutcome, error) {
 	}
 	trigger := trigFullSync
 	if restart {
+		// As Entra's restart, it takes the target out of quarantine; the
+		// sync is then judged like any other.
 		trigger = trigRestart
+		s.endQuarantine(t.ID)
 	}
-	return s.runTarget(t, trigger, func(r *scimRun) {
-		if restart {
-			if err := s.store.ForgetProvisioned(t.ID); err != nil {
-				s.log.Error("SCIM provisioning: forgetting the records failed", "target", t.ID, "err", err)
-				r.out.Failed++
-				return
-			}
-			r.rec = s.store.Provisioned(t.ID)
+	return s.fullSync(t, trigger, restart), nil
+}
+
+// fullSync reconciles every user and group of the target: the users by
+// username, then recorded users no longer in IdPify, then every group in
+// use or recorded. Restart forgets the records first.
+func (r *scimRun) fullSync(restart bool) {
+	if restart {
+		if err := r.s.store.ForgetProvisioned(r.t.ID); err != nil {
+			r.s.log.Error("SCIM provisioning: forgetting the records failed", "target", r.t.ID, "err", err)
+			r.out.Failed++
+			return
 		}
-		users := s.store.Users()
-		groups := map[string]bool{}
-		known := map[string]bool{}
-		for _, u := range users {
-			known[u.ID] = true
-			for _, g := range u.Groups {
-				groups[g] = true
-			}
-			r.reconcileUser(u.ID)
+		r.rec = r.s.store.Provisioned(r.t.ID)
+	}
+	users := r.s.store.Users()
+	groups := map[string]bool{}
+	known := map[string]bool{}
+	for _, u := range users {
+		known[u.ID] = true
+		for _, g := range u.Groups {
+			groups[g] = true
 		}
-		for _, id := range slices.Sorted(maps.Keys(r.rec.Users)) {
-			if !known[id] {
-				r.reconcileUser(id)
-			}
+		r.reconcileUser(u.ID)
+	}
+	for _, id := range slices.Sorted(maps.Keys(r.rec.Users)) {
+		if !known[id] {
+			r.reconcileUser(id)
 		}
-		for name := range r.rec.Groups {
-			groups[name] = true
-		}
-		for _, name := range slices.Sorted(maps.Keys(groups)) {
-			r.reconcileGroup(name, users)
-		}
-	}), nil
+	}
+	for name := range r.rec.Groups {
+		groups[name] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(groups)) {
+		r.reconcileGroup(name, users)
+	}
 }
 
 // deleteTarget deletes a target and its records, and forgets its log. The
@@ -372,6 +402,9 @@ func (r *scimRun) send(method, path string, q url.Values, body any, accept func(
 	res.Body.Close()
 	e.Status = res.StatusCode
 	e.Response = excerpt(data)
+	if res.StatusCode == http.StatusUnauthorized {
+		r.out.denied = true
+	}
 	if err != nil {
 		return fail("reading the answer: " + err.Error())
 	}
@@ -879,12 +912,41 @@ func (r *scimRun) setGroupRecord(name string, rec *store.ProvisionedGroup) {
 
 // reconcileGroup brings one group's members in line with IdPify: the
 // in-scope users that have the group and are provisioned. The group is
-// created (or found) only when it has members to add, and never deleted.
+// created (or found) only when it has members to add, and deleted when it
+// is gone: out of scope, or held by no IdPify user (as Entra deletes a
+// group that is deleted or leaves the scope).
 func (r *scimRun) reconcileGroup(name string, users []*store.User) {
+	if !r.t.ProvisionGroups {
+		return
+	}
+	if g := r.rec.Groups[name]; g != nil && (!r.groupInScope(name) || !heldBy(name, users)) {
+		r.deleteGroup(name, g)
+		return
+	}
 	if !r.groupInScope(name) {
 		return
 	}
 	r.reconcileGroupOnce(name, users, true)
+}
+
+// heldBy reports whether any of users has the group.
+func heldBy(name string, users []*store.User) bool {
+	return slices.ContainsFunc(users, func(u *store.User) bool { return slices.Contains(u.Groups, name) })
+}
+
+// deleteGroup deletes a gone group at the app and drops its record; a 404
+// means the app has already lost it. A refused delete keeps the record,
+// so a later sync tries again.
+func (r *scimRun) deleteGroup(name string, g *store.ProvisionedGroup) {
+	accept := func(status int, body []byte) error {
+		if status == http.StatusNotFound {
+			return nil
+		}
+		return accept2xx(status, body)
+	}
+	if _, _, ok := r.send(http.MethodDelete, groupPath(g.ID), nil, nil, accept); ok {
+		r.setGroupRecord(name, nil)
+	}
 }
 
 func (r *scimRun) reconcileGroupOnce(name string, users []*store.User, retry bool) {

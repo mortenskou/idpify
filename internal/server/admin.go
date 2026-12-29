@@ -84,7 +84,7 @@ var (
 )
 
 func (s *Server) adminPage(r *http.Request, sess *Session, u *store.User, section, title string, d any) page {
-	return page{Title: title, Section: section, User: u, Session: sess, Flash: flash(r), Warning: warning(r), D: d, ProvFailed: s.provisioningFailures(r)}
+	return page{Title: title, Section: section, User: u, Session: sess, Flash: flash(r), Warning: warning(r), D: d, ProvFailed: s.provisioningFailures(r), ProvLabel: provisioningLabel(r)}
 }
 
 // ---- dashboard ----
@@ -286,14 +286,18 @@ func (s *Server) handleAdminUserSave(w http.ResponseWriter, r *http.Request, ses
 
 // redirectProvisioned redirects after a user change with msg, or, when a
 // provisioning request for it failed, with a message saying the change was
-// saved and the IDs of the targets that failed.
+// saved and the IDs of the targets that failed; else, when a target in
+// quarantine held it back, with the IDs of those targets.
 func (s *Server) redirectProvisioned(w http.ResponseWriter, r *http.Request, path, msg string, out []scimOutcome) {
-	failed := failedTargets(out)
-	if len(failed) == 0 {
-		redirectMsg(w, r, path, msg)
+	if failed := failedTargets(out); len(failed) > 0 {
+		http.Redirect(w, r, path+"?"+url.Values{"msg": {"saved-provisioning-failed"}, "failed": {strings.Join(failed, ",")}}.Encode(), http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, path+"?"+url.Values{"msg": {"saved-provisioning-failed"}, "failed": {strings.Join(failed, ",")}}.Encode(), http.StatusSeeOther)
+	if held := heldTargets(out); len(held) > 0 {
+		http.Redirect(w, r, path+"?"+url.Values{"msg": {"saved-provisioning-held"}, "held": {strings.Join(held, ",")}}.Encode(), http.StatusSeeOther)
+		return
+	}
+	redirectMsg(w, r, path, msg)
 }
 
 func (s *Server) adminUserFormError(w http.ResponseWriter, r *http.Request, sess *Session, admin *store.User, id, msg string) {

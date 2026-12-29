@@ -24,9 +24,11 @@ type ProvisioningTarget struct {
 	Deprovision string `json:"deprovision,omitempty"`
 	PatchStyle  string `json:"patch_style,omitempty"`
 	// ExternalID is "mail_nickname" (also when empty) or "object_id".
-	ExternalID string    `json:"external_id,omitempty"`
-	Fault      string    `json:"fault,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
+	ExternalID string `json:"external_id,omitempty"`
+	Fault      string `json:"fault,omitempty"`
+	// CycleInterval schedules full syncs ("40m"); empty for none.
+	CycleInterval string    `json:"cycle_interval,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // Provisioned is what IdPify provisioned to one target: per IdPify user ID

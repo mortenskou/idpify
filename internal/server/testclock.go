@@ -67,6 +67,9 @@ func (s *Server) handleTestClockAdvance(w http.ResponseWriter, r *http.Request) 
 			break
 		}
 	}
+	// Provisioning cycles and retries that became due run before the
+	// answer, so a test sees them done.
+	s.cycleTick()
 	writeJSON(w, http.StatusOK, s.clockAnswer())
 }
 

@@ -57,6 +57,13 @@ type targetForm struct {
 	Log                   []scimLogEntry
 	Username              string
 	Recorded, RecordedGrp int
+	Status                provisioningStatus
+}
+
+// targetRow is a target on the list, with whether it is in quarantine.
+type targetRow struct {
+	*store.ProvisioningTarget
+	Quarantined bool
 }
 
 func (s *Server) newTargetForm(t *store.ProvisioningTarget, isNew bool) targetForm {
@@ -66,12 +73,17 @@ func (s *Server) newTargetForm(t *store.ProvisioningTarget, isNew bool) targetFo
 		f.Log = s.scimLog.read(t.ID, 0)
 		p := s.store.Provisioned(t.ID)
 		f.Recorded, f.RecordedGrp = len(p.Users), len(p.Groups)
+		f.Status = s.provisioningStatus(t)
 	}
 	return f
 }
 
 func (s *Server) handleAdminTargets(w http.ResponseWriter, r *http.Request, sess *Session, u *store.User) {
-	s.render(w, 200, "admin_targets", s.adminPage(r, sess, u, "provisioning", "Provisioning", s.store.Targets()))
+	var rows []targetRow
+	for _, t := range s.store.Targets() {
+		rows = append(rows, targetRow{t, s.provisioningStatus(t).Quarantine != nil})
+	}
+	s.render(w, 200, "admin_targets", s.adminPage(r, sess, u, "provisioning", "Provisioning", rows))
 }
 
 func (s *Server) handleAdminTargetForm(w http.ResponseWriter, r *http.Request, sess *Session, u *store.User) {
@@ -110,7 +122,7 @@ func (s *Server) handleAdminTargetSave(w http.ResponseWriter, r *http.Request, s
 		Disabled: form.Get("enabled") != "on", BaseURL: strings.TrimSpace(form.Get("base_url")),
 		ScopeGroups: splitList(form.Get("scope_groups")), ProvisionGroups: form.Get("provision_groups") == "on",
 		Deprovision: form.Get("deprovision"), PatchStyle: form.Get("patch_style"), Fault: form.Get("fault"),
-		ExternalID: form.Get("external_id"),
+		ExternalID: form.Get("external_id"), CycleInterval: strings.TrimSpace(form.Get("cycle_interval")),
 	}
 	if id != "" {
 		mu := s.targetLock(id)
@@ -143,6 +155,8 @@ func (s *Server) handleAdminTargetSave(w http.ResponseWriter, r *http.Request, s
 		errMsg = "External ID must be one of the listed choices."
 	case !optionValue(scimFaultOptions, t.Fault):
 		errMsg = "Fault injection must be one of the listed choices."
+	case config.CheckCycleInterval(t.CycleInterval) != nil:
+		errMsg = "Cycle interval (cycle_interval) must be a duration from 1m to 24h, such as 40m, or empty for no cycles."
 	}
 	t.BaseURL = strings.TrimRight(t.BaseURL, "/")
 	if errMsg == "" {
@@ -151,6 +165,8 @@ func (s *Server) handleAdminTargetSave(w http.ResponseWriter, r *http.Request, s
 			if errors.Is(err, store.ErrExists) {
 				errMsg = "A target with that ID already exists. Choose another ID."
 			}
+		} else {
+			s.scheduleTarget(t)
 		}
 	}
 	if errMsg != "" {
@@ -213,14 +229,28 @@ func (s *Server) handleAdminTargetRun(msg string) func(http.ResponseWriter, *htt
 	}
 }
 
+// provisioningLabel introduces the targets provisioningFailures lists.
+func provisioningLabel(r *http.Request) string {
+	if r.URL.Query().Get("msg") == "saved-provisioning-held" {
+		return "Held back at"
+	}
+	return "Failed at"
+}
+
 // provisioningFailures returns the targets named in a user page's failed
 // parameter that exist, so no text from the URL is shown.
 func (s *Server) provisioningFailures(r *http.Request) []option {
-	if r.URL.Query().Get("msg") != "saved-provisioning-failed" {
+	param := ""
+	switch r.URL.Query().Get("msg") {
+	case "saved-provisioning-failed":
+		param = "failed"
+	case "saved-provisioning-held":
+		param = "held"
+	default:
 		return nil
 	}
 	var out []option
-	for _, id := range strings.Split(r.URL.Query().Get("failed"), ",") {
+	for _, id := range strings.Split(r.URL.Query().Get(param), ",") {
 		if t, err := s.store.Target(id); err == nil {
 			out = append(out, option{t.ID, displayName(t.Name, t.ID)})
 		}

@@ -230,6 +230,41 @@ type ProvisioningSeed struct {
 	ExternalID string `json:"external_id"`
 	// Fault is "wrong_token" or "no_token".
 	Fault string `json:"fault"`
+	// CycleInterval schedules full syncs (a duration from 1m to 24h);
+	// empty for none.
+	CycleInterval string `json:"cycle_interval"`
+}
+
+// CycleEvery is the target's cycle interval, 0 for none. The value has
+// been checked when loading.
+func (p ProvisioningSeed) CycleEvery() time.Duration { return CycleDuration(p.CycleInterval) }
+
+// Bounds of a provisioning target's cycle_interval.
+const (
+	MinCycleInterval = time.Minute
+	MaxCycleInterval = 24 * time.Hour
+)
+
+// CheckCycleInterval checks a cycle_interval: empty, or a duration from
+// MinCycleInterval to MaxCycleInterval.
+func CheckCycleInterval(v string) error {
+	if v == "" {
+		return nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < MinCycleInterval || d > MaxCycleInterval {
+		return fmt.Errorf("cycle_interval %q must be a duration from 1m to 24h, such as \"40m\"", v)
+	}
+	return nil
+}
+
+// CycleDuration is a checked cycle_interval as a duration, 0 for none.
+func CycleDuration(v string) time.Duration {
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0
+	}
+	return d
 }
 
 // IsEnabled reports whether the target receives requests (true when
@@ -283,6 +318,9 @@ func (c *Config) checkProvisioning() error {
 			if err != nil {
 				return err
 			}
+		}
+		if err := CheckCycleInterval(p.CycleInterval); err != nil {
+			return fmt.Errorf("%s: %w", entry, err)
 		}
 		if p.Deprovision == "" {
 			p.Deprovision = DeprovisionDisable

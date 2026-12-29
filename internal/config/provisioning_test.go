@@ -2,7 +2,9 @@ package config
 
 import (
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 // SCIM provisioning targets (openspec change scim-provisioning).
@@ -64,5 +66,35 @@ func TestProvisioningTargetLoads(t *testing.T) {
 	c, err = Load(writeConfig(t, `{`+minimalAdmin+`, "provisioning": [{"id": "x", "base_url": "http://x.test/scim"}]}`))
 	if err != nil || !c.Provisioning[0].IsEnabled() || c.Provisioning[0].Deprovision != "disable" || c.Provisioning[0].PatchStyle != "standard" {
 		t.Fatalf("defaults: %+v %v", c, err)
+	}
+}
+
+// Spec: provisioning / Invalid cycle interval
+// The configuration's half; the admin form's is in internal/server.
+func TestProvisioningCycleInterval(t *testing.T) {
+	t.Parallel()
+	target := func(v string) string {
+		return `{` + minimalAdmin + `, "provisioning": [{"id": "app", "base_url": "http://app.test/scim/v2", "cycle_interval": ` + v + `}]}`
+	}
+	for _, v := range []string{`"30s"`, `"25h"`, `"soon"`, `"-40m"`} {
+		wantLoadErr(t, v, target(v), `"app"`, "cycle_interval")
+	}
+	// A number is refused by the JSON decoder, before the target check.
+	wantLoadErr(t, "a number", target(`40`), "cycle_interval")
+	for v, want := range map[string]time.Duration{`"1m"`: time.Minute, `"40m"`: 40 * time.Minute, `"24h"`: 24 * time.Hour, `""`: 0} {
+		c, err := Parse("test", []byte(target(v)))
+		if err != nil {
+			t.Errorf("%s: %v", v, err)
+			continue
+		}
+		if got := c.Provisioning[0].CycleEvery(); got != want {
+			t.Errorf("%s: CycleEvery %v, want %v", v, got, want)
+		}
+	}
+	if err := CheckCycleInterval("40m"); err != nil {
+		t.Errorf("CheckCycleInterval 40m: %v", err)
+	}
+	if err := CheckCycleInterval("59s"); err == nil || !strings.Contains(err.Error(), "cycle_interval") {
+		t.Errorf("CheckCycleInterval 59s: %v", err)
 	}
 }

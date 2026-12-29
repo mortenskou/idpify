@@ -137,7 +137,11 @@ type Server struct {
 	// the provisioning log, scimLocks a mutex per target (scim.go).
 	scimTimeout atomic.Int64
 	scimLog     *scimLog
-	scimLocks   sync.Map
+	// cycles is the provisioning schedule, cycleMu serialises its ticks
+	// (scim_cycles.go).
+	cycles    *cycleSchedule
+	cycleMu   sync.Mutex
+	scimLocks sync.Map
 
 	// sessionsPath is the sessions file, when sessions are persisted.
 	sessionsPath string
@@ -291,7 +295,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 		sessions: newCache[*Session](), flows: newCache[*Flow](), pending: newCache[*Pending](),
 		codes: newCache[*codeGrant](), refresh: newCache[*refreshGrant](), logouts: newCache[*logoutState](), signOuts: newCache[*signOutPick](),
 		devices: newCache[*deviceGrant](), userCodes: newCache[string](), ciba: newCache[*cibaRequest](), cibaIDs: newCache[string](), assertions: newCache[struct{}](), pushed: newCache[*pushedRequest](), dpopJTIs: newCache[struct{}](), dpopNonces: newCache[struct{}](), opaque: newCache[*opaqueGrant](), toolkitMFA: newCache[*toolkitPending](),
-		scimLog: newSCIMLog(), done: make(chan struct{}), stopping: make(chan struct{}),
+		scimLog: newSCIMLog(), cycles: newCycleSchedule(), done: make(chan struct{}), stopping: make(chan struct{}),
 	}
 	if f := prof.samlIssuer; f != nil {
 		s.samlIssuer = f(s)
@@ -343,6 +347,8 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	s.resetOutages()
 	s.resetRateLimits()
 	s.lockout.set(cfg.Lockout)
+	s.startCycles()
+	go s.cycleLoop()
 	go s.janitor()
 	if every, _ := cfg.KeyRotation(); every > 0 {
 		go s.rotationLoop()
@@ -804,6 +810,8 @@ type page struct {
 	// ProvFailed are the provisioning targets a user change failed at,
 	// shown with links to their logs.
 	ProvFailed []option
+	// ProvLabel introduces them: "Failed at" or "Held back at".
+	ProvLabel string
 }
 
 var funcs = template.FuncMap{

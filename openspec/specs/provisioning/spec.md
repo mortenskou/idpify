@@ -4,6 +4,7 @@
 Pushing users and groups to apps' SCIM 2.0 servers, and the admin pages for provisioning targets.
 
 ## Requirements
+
 ### Requirement: Provisioning targets are configured
 The configuration SHALL accept a top-level `provisioning` list of targets with `id`, `name`, `enabled` (`true` when left out), `base_url`, `token`, `scope_groups`, `provision_groups`, `deprovision` (`disable` default, or `delete`), `patch_style` (`standard` default, or `entra`) and `fault`. `id` MUST be unique and non-blank; `base_url` MUST be absolute `http` or `https` without query, fragment or user info. Otherwise loading fails naming the field.
 
@@ -166,7 +167,7 @@ A target with an empty `scope_groups` SHALL provision every user. A target with 
 - **THEN** the app receives a lookup and `POST` for `carol`, then a `PATCH` replacing `active` with `false`
 
 ### Requirement: Groups and memberships are provisioned when enabled
-With `provision_groups`, every group of an in-scope user (only the `scope_groups` when set) SHALL be looked up with `GET {base}/Groups?filter=displayName eq "<name>"&excludedAttributes=members` and created with `displayName` and `externalId` set to the name, then members added and removed with `PATCH`. Without it, no `/Groups` request MUST be sent. Groups MUST NOT be deleted.
+With `provision_groups`, every group of an in-scope user (only the `scope_groups` when set) SHALL be looked up with `GET {base}/Groups?filter=displayName eq "<name>"&excludedAttributes=members` and created with `displayName` and `externalId` set to the name, then members added and removed with `PATCH`. Without it, no `/Groups` request MUST be sent. A group is deleted only when it is gone (see "Gone groups are deleted").
 
 #### Scenario: Group created with its member
 - **GIVEN** a target with `provision_groups` and an app that has no group `admins`
@@ -174,7 +175,7 @@ With `provision_groups`, every group of an in-scope user (only the `scope_groups
 - **THEN** the app receives the user requests, then a group lookup, `POST /Groups` with `displayName` `admins` and no members, then a `PATCH` adding `alice`'s app-side ID to `members`
 
 #### Scenario: Member removed
-- **GIVEN** provisioned user `alice` in provisioned group `admins`
+- **GIVEN** provisioned users `alice` and `bob` in provisioned group `admins`
 - **WHEN** an administrator removes `alice` from `admins`
 - **THEN** the app receives a `PATCH` on that group removing her app-side ID, and the group is not deleted
 
@@ -197,7 +198,7 @@ With `patch_style` `standard`, operations SHALL follow RFC 7644: lower-case `op`
 - **THEN** the user `PATCH` has `{"op":"Replace","path":"userName","value":"alice2"}` and `{"op":"Replace","path":"active","value":"False"}`, and the group `PATCH` has `{"op":"Remove","path":"members","value":[{"value":"<id>"}]}`
 
 ### Requirement: Delivery is immediate, bounded and reported
-Requests for a change SHALL be sent, in order and for each target in turn, before the request that caused it is answered, serialised per target. Each MUST time out after 5 seconds, follow no redirect and not be retried; a failure leaves the change in IdPify saved. A 2xx answer counts as success, anything else as failure.
+Requests for a change SHALL be sent, in order and for each target in turn, before the request that caused it is answered, serialised per target, unless the target is in quarantine. Each MUST time out after 5 seconds, follow no redirect and not be retried on its own; only a target's cycles and quarantine retries send again. A failure leaves the change in IdPify saved. A 2xx answer counts as success, anything else as failure.
 
 #### Scenario: Done when the page returns
 - **GIVEN** target `app`
@@ -456,3 +457,129 @@ A user whose `manager` claim names the username of another user SHALL be sent wi
 - **GIVEN** provisioned `alice` whose `manager` `bob` was sent
 - **WHEN** an administrator removes her `manager` claim
 - **THEN** the app receives one `PATCH` that removes `manager`
+
+### Requirement: Targets can run scheduled cycles
+A target with `cycle_interval` (1 minute to 24 hours) SHALL run a full sync on its own each interval after the last full sync, or after start or the setting's change, logged with trigger `cycle`. Without the setting, or switched off, a target MUST NOT run cycles. Cycles SHALL follow the server clock, and `POST /test/clock` SHALL run every cycle that became due before it answers.
+
+#### Scenario: Cycle after the interval
+- **GIVEN** target `app` with `cycle_interval` `40m` and user `alice` configured but not yet in the app
+- **WHEN** the test clock is moved forward 40 minutes
+- **THEN** `alice` is in the app when the clock answer arrives, and the requests are logged with trigger `cycle`
+
+#### Scenario: No cycle before the interval
+- **GIVEN** the same target
+- **WHEN** the test clock is moved forward 39 minutes
+- **THEN** the app receives no request
+
+#### Scenario: Target without a cycle interval
+- **GIVEN** target `app` without `cycle_interval`
+- **WHEN** the test clock is moved forward 24 hours
+- **THEN** the app receives no request
+
+#### Scenario: Switched-off target runs no cycles
+- **GIVEN** target `app` with `cycle_interval` `40m`, switched off
+- **WHEN** the test clock is moved forward 40 minutes
+- **THEN** the app receives no request
+
+#### Scenario: Invalid cycle interval
+- **WHEN** the configuration gives a target `cycle_interval` `30s`, `25h` or `soon`, or an administrator saves one in the target form
+- **THEN** the server does not start and names `cycle_interval`, or the form answers 400 naming it and saves nothing
+
+### Requirement: Failing syncs put a target in quarantine
+A full sync of a target with a cycle interval SHALL put it in quarantine when the app answers any request with 401 (reason `EncounteredQuarantineException`) or more than 40% of its requests fail (reason `EncounteredEscrowProportionThreshold`), as Entra ID does. A sync that sends nothing, or a target without a cycle interval, MUST NOT be quarantined. Quarantine is kept in memory.
+
+#### Scenario: Credentials refused
+- **GIVEN** target `app` with `cycle_interval` `40m` whose SCIM server answers 401
+- **WHEN** a cycle runs
+- **THEN** the target is in quarantine with reason `EncounteredQuarantineException`, and no regular cycle runs 40 minutes later
+
+#### Scenario: Most requests fail
+- **GIVEN** target `app` with `cycle_interval` `40m` and a SCIM server that answers 500 to every `POST`
+- **WHEN** a cycle creates two users
+- **THEN** the target is in quarantine with reason `EncounteredEscrowProportionThreshold`
+
+#### Scenario: Few requests fail
+- **GIVEN** target `app` with `cycle_interval` `40m`, ten users to create, and a SCIM server that answers 500 to one `POST`
+- **WHEN** a cycle runs
+- **THEN** the target is not in quarantine and the next cycle runs 40 minutes later
+
+#### Scenario: No quarantine without cycles
+- **GIVEN** target `app` without `cycle_interval` whose SCIM server answers 401
+- **WHEN** an administrator clicks "Provision now"
+- **THEN** the target is not in quarantine and the next user change is sent to it
+
+### Requirement: Quarantine retries on Entra's schedule
+A quarantined target SHALL run no regular cycle; a retry, a full sync logged with trigger `retry`, SHALL run 6, 12 and 24 hours after the first failing sync and every 24 hours after that. A retry or full sync that does not fail, or Restart provisioning, SHALL end the quarantine; 28 days after the first failure the target SHALL be switched off. A restart of the server or `/test/reset` ends it too.
+
+#### Scenario: Retry times
+- **GIVEN** target `app` put in quarantine at time T by a failing cycle
+- **WHEN** the test clock moves to T+5h59m, T+6h, T+12h, T+24h and T+48h
+- **THEN** no request is sent at T+5h59m, and one full sync with trigger `retry` runs at each of the other times
+
+#### Scenario: Successful retry ends quarantine
+- **GIVEN** target `app` in quarantine whose SCIM server works again
+- **WHEN** the next retry runs
+- **THEN** the target is no longer in quarantine and regular cycles run again one interval later
+
+#### Scenario: Switched off after 28 days
+- **GIVEN** target `app` in quarantine since time T and still failing
+- **WHEN** the test clock moves to T+28 days
+- **THEN** the target is switched off, listed as "Switched off", and receives no further request
+
+#### Scenario: Restart ends quarantine
+- **GIVEN** target `app` in quarantine whose SCIM server works again
+- **WHEN** an administrator clicks "Restart provisioning"
+- **THEN** the target is no longer in quarantine and every user is looked up again
+
+#### Scenario: Failed retry keeps the schedule
+- **GIVEN** target `app` in quarantine since time T and still failing
+- **WHEN** the retry at T+6h fails
+- **THEN** the target stays in quarantine since T and the next retry runs at T+12h
+
+### Requirement: Changes are held back during quarantine
+While a target is in quarantine, a user change MUST NOT be sent to it: the next successful retry or sync catches up. The admin redirect SHALL carry `msg=saved-provisioning-held` naming the target, and the test API SHALL answer `"held": true` for it. Provisioning and deprovisioning on demand SHALL still be sent.
+
+#### Scenario: Change held back
+- **GIVEN** target `app` in quarantine
+- **WHEN** an administrator saves user `alice`, and the test API creates user `bob`
+- **THEN** the app receives no request, the admin redirect carries `msg=saved-provisioning-held` and the page names `app`, and the test API answer has `{"target": "app", "held": true}`
+
+#### Scenario: On demand during quarantine
+- **GIVEN** target `app` in quarantine
+- **WHEN** `alice` is provisioned on demand
+- **THEN** the app receives the requests about `alice`
+
+### Requirement: Gone groups are deleted
+With `provision_groups`, a recorded group that no IdPify user has, or that is out of the target's scope, SHALL be deleted at the app with `DELETE {base}/Groups/{id}` and its record dropped, at a user change and at a full sync; a 404 counts as deleted. A failed delete MUST keep the record, so a later sync tries again. Without `provision_groups` no group is deleted.
+
+#### Scenario: Last member leaves
+- **GIVEN** provisioned group `admins` whose only member is `alice`
+- **WHEN** an administrator removes `alice` from `admins`
+- **THEN** the app receives `DELETE /Groups/<id>` for `admins` and the group's record is gone
+
+#### Scenario: Group out of scope
+- **GIVEN** provisioned group `admins` and a target whose `scope_groups` is then changed to `staff`
+- **WHEN** the target is fully synchronised
+- **THEN** the app receives `DELETE /Groups/<id>` for `admins`
+
+#### Scenario: Group already gone at the app
+- **GIVEN** provisioned group `admins` that the app no longer has
+- **WHEN** its last member leaves it
+- **THEN** the app answers the `DELETE` with 404 and the group's record is gone
+
+#### Scenario: Delete refused
+- **GIVEN** provisioned group `admins` and an app that answers its `DELETE` with 500
+- **WHEN** its last member leaves it
+- **THEN** the group's record is kept and the next full sync sends the `DELETE` again
+
+### Requirement: Provisioning status is shown
+The target page SHALL show the cycle interval and the next cycle, and for a quarantined target an alert with the time it started, the reason and the next retry; the targets list SHALL mark it "Quarantined". `GET /test/provisioning/{target}` SHALL answer with `enabled`, `cycle_interval`, `next_cycle` and `quarantine` (`since`, `reason`, `next_retry`, or null); an unknown target MUST give 404.
+
+#### Scenario: Status of a quarantined target
+- **GIVEN** target `app` in quarantine with reason `EncounteredQuarantineException`
+- **WHEN** an administrator opens `/admin/provisioning` and the target page, and the test API asks `GET /test/provisioning/app`
+- **THEN** the list marks `app` "Quarantined", the page shows the reason and the next retry, and the answer has `quarantine.reason` `EncounteredQuarantineException` and `quarantine.next_retry` six hours after `quarantine.since`
+
+#### Scenario: Status of an unknown target
+- **WHEN** the test API asks `GET /test/provisioning/nope`
+- **THEN** the answer is 404
