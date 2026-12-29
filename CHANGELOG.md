@@ -19,6 +19,10 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 - **Device flow as each provider's:** with the device flow on, the device code paths of the Entra, Okta and Auth0 profiles answer with their provider's members (Entra's `message` without `verification_uri_complete`, Okta's and Auth0's `verification_uri_complete` without `message`), and polling refusals at their token paths use their provider's errors and statuses (Entra's `authorization_declined` and `bad_verification_code` with AADSTS codes, Auth0's 403 and 429, Okta's description). The Google profile gains Google's `/device/code` with `verification_url`, 428 and 403 polling answers, its scope limit and a refresh token for every device grant. IdPify's own `/device_authorization` is unchanged. See [The device flow at a provider's paths](https://idpify.net/docs/oidc#the-device-flow-at-a-providers-paths).
 - **`alg_hs256_secret` fault:** ID and access tokens signed HS256 with the client's own secret while the client is set to RS256, PS256 or ES256, to test that an app does not accept an HMAC token keyed with its secret. See [Algorithm faults](https://idpify.net/docs/signing-keys#algorithm-faults).
 
+### Fixed
+
+- **Custom claims on the admin user page:** the claims box showed `&`, `<` and `>` as `\u0026`, `\u003c` and `\u003e`; it now shows them as typed. The stored claims were never affected.
+
 ## [1.3.0] - 2026-12-18
 
 IdPify 1.3.0 adds scheduled key rotation, client keys from a URL, rate limits and account lockout, Entra's and Google's account picker, and test API calls that change clients and lockout between tests, so a pipeline can test how an app copes with each of these.
