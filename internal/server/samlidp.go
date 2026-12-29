@@ -281,7 +281,7 @@ func (s *Server) sendSAMLResponse(w http.ResponseWriter, r *http.Request, p *Pen
 }
 
 func (s *Server) samlError(w http.ResponseWriter, r *http.Request, p *Pending, top, second, msg string) {
-	xmlStr := saml.BuildErrorResponse(s.cfg.Issuer, p.ACSURL, p.RequestID, top, second, msg)
+	xmlStr := saml.BuildErrorResponse(s.cfg.Issuer, p.ACSURL, p.RequestID, top, second, msg, s.now())
 	s.postToSP(w, p.ACSURL, xmlStr, p.RelayState)
 }
 

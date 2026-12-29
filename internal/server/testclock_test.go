@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mortenskou/idpify/internal/config"
+	"github.com/mortenskou/idpify/internal/saml"
 	"github.com/mortenskou/idpify/internal/totp"
 )
 
@@ -216,6 +217,25 @@ func TestTestClockWrites(t *testing.T) {
 	}
 }
 
+func TestTestClockSAMLError(t *testing.T) {
+	t.Parallel()
+	e := newEnvCfg(t, withAPI)
+	e.advance("2h")
+	later := time.Now().Add(2*time.Hour - time.Minute)
+	b := e.browser()
+	_, body := b.follow(b.get(ssoURL(authnRequest("_p1", `IsPassive="true"`, ""), "")))
+	_, xml, _ := samlResponse(t, body)
+	m := regexp.MustCompile(`<samlp:Response [^>]*IssueInstant="([^"]+)"`).FindStringSubmatch(xml)
+	if m == nil || !strings.Contains(xml, saml.StatusNoPassive) {
+		t.Fatalf("no NoPassive response: %s", xml)
+	}
+	at, err := time.Parse(time.RFC3339, m[1])
+	// Spec: operation / SAML response at the moved time
+	if err != nil || at.Before(later) {
+		t.Fatalf("error response IssueInstant %s is not 2 hours ahead", m[1])
+	}
+}
+
 func TestTestClockTOTP(t *testing.T) {
 	t.Parallel()
 	e := newEnvCfg(t, withAPI)
@@ -258,9 +278,10 @@ func TestTestClockAppJWTs(t *testing.T) {
 	wantOAuthError(t, "expired assertion", st, out, 401, "invalid_client")
 }
 
-// TestNoWallClock keeps the server package on its clock: a time.Now,
-// time.Since or time.Until outside these places would ignore the test
-// clock. Each entry is a file and the line's text after trimming.
+// TestNoWallClock keeps the server and SAML packages on the server's
+// clock: a time.Now, time.Since or time.Until outside these places would
+// ignore the test clock. Each entry is a file and the line's text after
+// trimming.
 func TestNoWallClock(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]bool{
@@ -281,11 +302,21 @@ func TestNoWallClock(t *testing.T) {
 		// The base clock, and the default of a cache made outside New.
 		"testclock.go: return time.Now()": true,
 		"server.go: return time.Now()":    true,
+		// A response built without ResponseParams.Now (the server always
+		// sets it), and a service provider's own NotOnOrAfter.
+		"../saml/idp.go: now = time.Now()": true,
+		"../saml/logout.go: if t, err := time.Parse(time.RFC3339, r.NotOnOrAfter); err == nil && time.Now().After(t.Add(time.Minute)) {": true,
 	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The SAML builders write what the server gives them.
+	samlFiles, err := filepath.Glob("../saml/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = append(files, samlFiles...)
 	re := regexp.MustCompile(`time\.(Now|Since|Until)\(`)
 	var found []string
 	for _, f := range files {

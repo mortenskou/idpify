@@ -944,7 +944,7 @@ func TestBuildResponseFaults(t *testing.T) {
 
 // Spec: saml / Error response
 func TestBuildErrorResponse(t *testing.T) {
-	x := BuildErrorResponse("https://idp.test/metadata", "https://sp.test/acs", "_req9", StatusResponder, StatusNoPassive, "Cannot authenticate <passively> & quietly")
+	x := BuildErrorResponse("https://idp.test/metadata", "https://sp.test/acs", "_req9", StatusResponder, StatusNoPassive, "Cannot authenticate <passively> & quietly", time.Now())
 	r := parseResponse(t, x)
 	if r.Version != "2.0" || r.Destination != "https://sp.test/acs" || r.Issuer != "https://idp.test/metadata" {
 		t.Fatalf("attributes: %+v", r)
@@ -976,7 +976,7 @@ func TestBuildErrorResponse(t *testing.T) {
 	}
 
 	// No second-level code, no message, no InResponseTo.
-	x = BuildErrorResponse("idp", "https://sp.test/acs", "", StatusRequester, "", "")
+	x = BuildErrorResponse("idp", "https://sp.test/acs", "", StatusRequester, "", "", time.Now())
 	r = parseResponse(t, x)
 	if r.Status.Code.Value != StatusRequester || r.Status.Code.Sub != nil || r.Status.Message != nil || r.InResponseTo != nil {
 		t.Fatalf("minimal error response: %+v", r)
@@ -984,7 +984,7 @@ func TestBuildErrorResponse(t *testing.T) {
 	if strings.Contains(x, "InResponseTo") || strings.Contains(x, "StatusMessage") || strings.Count(x, "<samlp:StatusCode") != 1 {
 		t.Fatalf("unexpected optional content: %s", x)
 	}
-	if y := BuildErrorResponse("idp", "https://sp.test/acs", "", StatusRequester, "", ""); parseResponse(t, y).ID == r.ID {
+	if y := BuildErrorResponse("idp", "https://sp.test/acs", "", StatusRequester, "", "", time.Now()); parseResponse(t, y).ID == r.ID {
 		t.Fatal("ID reused")
 	}
 }
