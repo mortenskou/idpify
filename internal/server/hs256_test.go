@@ -539,7 +539,6 @@ func TestHS256NotAnAccessToken(t *testing.T) {
 	}
 }
 
-
 // cacheLen counts a cache's live entries.
 func cacheLen[T any](c *cache[T]) int {
 	n := 0
