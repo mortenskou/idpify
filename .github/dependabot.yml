@@ -1,4 +1,6 @@
-# Keeps the pinned action hashes, the Docker base image and the examples' Compose images current.
+# Keeps the pinned action hashes, the Docker base image, the examples' Compose
+# images and the pinned Python and npm packages of the examples and the
+# cross-check tool current.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -18,3 +20,25 @@ updates:
       interval: weekly
     ignore:
       - dependency-name: ghcr.io/mortenskou/idpify
+  # The hash-pinned Python packages of the cross-check tool and of the
+  # examples, and the examples' npm lockfiles. One pull request per folder
+  # and ecosystem.
+  - package-ecosystem: pip
+    directories:
+      - /tools/crosscheck
+      - /examples/*
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns:
+          - "*"
+  - package-ecosystem: npm
+    directories:
+      - /examples/*
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns:
+          - "*"

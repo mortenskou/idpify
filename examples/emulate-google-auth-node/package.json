@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "google-auth-library": "11.4.0"
+    "google-auth-library": "11.4.1"
   }
 }
