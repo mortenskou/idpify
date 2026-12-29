@@ -59,7 +59,7 @@ A tag with a `-alpha.N`, `-beta.N` or `-rc.N` suffix (`v1.0.0-rc.1`) is a pre-re
 main.go                      flags, configuration source (loadConfig), TLS (incl. self-signed), graceful shutdown, version
 Makefile                     optional shortcuts for the commands above; build uses the release build's flags and the version from git (TestMakefileBuildFlags, TestMakefileVersionFromGit); images builds the published platforms without pushing (TestMakefileImagesPlatforms)
 repo_test.go                 repository checks: module path, no dependencies, release files, documentation links
-examples_test.go             checks of examples/: documented and indexed, configs load (incl. IDPIFY_CONFIG blocks), scripts parse, pipeline files, one version, hygiene, pinned dependencies, README and docs/ links to examples; fixtures in testdata/examples/
+examples_test.go             checks of examples/: documented and indexed, configs load (incl. IDPIFY_CONFIG blocks), scripts parse, pipeline files, one version, hygiene, pinned dependencies, every Python example named in one Dependabot pip rule, README and docs/ links to examples; fixtures in testdata/examples/
 examples/                    usage examples, one folder each (README.md, config.json, example.env, run.sh with "# ci: run|syntax"); index in examples/README.md
 docs/                        user documentation, one page per topic, linked from README.md (the start page); packed into release archives
 tools/examples.sh            runs the examples one at a time (run, or syntax check for library examples); used by the examples CI job

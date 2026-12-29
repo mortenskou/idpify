@@ -1228,3 +1228,67 @@ func checkDocsExamples(name, page, dir string) []string {
 // A link from a page under docs/ into the examples folder, with its first
 // path element.
 var docsExampleLinkRE = regexp.MustCompile(`\]\(\.\./examples/([^/)#]+)[^)]*\)`)
+
+// dependabotDirs returns, per package ecosystem, the directories each of
+// its update rules in .github/dependabot.yml names (directory or
+// directories), one list per rule.
+func dependabotDirs(text string) map[string][][]string {
+	out := map[string][][]string{}
+	eco, inDirs := "", false
+	for _, l := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(stripComment(l))
+		switch {
+		case strings.HasPrefix(t, "- package-ecosystem:"):
+			eco = strings.TrimSpace(strings.TrimPrefix(t, "- package-ecosystem:"))
+			out[eco] = append(out[eco], nil)
+			inDirs = false
+		case eco == "":
+		case strings.HasPrefix(t, "directory:"):
+			r := out[eco]
+			r[len(r)-1] = append(r[len(r)-1], strings.TrimSpace(strings.TrimPrefix(t, "directory:")))
+			inDirs = false
+		case t == "directories:":
+			inDirs = true
+		case inDirs && strings.HasPrefix(t, "- "):
+			r := out[eco]
+			r[len(r)-1] = append(r[len(r)-1], strings.TrimSpace(strings.TrimPrefix(t, "- ")))
+		case t != "":
+			inDirs = false
+		}
+	}
+	return out
+}
+
+// Every example with pinned Python packages is named in exactly one of
+// Dependabot's pip rules, so a rule can hold an example's own ignore (the
+// Firebase example's httpx) without a glob hiding a forgotten example.
+func TestDependabotPipExamples(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile(".github/dependabot.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := map[string]int{}
+	for _, rule := range dependabotDirs(string(b))["pip"] {
+		for _, d := range rule {
+			count[d]++
+		}
+	}
+	reqs, _ := filepath.Glob(filepath.Join(examplesDir, "*", "requirements.txt"))
+	if len(reqs) == 0 {
+		t.Fatal("no example has a requirements.txt")
+	}
+	for _, r := range reqs {
+		dir := "/" + filepath.ToSlash(filepath.Dir(r))
+		if count[dir] != 1 {
+			t.Errorf("%s is named in %d pip rules of .github/dependabot.yml, want 1", dir, count[dir])
+		}
+	}
+	if count["/tools/crosscheck"] != 1 {
+		t.Errorf("/tools/crosscheck is named in %d pip rules, want 1", count["/tools/crosscheck"])
+	}
+	// The parser reads the other rules too.
+	if d := dependabotDirs(string(b)); len(d["npm"]) != 1 || !slices.Contains(d["npm"][0], "/examples/*") {
+		t.Errorf("npm rules read as %v", d["npm"])
+	}
+}
