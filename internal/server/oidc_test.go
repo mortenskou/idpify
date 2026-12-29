@@ -130,7 +130,7 @@ func TestDiscoveryAndJWKS(t *testing.T) {
 		}
 		// Spec: oidc / Capability flags
 		if d["authorization_response_iss_parameter_supported"] != true || d["request_parameter_supported"] != true ||
-			d["request_uri_parameter_supported"] != false {
+			d["request_uri_parameter_supported"] != true || d["require_request_uri_registration"] != true {
 			t.Fatalf("%s: capability flags %v", p, d)
 		}
 	}

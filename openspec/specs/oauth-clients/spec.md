@@ -907,3 +907,72 @@ A key with `use` `enc` in a client's key set SHALL be used only to encrypt to th
 - **GIVEN** client `api` whose `jwks` holds an RSA key `s1` with `use` `sig` and an RSA key `e1` with `use` `enc`
 - **WHEN** `api` sends an assertion signed with `e1`'s private key with `kid` `e1`, and one without a `kid`, and one signed with `s1`
 - **THEN** the first two are refused with `invalid_client` and the third authenticates
+
+### Requirement: Clients register request URIs
+A client SHALL be able to register request URIs (`request_uris`): in the configuration, on the admin form, through the test API and in dynamic registration, whose response returns them. Each MUST be an absolute `http` or `https` URL without user info; a fragment is allowed. Any other value MUST be refused: at startup, on the form, with 400 at the test API and with 400 `invalid_client_metadata` in registration.
+
+#### Scenario: Registered in each place
+- **GIVEN** registration is enabled
+- **WHEN** an administrator saves client `api` with request URI `https://app.test/req.jwt`, and an app registers with `request_uris` `["https://app.test/r#abc"]`
+- **THEN** both are stored, and the registration response has `request_uris` `["https://app.test/r#abc"]`
+
+#### Scenario: Invalid request URIs refused
+- **WHEN** a configuration file names request URI `ftp://app.test/r`, and an app registers with `request_uris` `["https://user@app.test/r"]`
+- **THEN** startup stops with an error naming the client, and registration answers 400 `invalid_client_metadata`
+
+### Requirement: A registered request_uri is fetched
+At IdPify's own authorization endpoint, a `request_uri` that equals one of the client's registered request URIs SHALL be fetched with GET, without its fragment, at every use. The answer's body SHALL be treated as a request object passed by value: verified, its parameters used alone, its redirect URI used when the outer parameters give none that is registered, and counted as a signed request object for a client that requires one.
+
+#### Scenario: Request object by reference
+- **GIVEN** client `api` with an RSA key and request URI `{app}/req.jwt`, where the app serves a request object signed by the key holding `response_type=code`, its redirect URI, `scope=openid` and `state=in`
+- **WHEN** a signed-in browser sends `/authorize?client_id=api&request_uri={app}/req.jwt&state=out`
+- **THEN** the browser is redirected with a `code` and `state=in`, and the app received one GET for `/req.jwt`
+
+#### Scenario: Fragment not fetched
+- **GIVEN** client `api` with request URI `{app}/req.jwt#v1`
+- **WHEN** a signed-in browser sends that `request_uri`
+- **THEN** the app receives a GET for `/req.jwt`, and the client receives a `code`
+
+#### Scenario: Redirect URI only inside a fetched object
+- **GIVEN** client `api` with two registered redirect URIs and a registered request URI whose object holds the second one
+- **WHEN** a signed-in browser sends only `client_id=api` and that `request_uri`
+- **THEN** the browser is redirected to the second redirect URI with a `code`
+
+#### Scenario: Required signed object by reference
+- **GIVEN** client `api` requiring signed request objects, with a registered request URI serving a valid object
+- **WHEN** a signed-in browser sends that `request_uri`
+- **THEN** the client receives a `code`
+
+### Requirement: An unregistered request_uri is not fetched
+A `request_uri` that the pushed authorization request endpoint did not issue and the client did not register MUST make the client receive `invalid_request_uri`, without a sign-in page, and MUST NOT be fetched.
+
+#### Scenario: Unregistered request_uri
+- **GIVEN** client `api` with request URI `{app}/req.jwt`
+- **WHEN** a browser sends `request_uri` `{app}/other.jwt`
+- **THEN** the client receives `error=invalid_request_uri` and the app receives no request
+
+### Requirement: A failed fetch is refused
+A registered `request_uri` whose fetch fails (a redirect, a status other than 200, an answer over 64 KiB, or no answer within the outbound timeout) MUST make the client receive `invalid_request_uri`, with one description for every failure and the reason in the log only. A fetched object that fails verification MUST make the client receive `invalid_request_object`. Neither shows a sign-in page.
+
+#### Scenario: Fetch failures
+- **GIVEN** client `api` with registered request URIs whose answers are a redirect, a 500, a body over 64 KiB and no answer within the outbound timeout
+- **WHEN** a browser sends each of them
+- **THEN** each time the client receives `error=invalid_request_uri` with the same description, and no sign-in page is shown
+
+#### Scenario: Fetched object refused
+- **GIVEN** client `api` with a registered request URI serving an object signed with another key
+- **WHEN** a browser sends that `request_uri`
+- **THEN** the client receives `error=invalid_request_object`
+
+### Requirement: Provider paths take only pushed request URIs
+At a profile's authorization paths, a `request_uri` that the pushed authorization request endpoint did not issue MUST be refused with `invalid_request_uri` and not fetched, registered or not, as the emulated providers do not fetch request objects. Their discovery documents SHALL keep `request_uri_parameter_supported` `false` and omit `require_request_uri_registration`.
+
+#### Scenario: Registered request_uri at a provider path
+- **GIVEN** the Entra profile with tenant `T`, and client `api` with a registered request URI
+- **WHEN** a browser sends it to `/T/oauth2/v2.0/authorize`
+- **THEN** the client receives `error=invalid_request_uri` and the app receives no request
+
+#### Scenario: Provider discovery unchanged
+- **GIVEN** the Entra profile with tenant `T`, and then the Google profile
+- **WHEN** a client reads `/T/v2.0/.well-known/openid-configuration`, and under Google the root discovery document
+- **THEN** each has `request_uri_parameter_supported` `false` and no `require_request_uri_registration`

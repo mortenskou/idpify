@@ -76,6 +76,7 @@ func registrationError(w http.ResponseWriter, status int, code, desc string) {
 type clientMetadata struct {
 	Name, AuthMethod             string
 	RedirectURIs, PostLogoutURIs []string
+	RequestURIs                  []string
 	GrantTypes, ResponseTypes    []string
 	BackchannelURI               string
 	BackchannelSessionRequired   bool
@@ -166,6 +167,12 @@ func parseMetadata(r *http.Request, algs, clientAlgs []string, ciba bool) (*clie
 		if !validRedirectURI(ru) {
 			return nil, badMetadata("post-logout redirect URI " + ru + " must be absolute and have no fragment")
 		}
+	}
+	if m.RequestURIs, _, err = list("request_uris"); err != nil {
+		return nil, err
+	}
+	if err := config.CheckRequestURIs(m.RequestURIs); err != nil {
+		return nil, badMetadata(err.Error())
 	}
 	if m.BackchannelURI, err = str("backchannel_logout_uri"); err != nil {
 		return nil, err
@@ -365,7 +372,7 @@ func (m *clientMetadata) switches() (idToken, accessToken bool) {
 // apply copies validated metadata onto a client. Switching to a public
 // client drops the secret; switching back creates a new one.
 func (m *clientMetadata) apply(c *store.Client) {
-	c.Name, c.RedirectURIs, c.PostLogoutRedirectURIs = m.Name, m.RedirectURIs, m.PostLogoutURIs
+	c.Name, c.RedirectURIs, c.PostLogoutRedirectURIs, c.RequestURIs = m.Name, m.RedirectURIs, m.PostLogoutURIs, m.RequestURIs
 	c.BackchannelLogoutURI, c.BackchannelLogoutSessionRequired = m.BackchannelURI, m.BackchannelSessionRequired
 	c.FrontchannelLogoutURI, c.FrontchannelLogoutSessionRequired = m.FrontchannelURI, m.FrontchannelSessionRequired
 	c.Public = m.AuthMethod == authNone
@@ -408,6 +415,9 @@ func (s *Server) registrationResponse(c *store.Client) map[string]any {
 	}
 	if len(c.PostLogoutRedirectURIs) > 0 {
 		out["post_logout_redirect_uris"] = c.PostLogoutRedirectURIs
+	}
+	if len(c.RequestURIs) > 0 {
+		out["request_uris"] = c.RequestURIs
 	}
 	if c.BackchannelLogoutURI != "" {
 		out["backchannel_logout_uri"] = c.BackchannelLogoutURI

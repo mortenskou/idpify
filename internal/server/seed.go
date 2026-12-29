@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -207,6 +208,7 @@ func (s *Server) seedClient(st *store.Store, cs config.ClientSeed, overwrite boo
 		BackchannelTokenDeliveryMode:          normalizeDeliveryMode(cs.BackchannelTokenDeliveryMode),
 		BackchannelClientNotificationEndpoint: cs.BackchannelClientNotificationEndpoint}
 	c.JWKSURI = cs.JWKSURI
+	c.RequestURIs = slices.Clone(cs.RequestURIs)
 	if len(cs.JWKS) > 0 {
 		ks, err := jose.ParseClientKeys(cs.JWKS)
 		if err != nil {

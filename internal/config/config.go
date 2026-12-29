@@ -354,6 +354,9 @@ type ClientSeed struct {
 	// JWKSURI is where the client's public keys are fetched from, instead
 	// of JWKS.
 	JWKSURI string `json:"jwks_uri,omitempty"`
+	// RequestURIs are the URLs the client's request objects may be fetched
+	// from (request_uri by reference).
+	RequestURIs []string `json:"request_uris,omitempty"`
 	// TokenEndpointAuthMethod is "private_key_jwt" for a client that
 	// authenticates with a signed assertion; empty means a secret (or none
 	// for a public client).
@@ -453,6 +456,9 @@ func checkClientKeys(cl *ClientSeed) error {
 		return fmt.Errorf("client %q: set either jwks or jwks_uri, not both", cl.ClientID)
 	case cl.JWKSURI != "" && !ValidJWKSURI(cl.JWKSURI):
 		return fmt.Errorf("client %q: jwks_uri %q must be an absolute http or https URL without user info or a fragment", cl.ClientID, cl.JWKSURI)
+	}
+	if err := CheckRequestURIs(cl.RequestURIs); err != nil {
+		return fmt.Errorf("client %q: %w", cl.ClientID, err)
 	}
 	switch cl.TokenEndpointAuthMethod {
 	case "":
@@ -887,6 +893,25 @@ func ValidJWKSURI(s string) bool {
 	u, err := url.Parse(s)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Opaque == "" && u.Host != "" && u.Hostname() != "" &&
 		u.User == nil && u.Fragment == "" && !strings.Contains(s, "#")
+}
+
+// ValidRequestURI is the rule for a client's registered request URI: an
+// absolute http or https URL with a host and without user info. A fragment
+// is allowed (OIDC Dynamic Client Registration); it is never fetched.
+func ValidRequestURI(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Opaque == "" && u.Host != "" && u.Hostname() != "" && u.User == nil
+}
+
+// CheckRequestURIs checks a client's request URIs (the configuration, the
+// admin form, the test API and registration).
+func CheckRequestURIs(uris []string) error {
+	for _, u := range uris {
+		if !ValidRequestURI(u) {
+			return fmt.Errorf("request_uris: %q must be an absolute http or https URL without user info", u)
+		}
+	}
+	return nil
 }
 
 // ValidFrontchannelLogoutURI is the rule for a client's front-channel
