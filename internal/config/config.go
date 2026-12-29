@@ -82,6 +82,12 @@ type Config struct {
 		// SelfSigned generates and persists a self-signed certificate for
 		// the issuer host (handy for WebAuthn on non-localhost hostnames).
 		SelfSigned bool `json:"self_signed"`
+		// ClientCertificates asks every TLS client for a certificate
+		// (optional for the client) for mutual TLS client authentication
+		// and certificate-bound tokens (RFC 8705); ClientCA is a PEM file
+		// of the CAs tls_client_auth certificates chain to.
+		ClientCertificates bool   `json:"client_certificates"`
+		ClientCA           string `json:"client_ca"`
 	} `json:"tls"`
 
 	Admin Admin `json:"admin"`
@@ -383,6 +389,17 @@ type ClientSeed struct {
 	// carry a nonce the server issued.
 	DPoPBoundAccessTokens bool `json:"dpop_bound_access_tokens"`
 	DPoPNonce             bool `json:"dpop_nonce"`
+	// The certificate a tls_client_auth client is matched by: exactly one
+	// of a subject DN and four kinds of subject alternative name (RFC
+	// 8705 section 2.1.2).
+	TLSClientAuthSubjectDN string `json:"tls_client_auth_subject_dn"`
+	TLSClientAuthSANDNS    string `json:"tls_client_auth_san_dns"`
+	TLSClientAuthSANURI    string `json:"tls_client_auth_san_uri"`
+	TLSClientAuthSANIP     string `json:"tls_client_auth_san_ip"`
+	TLSClientAuthSANEmail  string `json:"tls_client_auth_san_email"`
+	// TLSClientCertificateBoundAccessTokens binds the client's access
+	// tokens to its TLS certificate (RFC 8705 section 3).
+	TLSClientCertificateBoundAccessTokens bool `json:"tls_client_certificate_bound_access_tokens"`
 	// IDTokenAlg signs the client's ID tokens and logout tokens;
 	// AccessTokenAlg signs access tokens addressed to it (its own, or as
 	// an API). Empty means RS256; either must be an enabled algorithm.
@@ -509,6 +526,8 @@ func checkClientKeys(cl *ClientSeed) error {
 		case len(cl.JWKS) == 0 && cl.JWKSURI == "":
 			return fmt.Errorf("client %q: token_endpoint_auth_method private_key_jwt needs the client's public keys in jwks, or their URL in jwks_uri", cl.ClientID)
 		}
+	case AuthTLSClient, AuthSelfSignedTLSClient:
+		// CheckClientMTLS has the rules.
 	case AuthClientSecretJWT:
 		switch {
 		case cl.Public:
@@ -517,7 +536,7 @@ func checkClientKeys(cl *ClientSeed) error {
 			return fmt.Errorf("client %q: token_endpoint_auth_method client_secret_jwt needs a client_secret of at least %d characters, as HS256 needs a 256-bit key", cl.ClientID, MinSecretJWTLength)
 		}
 	default:
-		return fmt.Errorf("client %q: token_endpoint_auth_method %q is not supported; use private_key_jwt or client_secret_jwt, or leave it out for a client secret", cl.ClientID, cl.TokenEndpointAuthMethod)
+		return fmt.Errorf("client %q: token_endpoint_auth_method %q is not supported; use private_key_jwt, client_secret_jwt, tls_client_auth or self_signed_tls_client_auth, or leave it out for a client secret", cl.ClientID, cl.TokenEndpointAuthMethod)
 	}
 	return nil
 }
@@ -719,7 +738,10 @@ func (c *Config) applyDefaults() error {
 		if err := checkClientKeys(cl); err != nil {
 			return err
 		}
-		if !cl.Public && cl.ClientSecret == "" && cl.TokenEndpointAuthMethod != AuthPrivateKeyJWT {
+		if err := c.CheckClientMTLS(cl.MTLS()); err != nil {
+			return fmt.Errorf("client %q: %w", cl.ClientID, err)
+		}
+		if !cl.Public && cl.ClientSecret == "" && cl.TokenEndpointAuthMethod != AuthPrivateKeyJWT && !IsMTLSMethod(cl.TokenEndpointAuthMethod) {
 			return fmt.Errorf("client %q: client_secret required for confidential clients", cl.ClientID)
 		}
 		if !ValidBackchannelLogoutURI(cl.BackchannelLogoutURI) {
@@ -795,6 +817,9 @@ func (c *Config) applyDefaults() error {
 	}
 	if (c.Signing.Key == "") != (c.Signing.Certificate == "") {
 		return errors.New("signing.key and signing.certificate must be set together")
+	}
+	if err := c.checkTLS(); err != nil {
+		return err
 	}
 	if err := c.checkSigning(); err != nil {
 		return err

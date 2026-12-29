@@ -21,7 +21,7 @@ func (e *env) testAPICall(method, path, key, body string) (int, string) {
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := e.ts.Client().Do(req)
 	if err != nil {
 		e.t.Fatal(err)
 	}

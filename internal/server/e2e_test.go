@@ -64,8 +64,19 @@ func newEnvJSON(t *testing.T, extra string, mutate func(*config.Config)) *env {
 // newEnvLog is newEnvJSON with the server's logger.
 func newEnvLog(t *testing.T, extra string, mutate func(*config.Config), log *slog.Logger) *env {
 	t.Helper()
+	return newEnvServing(t, false, extra, mutate, log)
+}
+
+// newEnvServing is newEnvLog over HTTPS when secure is set: the issuer is
+// https, the test server has the server's TLS configuration (TLSConfig),
+// and the env's browsers trust its certificate.
+func newEnvServing(t *testing.T, secure bool, extra string, mutate func(*config.Config), log *slog.Logger) *env {
+	t.Helper()
 	ts := httptest.NewUnstartedServer(nil)
 	issuer := "http://" + ts.Listener.Addr().String()
+	if secure {
+		issuer = "https://" + ts.Listener.Addr().String()
+	}
 	raw := fmt.Sprintf(`{%s
 	  "issuer": %q, "in_memory": true,
 	  "admin": {"username": "admin", "password": "admin-pass", "email": "admin@x.test"},
@@ -97,7 +108,12 @@ func newEnvLog(t *testing.T, extra string, mutate func(*config.Config), log *slo
 	e := &env{t: t, srv: srv, ts: ts, cfgPath: path, mutate: mutate}
 	e.cur.Store(srv)
 	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { e.cur.Load().Handler().ServeHTTP(w, r) })
-	ts.Start()
+	if secure {
+		ts.TLS = TLSConfig(cfg)
+		ts.StartTLS()
+	} else {
+		ts.Start()
+	}
 	t.Cleanup(ts.Close)
 	t.Cleanup(func() { e.cur.Load().Close() })
 	return e
@@ -136,7 +152,11 @@ type browser struct {
 
 func (e *env) browser() *browser {
 	jar, _ := cookiejar.New(nil)
-	return &browser{e: e, c: &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	c := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if e.ts.TLS != nil {
+		c.Transport = e.ts.Client().Transport
+	}
+	return &browser{e: e, c: c}
 }
 
 func (b *browser) abs(u string) string {

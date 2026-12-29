@@ -9,11 +9,14 @@ package jose
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,9 +35,12 @@ var clientAlgList = "RS256, PS256, ES256, RS384, RS512, ES384 or EdDSA"
 // ClientKey is one public key of a client.
 type ClientKey struct {
 	KID, Use, Alg string
-	RSA           *rsa.PublicKey
-	EC            *ecdsa.PublicKey
-	Ed            ed25519.PublicKey
+	// X5C is the key's certificate chain as the JWK gives it (base64
+	// DER); its first certificate holds this key.
+	X5C []string
+	RSA *rsa.PublicKey
+	EC  *ecdsa.PublicKey
+	Ed  ed25519.PublicKey
 }
 
 // ClientKeys is a client's public key set.
@@ -244,15 +250,70 @@ func parseClientKey(m map[string]json.RawMessage, allowEnc bool) (k ClientKey, e
 	default:
 		return k, fmt.Errorf("kty %q; only RSA, EC and OKP keys are supported", kty)
 	}
+	if raw, ok := m["x5c"]; ok {
+		if k.X5C, err = parseX5C(raw, k); err != nil {
+			return k, err
+		}
+	}
 	return k, nil
+}
+
+// parseX5C reads a JWK's x5c (RFC 7517 section 4.7): standard base64 DER
+// certificates, the first holding the JWK's own key.
+func parseX5C(raw json.RawMessage, k ClientKey) ([]string, error) {
+	var certs []string
+	if err := json.Unmarshal(raw, &certs); err != nil || len(certs) == 0 {
+		return nil, errors.New("x5c must be a non-empty array of base64 DER certificates")
+	}
+	for i, c := range certs {
+		if _, err := base64.StdEncoding.DecodeString(c); err != nil || c == "" {
+			return nil, fmt.Errorf("x5c[%d] is not standard base64", i)
+		}
+	}
+	der, _ := base64.StdEncoding.DecodeString(certs[0])
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, errors.New("x5c[0] is not a DER certificate")
+	}
+	pub, ok := cert.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
+	var own crypto.PublicKey
+	switch {
+	case k.RSA != nil:
+		own = k.RSA
+	case k.EC != nil:
+		own = k.EC
+	default:
+		own = k.Ed
+	}
+	if !ok || !pub.Equal(own) {
+		return nil, errors.New("x5c[0] holds another key than the JWK itself")
+	}
+	return certs, nil
+}
+
+// HasCertificate reports whether der is byte for byte the first x5c
+// certificate of one of the keys (self_signed_tls_client_auth, RFC 8705
+// section 2.2).
+func (ks ClientKeys) HasCertificate(der []byte) bool {
+	if len(der) == 0 {
+		return false
+	}
+	for _, k := range ks.keys {
+		if len(k.X5C) > 0 {
+			if c, err := base64.StdEncoding.DecodeString(k.X5C[0]); err == nil && bytes.Equal(c, der) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // JSON returns the set with only the public members of each key, the form
 // kept in the store.
 func (ks ClientKeys) JSON() []byte {
-	keys := make([]map[string]string, 0, len(ks.keys))
+	keys := make([]map[string]any, 0, len(ks.keys))
 	for _, k := range ks.keys {
-		m := map[string]string{}
+		m := map[string]any{}
 		switch {
 		case k.RSA != nil:
 			m["kty"], m["n"], m["e"] = "RSA", b64.EncodeToString(k.RSA.N.Bytes()), b64.EncodeToString(big.NewInt(int64(k.RSA.E)).Bytes())
@@ -267,6 +328,9 @@ func (ks ClientKeys) JSON() []byte {
 			if v != "" {
 				m[name] = v
 			}
+		}
+		if len(k.X5C) > 0 {
+			m["x5c"] = k.X5C
 		}
 		keys = append(keys, m)
 	}

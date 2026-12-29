@@ -22,7 +22,7 @@ var (
 	clientMFA  = choice{field: "mfa", accepted: []string{"optional", "required", "none"}}
 	userMFA    = choice{field: "mfa", accepted: []string{"optional", "required"}}
 	oidcFaults = choice{field: "fault", accepted: []string{"expired", "wrong_audience", "wrong_issuer", "bad_signature", "missing_nonce", "wrong_nonce", "unknown_kid", "wrong_hash",
-		"alg_none", "alg_hs256", "alg_hs256_secret", "wrong_alg", "dpop_wrong_jkt", "dpop_no_cnf", "logout_expired", "logout_wrong_audience", "logout_wrong_issuer", "logout_bad_signature", "logout_nonce",
+		"alg_none", "alg_hs256", "alg_hs256_secret", "wrong_alg", "dpop_wrong_jkt", "dpop_no_cnf", "mtls_wrong_x5t", "mtls_no_cnf", "logout_expired", "logout_wrong_audience", "logout_wrong_issuer", "logout_bad_signature", "logout_nonce",
 		"jarm_expired", "jarm_wrong_audience", "jarm_wrong_issuer", "jarm_bad_signature", "jarm_alg_none",
 		"id_token_unencrypted", "id_token_wrong_key", "userinfo_unsigned", "userinfo_bad_signature",
 		"frontchannel_wrong_iss", "frontchannel_wrong_sid", "ciba_ping_wrong_token", "ciba_ping_missing", "cognito_wrong_token_use", "okta_scp_string", "okta_missing_groups",

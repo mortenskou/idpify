@@ -46,6 +46,8 @@ var (
 		{faultWrongAlg, "Algorithm other than the client's"},
 		{faultDPoPWrongJKT, "DPoP-bound to another key (wrong cnf.jkt)"},
 		{faultDPoPNoCnf, "DPoP token type without cnf"},
+		{faultMTLSWrongX5T, "Bound to another certificate (wrong cnf x5t#S256)"},
+		{faultMTLSNoCnf, "Certificate-bound client's token without cnf"},
 		{faultLogoutExpired, "Logout token expired"},
 		{faultLogoutWrongAudience, "Logout token with wrong audience (aud)"},
 		{faultLogoutWrongIssuer, "Logout token with wrong issuer (iss)"},
@@ -420,6 +422,12 @@ type clientForm struct {
 	// JWKS is the public keys field.
 	Type, JWKS  string
 	ClientTypes []option
+	// MTLS shows the mutual TLS settings (tls.client_certificates);
+	// SubjectKinds are the certificate subject select's options, Subject
+	// the stored subject (empty kind and value for none).
+	MTLS         bool
+	SubjectKinds []option
+	Subject      store.TLSSubject
 	// FaultProfile names the profile the stored fault needs when the
 	// server runs another one.
 	FaultProfile string
@@ -458,6 +466,34 @@ var clientTypes = []option{
 	{Value: typePublic, Label: "Public (no secret, PKCE)"},
 	{Value: config.AuthPrivateKeyJWT, Label: "Private key JWT"},
 	{Value: config.AuthClientSecretJWT, Label: "Client secret JWT"},
+}
+
+// mtlsTypes are the client types offered with tls.client_certificates
+// (tls_client_auth only with tls.client_ca).
+var mtlsTypes = []option{
+	{Value: config.AuthTLSClient, Label: "TLS client certificate from a CA (tls_client_auth)"},
+	{Value: config.AuthSelfSignedTLSClient, Label: "Self-signed TLS client certificate"},
+}
+
+// subjectKinds label the certificate subject select.
+var subjectKinds = []option{
+	{Value: config.SubjectDN, Label: "Subject DN"},
+	{Value: config.SANDNS, Label: "DNS name (SAN)"},
+	{Value: config.SANURI, Label: "URI (SAN)"},
+	{Value: config.SANIP, Label: "IP address (SAN)"},
+	{Value: config.SANEmail, Label: "Email address (SAN)"},
+}
+
+// clientTypeOptions are the client type select's options on this server.
+func (s *Server) clientTypeOptions() []option {
+	out := slices.Clone(clientTypes)
+	if s.cfg.TLS.ClientCertificates {
+		if s.cfg.TLS.ClientCA != "" {
+			out = append(out, mtlsTypes[0])
+		}
+		out = append(out, mtlsTypes[1])
+	}
+	return out
 }
 
 // algLabels describe the signing algorithms on the client form.
@@ -509,7 +545,8 @@ func upperFirst(msg string) string {
 // newClientForm fills the form for a stored client.
 func (s *Server) newClientForm(c *store.Client, isNew bool) clientForm {
 	f := clientForm{C: c, IsNew: isNew, MFAOptions: mfaOptions, Faults: append(slices.Clone(oidcFaults), s.prof.faults...),
-		Type: clientType(c), ClientTypes: clientTypes, Algs: s.algOptions(), IDAlgs: s.idAlgOptions(),
+		Type: clientType(c), ClientTypes: s.clientTypeOptions(), Algs: s.algOptions(), IDAlgs: s.idAlgOptions(),
+		MTLS: s.cfg.TLS.ClientCertificates, SubjectKinds: subjectKinds,
 		UserinfoAlgs:  append([]option{{"", "JSON (not signed)"}}, s.algOptions()...),
 		EncAlgs:       encAlgOptions,
 		EncEncs:       encEncOptions,
@@ -521,6 +558,9 @@ func (s *Server) newClientForm(c *store.Client, isNew bool) clientForm {
 			f.Faults = append(f.Faults, profiles[p].faults[o])
 		}
 		f.FaultProfile = p
+	}
+	if c.TLSSubject != nil {
+		f.Subject = *c.TLSSubject
 	}
 	var b bytes.Buffer
 	if len(c.JWKS) > 0 && json.Indent(&b, c.JWKS, "", "  ") == nil {
@@ -534,7 +574,7 @@ func (s *Server) newClientForm(c *store.Client, isNew bool) clientForm {
 
 func clientType(c *store.Client) string {
 	switch {
-	case c.AuthMethod == config.AuthPrivateKeyJWT, c.AuthMethod == config.AuthClientSecretJWT:
+	case c.AuthMethod == config.AuthPrivateKeyJWT, c.AuthMethod == config.AuthClientSecretJWT, config.IsMTLSMethod(c.AuthMethod):
 		return c.AuthMethod
 	case c.Public:
 		return typePublic
@@ -585,6 +625,7 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		RequirePushedAuthorizationRequests:    form.Get("require_pushed_authorization_requests") == "on",
 		DPoPBoundAccessTokens:                 form.Get("dpop_bound_access_tokens") == "on",
 		DPoPNonce:                             form.Get("dpop_nonce") == "on",
+		CertBoundTokens:                       form.Get("tls_client_certificate_bound_access_tokens") == "on",
 		IDTokenAlg:                            normalizeAlg(form.Get("id_token_signed_response_alg")),
 		AccessTokenAlg:                        normalizeAlg(form.Get("access_token_signed_response_alg")),
 		AuthorizationAlg:                      normalizeAlg(form.Get("authorization_signed_response_alg")),
@@ -613,8 +654,13 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		}
 	}
 	c.Public = typ == typePublic
-	if typ == config.AuthPrivateKeyJWT || typ == config.AuthClientSecretJWT {
+	if typ == config.AuthPrivateKeyJWT || typ == config.AuthClientSecretJWT || config.IsMTLSMethod(typ) {
 		c.AuthMethod = typ
+	}
+	// The certificate subject belongs to tls_client_auth only; the form
+	// sends its select whatever the type.
+	if v := strings.TrimSpace(form.Get("tls_subject_value")); typ == config.AuthTLSClient && v != "" {
+		c.TLSSubject = &store.TLSSubject{Kind: form.Get("tls_subject_kind"), Value: v}
 	}
 	jwksText := strings.TrimSpace(form.Get("jwks"))
 	c.JWKSURI = strings.TrimSpace(form.Get("jwks_uri"))
@@ -629,7 +675,7 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		c.ID, c.Secret, c.Registration = old.ID, old.Secret, old.Registration
 		storedFault = old.Fault
 	}
-	if c.Public || c.AuthMethod == config.AuthPrivateKeyJWT {
+	if c.Public || c.AuthMethod == config.AuthPrivateKeyJWT || config.IsMTLSMethod(c.AuthMethod) {
 		c.Secret = ""
 	} else if c.Secret == "" || needsLongSecret(c) && len(c.Secret) < config.MinSecretJWTLength {
 		// A client secret JWT client and a client with HS256 ID tokens
@@ -740,7 +786,7 @@ func (s *Server) checkClient(c *store.Client, typ, jwksText, mode, storedFault s
 		errMsg = upperFirst(err.Error()) + "."
 	}
 	switch {
-	case typ != typeConfidential && typ != typePublic && typ != config.AuthPrivateKeyJWT && typ != config.AuthClientSecretJWT:
+	case !slices.ContainsFunc(s.clientTypeOptions(), func(o option) bool { return o.Value == typ }):
 		errMsg = "Choose a client type from the list."
 	case jwksText != "" && c.JWKSURI != "":
 		errMsg = "Public keys: enter either the JWK set or the URL it is fetched from, not both."
@@ -756,6 +802,19 @@ func (s *Server) checkClient(c *store.Client, typ, jwksText, mode, storedFault s
 		}
 	case c.AuthMethod == config.AuthPrivateKeyJWT:
 		errMsg = "A private key JWT client needs at least one public key. Paste its JWK set into Public keys, or enter the URL it is fetched from."
+	}
+	if errMsg == "" {
+		m := config.ClientMTLS{Public: c.Public, AuthMethod: c.AuthMethod, Secret: c.Secret, HasKeys: len(c.JWKS) > 0 || jwksText != "" || c.JWKSURI != "",
+			BoundTokens: c.CertBoundTokens, Subjects: map[string]string{}}
+		if c.TLSSubject != nil {
+			m.Subjects[c.TLSSubject.Kind] = c.TLSSubject.Value
+		}
+		if err := s.cfg.CheckClientMTLS(m); err != nil {
+			errMsg = "TLS client certificate: " + err.Error() + "."
+			if strings.Contains(err.Error(), "RFC 4514") {
+				errMsg += " Write the subject like CN=my-app,O=Example, the most specific part first."
+			}
+		}
 	}
 	if errMsg == "" && config.CheckCIBASigningAlg(c.BackchannelAuthRequestSigningAlg, c.JWKS, c.JWKSURI) != nil {
 		errMsg = "Signed CIBA requests need the client's public keys to verify them with. Add them under Public keys, or choose Not required."

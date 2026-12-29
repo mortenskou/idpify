@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -17,6 +22,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -718,5 +724,70 @@ func TestRunConfigNotLogged(t *testing.T) {
 		if code != 1 || !strings.Contains(logs, "IDPIFY_CONFIG") || strings.Contains(logs, canary) {
 			t.Errorf("%s: exit %d:\n%s", bad, code, logs)
 		}
+	}
+}
+
+// TestClientCertificatesRequested: with tls.client_certificates the
+// handshake asks for a certificate, and clients with and without one are
+// served.
+func TestClientCertificatesRequested(t *testing.T) {
+	// Spec: operation / Certificate asked for, not required
+	addr := freeAddr(t)
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "client"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked atomic.Bool
+	withCert := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true,
+		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			asked.Store(true)
+			return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+		}}}}
+	stop := make(chan os.Signal, 1)
+	wait := serving(t, withCert, "https://"+addr+"/healthz", stop,
+		"-config", writeConfig(t, "https://"+addr, addr, `, "in_memory": true, "tls": {"self_signed": true, "client_certificates": true}`))
+	if !asked.Load() {
+		t.Error("the handshake did not ask for a client certificate")
+	}
+	without := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	res, err := without.Get("https://" + addr + "/healthz")
+	if err != nil {
+		t.Fatalf("a client without a certificate: %v", err)
+	}
+	res.Body.Close()
+	stop <- os.Interrupt
+	if code, logs := wait(); code != 0 {
+		t.Fatalf("exit %d\n%s", code, logs)
+	}
+
+	// Without the setting nothing is asked.
+	addr2 := freeAddr(t)
+	asked.Store(false)
+	stop2 := make(chan os.Signal, 1)
+	wait = serving(t, withCert, "https://"+addr2+"/healthz", stop2,
+		"-config", writeConfig(t, "https://"+addr2, addr2, `, "in_memory": true, "tls": {"self_signed": true}`))
+	if asked.Load() {
+		t.Error("a certificate was asked for without tls.client_certificates")
+	}
+	stop2 <- os.Interrupt
+	wait()
+}
+
+// Spec: operation / CA file without certificates
+func TestClientCAWithoutCertificates(t *testing.T) {
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	os.WriteFile(ca, []byte("no certificates here\n"), 0o600)
+	code, _, errOut := exits(t, "-config", writeConfig(t, "https://127.0.0.1:1", "127.0.0.1:0",
+		fmt.Sprintf(`, "in_memory": true, "tls": {"self_signed": true, "client_certificates": true, "client_ca": %q}`, ca)))
+	if code != 1 || !strings.Contains(errOut, "tls.client_ca") {
+		t.Fatalf("CA file without certificates: %d %q", code, errOut)
+	}
+	code, _, errOut = exits(t, "-config", writeConfig(t, "https://127.0.0.1:1", "127.0.0.1:0",
+		fmt.Sprintf(`, "in_memory": true, "tls": {"self_signed": true, "client_certificates": true, "client_ca": %q}`, ca+".missing")))
+	if code != 1 || !strings.Contains(errOut, "tls.client_ca") {
+		t.Fatalf("missing CA file: %d %q", code, errOut)
 	}
 }

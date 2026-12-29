@@ -17,6 +17,7 @@ import (
 
 	"github.com/mortenskou/idpify/internal/config"
 	"github.com/mortenskou/idpify/internal/jose"
+	"github.com/mortenskou/idpify/internal/mtls"
 	"github.com/mortenskou/idpify/internal/store"
 )
 
@@ -45,6 +46,9 @@ type refreshGrant struct {
 	// JKT binds a public client's refresh token to its DPoP key: the
 	// key's thumbprint, "" for an unbound token.
 	JKT string `json:"jkt,omitempty"`
+	// X5T binds a public client's refresh token to its TLS client
+	// certificate: the certificate's x5t#S256, "" for an unbound token.
+	X5T string `json:"x5t,omitempty"`
 	// Lineage carries the sign-in's IDs into refreshed tokens. Grants
 	// saved before it existed load with empty IDs, and their next tokens
 	// get fresh ones.
@@ -141,6 +145,8 @@ const (
 	// Faults of DPoP-bound access tokens, applied only with a proof.
 	faultDPoPWrongJKT = "dpop_wrong_jkt"
 	faultDPoPNoCnf    = "dpop_no_cnf"
+	faultMTLSWrongX5T = "mtls_wrong_x5t"
+	faultMTLSNoCnf    = "mtls_no_cnf"
 	// Faults of the back-channel logout token only (backchannel.go).
 	faultLogoutExpired       = "logout_expired"
 	faultLogoutWrongAudience = "logout_wrong_audience"
@@ -231,6 +237,16 @@ func (s *Server) discoveryDoc(issuer, authorize, token, logout, jwks, device str
 		"backchannel_logout_session_supported":           true,
 		"frontchannel_logout_supported":                  true,
 		"frontchannel_logout_session_supported":          true,
+	}
+	if s.cfg.TLS.ClientCertificates {
+		// Mutual TLS on the same endpoints (RFC 8705 section 5: no
+		// aliases are needed).
+		methods := doc["token_endpoint_auth_methods_supported"].([]string)
+		if s.cfg.TLS.ClientCA != "" {
+			methods = append(methods, config.AuthTLSClient)
+		}
+		doc["token_endpoint_auth_methods_supported"] = append(methods, config.AuthSelfSignedTLSClient)
+		doc["tls_client_certificate_bound_access_tokens"] = true
 	}
 	if s.cfg.Registration.Enabled {
 		doc["registration_endpoint"] = iss + "/register"
@@ -493,6 +509,9 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	if rt.idToken && !client.ImplicitIDToken || rt.token && !client.ImplicitAccessToken {
 		return fail("unauthorized_client",
 			"this client is not allowed to receive tokens from the authorization endpoint; turn on the implicit and hybrid flow settings for it")
+	}
+	if rt.token && client.CertBoundTokens {
+		return fail("invalid_request", "this client requires certificate-bound access tokens, which the authorization endpoint cannot issue; use response_type=code")
 	}
 	if rt.token && client.DPoPBoundAccessTokens {
 		return fail("invalid_request", "this client requires DPoP-bound access tokens, which the authorization endpoint cannot issue; use response_type=code")
@@ -804,6 +823,17 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A client with certificate-bound tokens needs its certificate here,
+	// before any grant takes a code or token (RFC 8705 section 3).
+	x5t, oerr := s.certBinding(r, client)
+	if oerr != nil {
+		if oerr.desc == errCertMissing {
+			s.refuse(w, r, *oerr, refusalCertMissing, 0)
+		} else {
+			tokenError(w, *oerr)
+		}
+		return
+	}
 	f := r.PostForm
 	// A resource indicator becomes API scopes for the grants that take a
 	// scope (resource.go); the provider surface does not read it.
@@ -871,7 +901,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		if s.prof.spaRefresh != 0 && r.Header.Get("Origin") != "" {
 			spaExp = s.now().Add(min(s.prof.spaRefresh, s.cfg.Tokens.RefreshTokenTTL.Duration))
 		}
-		s.issueTokens(w, client, u, g.Scope, g.Nonce, g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: true, jkt: jkt, provider: prov, lineage: g.Lineage,
+		s.issueTokens(w, client, u, g.Scope, g.Nonce, g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: true, jkt: jkt, x5t: x5t, provider: prov, lineage: g.Lineage,
 			grant: "authorization_code", audience: g.Audience, org: g.Org, offline: g.Offline, spaExpires: spaExp})
 	case "refresh_token":
 		// A profile that keeps or reuses refresh tokens reads the grant;
@@ -914,6 +944,10 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 		if !g.Expires.IsZero() && s.now().After(g.Expires) {
 			s.tokenErrorCode(w, r, oauthError{400, "invalid_grant", "the refresh token has expired due to inactivity; sign in again"}, aadstsExpired)
+			return
+		}
+		if g.X5T != "" && x5t != g.X5T {
+			tokenError(w, oauthError{400, "invalid_grant", "this refresh token is bound to a TLS client certificate; use it over a connection with that certificate"})
 			return
 		}
 		if g.JKT != "" && jkt != g.JKT {
@@ -966,34 +1000,34 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		s.issueTokens(w, client, u, scope, "", g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: !s.prof.keepRefresh, jkt: jkt, provider: prov, lineage: g.Lineage,
+		s.issueTokens(w, client, u, scope, "", g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: !s.prof.keepRefresh, jkt: jkt, x5t: x5t, provider: prov, lineage: g.Lineage,
 			grant: "refresh_token", audience: g.Audience, org: g.Org, grantID: g.Grant, exchange: g.Exchange, keepScope: keep, spaExpires: g.SPAExpires})
 	case "client_credentials":
 		if client.Public {
 			tokenError(w, oauthError{400, "unauthorized_client", "public clients cannot use client_credentials"})
 			return
 		}
-		s.issueTokens(w, client, nil, f.Get("scope"), "", "", time.Time{}, nil, tokenOpts{jkt: jkt, grant: "client_credentials", audience: f.Get("audience")})
+		s.issueTokens(w, client, nil, f.Get("scope"), "", "", time.Time{}, nil, tokenOpts{jkt: jkt, x5t: x5t, grant: "client_credentials", audience: f.Get("audience")})
 	case "password":
 		if !s.cfg.TestMode.PasswordGrant {
 			tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
 			return
 		}
-		s.passwordGrant(w, r, client, f, jkt)
+		s.passwordGrant(w, r, client, f, jkt, x5t)
 	case deviceGrantType:
 		if !s.cfg.DeviceFlow.Enabled {
 			tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
 			return
 		}
-		s.deviceTokenGrant(w, r, client, f.Get("device_code"), tokenOpts{jkt: jkt, provider: prov})
+		s.deviceTokenGrant(w, r, client, f.Get("device_code"), tokenOpts{jkt: jkt, x5t: x5t, provider: prov})
 	case cibaGrantType:
 		if !s.cfg.CIBA.Enabled {
 			tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
 			return
 		}
-		s.cibaTokenGrant(w, client, f.Get("auth_req_id"), tokenOpts{jkt: jkt, provider: prov})
+		s.cibaTokenGrant(w, client, f.Get("auth_req_id"), tokenOpts{jkt: jkt, x5t: x5t, provider: prov})
 	case tokenExchangeGrantType, jwtBearerGrantType:
-		s.exchangeGrant(w, client, f, jkt, prov)
+		s.exchangeGrant(w, client, f, jkt, x5t, prov)
 	default:
 		tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
 	}
@@ -1021,7 +1055,7 @@ func (s *Server) grantTypes() []string {
 // passwordGrant is the resource owner password credentials grant, enabled
 // by test_mode.password_grant. It applies the password step's rules and
 // refuses a sign-in that the browser would continue to a second factor.
-func (s *Server) passwordGrant(w http.ResponseWriter, r *http.Request, client *store.Client, f url.Values, jkt string) {
+func (s *Server) passwordGrant(w http.ResponseWriter, r *http.Request, client *store.Client, f url.Values, jkt, x5t string) {
 	u, err := s.store.UserByUsername(f.Get("username"))
 	if err != nil {
 		store.DummyCheck()
@@ -1053,7 +1087,7 @@ func (s *Server) passwordGrant(w http.ResponseWriter, r *http.Request, client *s
 	}
 	now := s.now()
 	_, _ = s.store.UpdateUser(u.ID, func(x *store.User) error { x.LastLogin = now.UTC(); return nil })
-	s.issueTokens(w, client, u, f.Get("scope"), "", "", now, amr, tokenOpts{refresh: true, jkt: jkt, provider: s.onProviderSurface(r), grant: "password", audience: f.Get("audience")})
+	s.issueTokens(w, client, u, f.Get("scope"), "", "", now, amr, tokenOpts{refresh: true, jkt: jkt, x5t: x5t, provider: s.onProviderSurface(r), grant: "password", audience: f.Get("audience")})
 }
 
 func verifyPKCE(challenge, method, verifier string) bool {
@@ -1092,6 +1126,9 @@ type tokenOpts struct {
 	// jkt is the thumbprint of the DPoP proof key the access token is
 	// bound to (cnf.jkt, token_type DPoP); "" for a bearer token.
 	jkt string
+	// x5t is the x5t#S256 of the TLS client certificate the access token
+	// is bound to (cnf x5t#S256, RFC 8705); "" for none.
+	x5t string
 	// lineage is the sign-in's lineage; empty means a new one.
 	lineage lineage
 	// grant is the token endpoint's grant_type ("" elsewhere), audience the
@@ -1218,15 +1255,27 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 	s.profileClaims(atCtx, at)
 	s.profileFault(atCtx, at)
 	tokenType := "Bearer"
+	jkt := o.jkt
 	if o.jkt != "" {
 		tokenType = "DPoP"
 		switch c.Fault {
 		case faultDPoPWrongJKT:
-			at["cnf"] = map[string]any{"jkt": otherJKT(o.jkt)}
+			jkt = otherJKT(o.jkt)
 		case faultDPoPNoCnf:
-		default:
-			at["cnf"] = map[string]any{"jkt": o.jkt}
+			jkt = ""
 		}
+	}
+	x5t := o.x5t
+	if o.x5t != "" {
+		switch c.Fault {
+		case faultMTLSWrongX5T:
+			x5t = otherJKT(o.x5t)
+		case faultMTLSNoCnf:
+			x5t = ""
+		}
+	}
+	if cnf := cnfOf(jkt, x5t); cnf != nil {
+		at["cnf"] = cnf
 	}
 	// sign signs with alg's current key, applying the key and algorithm
 	// faults; the access token is signed before at_hash is taken, so the
@@ -1272,6 +1321,7 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 		}
 		if cnf, ok := at["cnf"].(map[string]any); ok {
 			g.JKT, _ = cnf["jkt"].(string)
+			g.X5T, _ = cnf["x5t#S256"].(string)
 		}
 		accessToken = s.issueOpaque(g)
 	} else {
@@ -1350,15 +1400,15 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 		rt := store.RandomToken(32)
 		// A public client's refresh token is bound to its DPoP key (RFC
 		// 9449 section 5); a confidential client proves itself anyway.
-		bound := ""
+		bound, boundCert := "", ""
 		if c.Public {
-			bound = o.jkt
+			bound, boundCert = o.jkt, o.x5t
 		}
 		kept := scope
 		if o.keepScope != "" {
 			kept = o.keepScope
 		}
-		g := &refreshGrant{ClientID: c.ID, UserID: u.ID, Scope: kept, SID: sid, AuthTime: authTime, AMR: amr, JKT: bound, Lineage: lin, Org: o.org,
+		g := &refreshGrant{ClientID: c.ID, UserID: u.ID, Scope: kept, SID: sid, AuthTime: authTime, AMR: amr, JKT: bound, X5T: boundCert, Lineage: lin, Org: o.org,
 			Grant: grantID, Exchange: o.exchange, Toolkit: o.toolkit, Issued: s.now()}
 		if target != nil && target.ByAudience {
 			g.Audience = target.Client.ID
@@ -1528,9 +1578,10 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 	}
 	// A DPoP-bound token works only with its key's proof (RFC 9449 section
 	// 7); a bearer token is not upgraded by one.
-	cnf, bound := claims["cnf"].(map[string]any)
+	cnf, _ := claims["cnf"].(map[string]any)
+	_, bound := cnf["jkt"]
 	switch {
-	case scheme == "Bearer" && claims["cnf"] != nil:
+	case scheme == "Bearer" && bound:
 		fail("this token is DPoP-bound; send it with the DPoP scheme (Authorization: DPoP) and a proof")
 		return
 	case scheme == "DPoP" && !bound:
@@ -1550,6 +1601,14 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 		}
 		if oerr != nil {
 			challenge(oerr.code, oerr.desc)
+			return
+		}
+	}
+	// A certificate-bound token works only over a connection with its
+	// certificate (RFC 8705 section 3).
+	if want, ok := cnf["x5t#S256"].(string); ok {
+		if cert := peerCert(r); cert == nil || mtls.Thumbprint(cert) != want {
+			fail("this token is bound to a TLS client certificate (cnf x5t#S256); call over a connection with that certificate")
 			return
 		}
 	}

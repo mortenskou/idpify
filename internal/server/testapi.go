@@ -116,13 +116,15 @@ func (s *Server) handleTestToken(w http.ResponseWriter, r *http.Request) {
 		AMR      []string `json:"amr"`
 		Nonce    string   `json:"nonce"`
 		DPoPJKT  string   `json:"dpop_jkt"`
+		// X5T binds the access token to a TLS client certificate.
+		X5T string `json:"x5t_s256"`
 		// Audience names the API under a profile that reads it (Auth0).
 		Audience string `json:"audience"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		tokenError(w, oauthError{400, "invalid_request", "body must be a JSON object with client_id, username and optionally scope, amr, nonce and dpop_jkt: " + err.Error()})
+		tokenError(w, oauthError{400, "invalid_request", "body must be a JSON object with client_id, username and optionally scope, amr, nonce, dpop_jkt and x5t_s256: " + err.Error()})
 		return
 	}
 	if _, err := dec.Token(); err != io.EOF {
@@ -145,6 +147,10 @@ func (s *Server) handleTestToken(w http.ResponseWriter, r *http.Request) {
 		tokenError(w, oauthError{400, "invalid_request", "dpop_jkt must be the base64url SHA-256 thumbprint (RFC 7638) of a DPoP key: 43 characters"})
 		return
 	}
+	if req.X5T != "" && !validJKT(req.X5T) {
+		tokenError(w, oauthError{400, "invalid_request", "x5t_s256 must be the base64url SHA-256 thumbprint of a TLS client certificate's DER: 43 characters"})
+		return
+	}
 	if req.Audience != "" && s.prof.apiScope == nil {
 		tokenError(w, oauthError{400, "invalid_request", "audience is read only under a profile that names APIs with it (auth0); name the API with its scope, such as api://<client_id>/.default"})
 		return
@@ -163,5 +169,5 @@ func (s *Server) handleTestToken(w http.ResponseWriter, r *http.Request) {
 		tokenError(w, oauthError{400, "invalid_grant", "this account is disabled"})
 		return
 	}
-	s.issueTokens(w, client, u, req.Scope, req.Nonce, "", s.now(), withMFA(req.AMR), tokenOpts{refresh: true, jkt: req.DPoPJKT, audience: req.Audience})
+	s.issueTokens(w, client, u, req.Scope, req.Nonce, "", s.now(), withMFA(req.AMR), tokenOpts{refresh: true, jkt: req.DPoPJKT, x5t: req.X5T, audience: req.Audience})
 }

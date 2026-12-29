@@ -221,6 +221,10 @@ func (s *Server) seedClient(st *store.Store, cs config.ClientSeed, overwrite boo
 		BackchannelClientNotificationEndpoint: cs.BackchannelClientNotificationEndpoint}
 	c.JWKSURI = cs.JWKSURI
 	c.RequestURIs = slices.Clone(cs.RequestURIs)
+	c.CertBoundTokens = cs.TLSClientCertificateBoundAccessTokens
+	for kind, v := range cs.MTLS().Subjects {
+		c.TLSSubject = &store.TLSSubject{Kind: kind, Value: v}
+	}
 	if len(cs.JWKS) > 0 {
 		ks, err := jose.ParseClientKeys(cs.JWKS)
 		if err != nil {

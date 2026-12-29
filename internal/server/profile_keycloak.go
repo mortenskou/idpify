@@ -87,7 +87,11 @@ var keycloakProfile = profile{
 		refusalPKCEMissing:   {400, "invalid_grant", "PKCE code verifier not specified"},
 		refusalPassword:      {400, "invalid_grant", "Invalid user credentials"},
 		refusalRefresh:       {400, "invalid_grant", "Invalid refresh token"},
+		refusalCertMissing:   {400, "invalid_request", "Client Certification missing for MTLS HoK Token Binding"},
 	},
+	// Keycloak's realm offers mutual TLS (its X.509 client authenticator
+	// and certificate-bound tokens).
+	mtls: true,
 	// Keycloak's default client scopes: every request gets profile and
 	// email, and its other client scopes may stand next to an API's.
 	defaultScopes: []string{"profile", "email"},

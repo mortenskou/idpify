@@ -546,6 +546,26 @@ def check_keycloak(kdir):
     report("keycloak refresh token: verifies with no published key", not any(jws_verifies(rt, a, jwk_public_key(x)) for x in keys.values() for a in ALL_ALGS))
 
 
+
+def check_mtls(mdir):
+    """Certificate-bound access tokens (RFC 8705): cnf.x5t#S256 is the
+    base64url SHA-256 of the certificate's DER bytes, recomputed here."""
+    cert = x509.load_pem_x509_certificate(open(os.path.join(mdir, "cert.pem"), "rb").read())
+    digest = hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).digest()
+    want = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+    keys = {k["kid"]: k for k in json.load(open(os.path.join(mdir, "jwks.json")))["keys"]}
+    toks = json.load(open(os.path.join(mdir, "tokens.json")))
+    for name, tok in toks.items():
+        h = jws_header(tok)
+        k = keys.get(h.get("kid"))
+        report(f"mtls {name}: verifies with the JWKS", k is not None and jws_verifies(tok, h["alg"], jwk_public_key(k)))
+    cnf = lambda name: json.loads(b64u(toks[name].split(".")[1])).get("cnf")
+    report("mtls bound: cnf.x5t#S256 is the certificate's SHA-256", cnf("bound") == {"x5t#S256": want}, str(cnf("bound")))
+    wrong = (cnf("wrong_x5t") or {}).get("x5t#S256", "")
+    report("mtls_wrong_x5t: another 43-character thumbprint", len(wrong) == 43 and wrong != want, wrong)
+    report("mtls_no_cnf: no cnf", cnf("no_cnf") is None)
+
+
 def check_qr(qrdir):
     import cv2
     det = cv2.QRCodeDetector()
@@ -571,6 +591,7 @@ if __name__ == "__main__":
     check_jarm(os.path.join(out, "jwt", "server"))
     check_jwe(os.path.join(out, "jwt", "jwe"))
     check_keycloak(os.path.join(out, "jwt", "keycloak"))
+    check_mtls(os.path.join(out, "jwt", "mtls"))
     check_qr(os.path.join(out, "qr"))
     print(f"\n{'all checks passed' if failures == 0 else f'{failures} check(s) FAILED'}")
     sys.exit(1 if failures else 0)

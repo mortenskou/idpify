@@ -4,6 +4,7 @@
 How clients authenticate and send requests beyond the basics: client key sets and private_key_jwt, signed request objects, pushed authorization requests, DPoP-bound tokens, CORS for browser apps and dynamic client registration.
 
 ## Requirements
+
 ### Requirement: Clients can hold a public key set
 A client SHALL be able to hold a JWK set of public keys, given inline as `jwks` in its configuration entry or on the admin client form. Each key MUST be an RSA key of at least 2048 and at most 8192 bits, an EC key on P-256 or P-384, or an OKP key on Ed25519, without private key parts, with `use` absent, `sig`, or `enc` for an RSA key only, and with a `kid` unique in the set when the set has several keys. A set that breaks a rule MUST be refused with an error naming the rule.
 
@@ -1019,3 +1020,189 @@ A registration or update with a `software_statement` that is not a JWT signed by
 - **GIVEN** registration trusts issuer `https://dir.test` and requires statements
 - **WHEN** an app registers without a statement, and then with a valid one
 - **THEN** the first answer is 400 `invalid_software_statement` and the second 201
+
+### Requirement: Clients authenticate with a CA-issued certificate
+A `tls_client_auth` client SHALL be authenticated by the request's TLS certificate and its `client_id` parameter when the certificate chains to a CA of `tls.client_ca`, is valid at the server's time, and matches the registered subject, at every endpoint that authenticates clients. Otherwise (no certificate, untrusted chain, expired, another subject, or a secret sent too) it MUST get 401 `invalid_client` naming the rule.
+
+#### Scenario: Certificate from the trusted CA
+- **GIVEN** the server asking for client certificates with CA `CA1`, and client `svc` with `tls_client_auth` and `tls_client_auth_subject_dn` `CN=svc,O=Example`
+- **WHEN** `svc` sends a client credentials request with `client_id` `svc` over a connection with a certificate issued by `CA1` for `CN=svc,O=Example`
+- **THEN** the answer is 200 with an access token for `svc`
+
+#### Scenario: Certificate from another CA
+- **GIVEN** client `svc` as above
+- **WHEN** it presents a certificate for `CN=svc,O=Example` issued by another CA
+- **THEN** the answer is 401 `invalid_client`
+
+#### Scenario: Certificate for another subject
+- **GIVEN** client `svc` as above
+- **WHEN** it presents a certificate issued by `CA1` for `CN=other,O=Example`
+- **THEN** the answer is 401 `invalid_client` naming the expected subject
+
+#### Scenario: No certificate presented
+- **GIVEN** client `svc` as above
+- **WHEN** it sends the request without a client certificate
+- **THEN** the answer is 401 `invalid_client` saying a certificate is needed
+
+#### Scenario: Expired client certificate
+- **GIVEN** client `svc` as above and its certificate valid for one day
+- **WHEN** the test clock is moved forward two days and `svc` sends the request with that certificate
+- **THEN** the answer is 401 `invalid_client`
+
+#### Scenario: Certificate with a secret
+- **GIVEN** client `svc` as above
+- **WHEN** it presents its certificate and also sends a `client_secret`
+- **THEN** the answer is 401 `invalid_client`
+
+#### Scenario: Introspection with a certificate
+- **GIVEN** client `svc` as above and an access token
+- **WHEN** `svc` introspects the token with its certificate
+- **THEN** the answer is 200 with `active` `true`
+
+### Requirement: A certificate matches the registered subject
+A `tls_client_auth` client SHALL register exactly one of `tls_client_auth_subject_dn` (an RFC 4514 distinguished name, compared as a name: attribute types without regard to case, spaces around separators ignored, escaped values decoded, RDNs in order) and `tls_client_auth_san_dns`, `tls_client_auth_san_uri`, `tls_client_auth_san_ip`, `tls_client_auth_san_email` (equal to one subject alternative name of that type). A certificate whose subject or names do not match MUST be refused.
+
+#### Scenario: Distinguished name written differently
+- **GIVEN** client `svc` with `tls_client_auth_subject_dn` `cn=svc, o=Example`
+- **WHEN** it presents a trusted certificate whose subject is `CN=svc,O=Example`
+- **THEN** it is authenticated
+
+#### Scenario: Names in another order
+- **GIVEN** client `svc` with `tls_client_auth_subject_dn` `O=Example,CN=svc`
+- **WHEN** it presents a trusted certificate whose subject is `CN=svc,O=Example`
+- **THEN** the answer is 401 `invalid_client`
+
+#### Scenario: Subject alternative name
+- **GIVEN** client `svc` with `tls_client_auth_san_dns` `svc.example.test`
+- **WHEN** it presents a trusted certificate with DNS names `a.example.test` and `svc.example.test`, and then one with only `a.example.test`
+- **THEN** the first is authenticated and the second gets 401 `invalid_client`
+
+### Requirement: Clients authenticate with a self-signed certificate
+A client with `token_endpoint_auth_method` `self_signed_tls_client_auth` SHALL be authenticated when the request's certificate is byte for byte the first `x5c` certificate of a key in the client's `jwks` or at its `jwks_uri`; no chain or validity period is checked. Another certificate MUST get 401 `invalid_client`. A key whose `x5c` certificate holds another public key than the key itself MUST make the key set invalid.
+
+#### Scenario: Registered self-signed certificate
+- **GIVEN** client `dev` with `self_signed_tls_client_auth` and certificate `C` in `x5c` of its `jwks`
+- **WHEN** `dev` sends a client credentials request with `C`
+- **THEN** the answer is 200
+
+#### Scenario: Another self-signed certificate
+- **GIVEN** client `dev` as above
+- **WHEN** it presents a self-signed certificate with the same subject and another key
+- **THEN** the answer is 401 `invalid_client`
+
+#### Scenario: Certificate from the key set URL
+- **GIVEN** client `dev` with `self_signed_tls_client_auth` and a `jwks_uri` serving certificate `C`
+- **WHEN** `dev` sends a request with `C`
+- **THEN** the answer is 200
+
+#### Scenario: x5c with another key
+- **WHEN** the configuration gives a client a JWK whose `x5c` certificate holds another key
+- **THEN** loading fails naming the key and `x5c`
+
+### Requirement: mTLS client settings are validated
+The configuration, admin form, registration and test API client update SHALL accept the mTLS methods and bound tokens under one set of rules: both need `tls.client_certificates`; a method is for confidential clients without a secret; `tls_client_auth` needs `tls.client_ca` and exactly one valid subject setting; `self_signed_tls_client_auth` needs keys. Registration SHALL return what it stored. A broken rule MUST be refused by name, storing nothing.
+
+#### Scenario: Two subject settings
+- **WHEN** the configuration gives client `svc` both `tls_client_auth_subject_dn` and `tls_client_auth_san_dns`
+- **THEN** loading fails naming the two settings
+
+#### Scenario: Method without client certificates
+- **WHEN** the configuration gives a client `tls_client_auth` while `tls.client_certificates` is off
+- **THEN** loading fails naming `tls.client_certificates`
+
+#### Scenario: Registering an mTLS client
+- **GIVEN** registration on and the server asking for client certificates with a CA
+- **WHEN** an app registers with `token_endpoint_auth_method` `tls_client_auth`, `tls_client_auth_san_dns` `svc.example.test` and `tls_client_certificate_bound_access_tokens` `true`
+- **THEN** the answer is 201 with those three members and no `client_secret`, and the client authenticates with a matching certificate
+
+#### Scenario: Registration without a subject
+- **WHEN** an app registers with `tls_client_auth` and no subject setting
+- **THEN** the answer is 400 `invalid_client_metadata` naming the subject settings
+
+#### Scenario: Admin form sets mTLS
+- **GIVEN** the server asking for client certificates with a CA
+- **WHEN** the administrator saves client `svc` with method `tls_client_auth`, subject DN `CN=svc` and bound tokens on
+- **THEN** the client page shows those settings and `svc` authenticates with a matching certificate
+
+#### Scenario: Admin form refuses an invalid name
+- **WHEN** the administrator saves a `tls_client_auth` client with subject DN `CN=svc,=x`
+- **THEN** the form is shown again with an error naming the subject DN, and the client is unchanged
+
+### Requirement: Certificate-bound access tokens
+For a client with `tls_client_certificate_bound_access_tokens`, access tokens from the token endpoint SHALL carry `cnf` `x5t#S256` (base64url SHA-256 of the request's DER certificate) and keep their `token_type`; a public client SHALL get them with a certificate and no authentication. A token request without a certificate MUST get 400 `invalid_request`, and an authorization request returning an access token MUST get `invalid_request`.
+
+#### Scenario: Bound token
+- **GIVEN** client `svc` with `tls_client_auth` and bound tokens, and certificate `C`
+- **WHEN** it redeems an authorization code with `C`
+- **THEN** the access token's `cnf` `x5t#S256` is `C`'s thumbprint and `token_type` is `Bearer`
+
+#### Scenario: Bound token without a certificate
+- **GIVEN** public client `app` with bound tokens
+- **WHEN** it redeems an authorization code without a certificate
+- **THEN** the answer is 400 `invalid_request` and the code is not used up
+
+#### Scenario: Implicit token for a bound client
+- **GIVEN** client `app` with bound tokens and the implicit access token allowed
+- **WHEN** it sends an authorization request with `response_type` `id_token token`
+- **THEN** it is redirected with `error` `invalid_request`
+
+#### Scenario: Public client's refresh token bound
+- **GIVEN** public client `app` with bound tokens, signed in with certificate `C`, holding a refresh token
+- **WHEN** it refreshes with `C`, and then with the new refresh token and another certificate
+- **THEN** the first gets 200 with an access token bound to `C`, and the second 400 `invalid_grant`
+
+#### Scenario: Bound opaque token introspected
+- **GIVEN** the Auth0 profile, client `svc` with bound tokens, and an opaque access token (no audience) issued at IdPify's root token path with certificate `C`
+- **WHEN** `svc` introspects it
+- **THEN** the answer has `cnf` `x5t#S256` `C`'s thumbprint
+
+### Requirement: Userinfo checks the certificate of a bound token
+Userinfo SHALL accept a certificate-bound access token only over a connection whose client certificate has the token's `x5t#S256`. Without a certificate, or with another one, it MUST answer 401 with `WWW-Authenticate` `error="invalid_token"`.
+
+#### Scenario: Userinfo with the bound certificate
+- **GIVEN** an access token bound to certificate `C`
+- **WHEN** userinfo is called with the token over a connection with `C`
+- **THEN** the answer is 200
+
+#### Scenario: Userinfo without the bound certificate
+- **GIVEN** an access token bound to certificate `C`
+- **WHEN** userinfo is called with the token without a certificate, and again with another certificate
+- **THEN** both answers are 401 `invalid_token`
+
+### Requirement: Discovery advertises mTLS
+With `tls.client_certificates`, the root discovery document SHALL list `self_signed_tls_client_auth`, and `tls_client_auth` when `tls.client_ca` is set, in `token_endpoint_auth_methods_supported`, and carry `tls_client_certificate_bound_access_tokens` `true`. Without it the document MUST list neither method and MUST NOT carry the member.
+
+#### Scenario: Discovery with client certificates
+- **GIVEN** the server asking for client certificates with a CA
+- **WHEN** a client reads the discovery document
+- **THEN** it lists both methods and `tls_client_certificate_bound_access_tokens` is `true`
+
+#### Scenario: Discovery without client certificates
+- **WHEN** a client reads the discovery document of a server that does not ask for certificates
+- **THEN** neither method is listed and `tls_client_certificate_bound_access_tokens` is absent
+
+### Requirement: Certificate-bound tokens can be broken on purpose
+A bound client with fault `mtls_wrong_x5t` SHALL receive access tokens whose `cnf` `x5t#S256` is not its certificate's thumbprint; with `mtls_no_cnf`, access tokens without `x5t#S256`. Userinfo over a connection with the client's certificate MUST refuse the first with 401; a client without bound tokens MUST be unaffected.
+
+#### Scenario: Broken certificate-bound tokens
+- **GIVEN** bound client `svc` with fault `mtls_wrong_x5t`, and bound client `svc2` with `mtls_no_cnf`
+- **WHEN** each gets a client credentials token with its certificate
+- **THEN** `svc`'s token has another `x5t#S256` and userinfo refuses it with 401 over `svc`'s connection, and `svc2`'s token has no `cnf`
+
+#### Scenario: Fault on an unbound client
+- **GIVEN** client `web` without bound tokens and fault `mtls_wrong_x5t`
+- **WHEN** it gets a token
+- **THEN** the token has no `cnf`
+
+### Requirement: The test API issues certificate-bound tokens
+`POST /test/token` SHALL accept an optional `x5t_s256` and then return an access token whose `cnf` `x5t#S256` is that value. An `x5t_s256` that is not 43 base64url characters MUST get 400.
+
+#### Scenario: Certificate-bound test token
+- **GIVEN** the test API on
+- **WHEN** a test asks for a token for `web` and `alice` with `x5t_s256` the thumbprint of certificate `C`
+- **THEN** the access token has that `cnf` `x5t#S256`, and userinfo accepts it over a connection with `C` and refuses it without
+
+#### Scenario: Malformed test x5t_s256
+- **GIVEN** the test API on
+- **WHEN** a test asks for a token with `x5t_s256` `abc`
+- **THEN** the answer is 400

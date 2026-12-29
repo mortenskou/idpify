@@ -113,6 +113,9 @@ func runIn(env environment, args []string, stdout, stderr io.Writer, stop <-chan
 	}
 
 	useTLS := cfg.TLS.Cert != "" || cfg.TLS.SelfSigned
+	if useTLS {
+		hs.TLSConfig = server.TLSConfig(cfg)
+	}
 	if cfg.TLS.SelfSigned && cfg.TLS.Cert == "" {
 		u, _ := url.Parse(cfg.Issuer)
 		dir := cfg.DataDir
@@ -124,7 +127,7 @@ func runIn(env environment, args []string, stdout, stderr io.Writer, stop <-chan
 			log.Error("tls", "err", err)
 			return 1
 		}
-		hs.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		hs.TLSConfig.Certificates = []tls.Certificate{cert}
 	}
 
 	if stop == nil {

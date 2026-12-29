@@ -89,6 +89,10 @@ type clientMetadata struct {
 	RequireObject bool
 	RequirePAR    bool
 	RequireDPoP   bool
+	// TLSSubject is a tls_client_auth client's certificate subject;
+	// CertBound is tls_client_certificate_bound_access_tokens.
+	TLSSubject *store.TLSSubject
+	CertBound  bool
 	// IDTokenAlg is id_token_signed_response_alg, AuthorizationAlg
 	// authorization_signed_response_alg; empty for RS256.
 	IDTokenAlg, AuthorizationAlg string
@@ -123,7 +127,8 @@ func badMetadata(desc string) error { return &metadataError{"invalid_client_meta
 // With ciba, the CIBA grant type may be registered.
 // statement, when not nil, handles a software statement: it verifies it
 // and writes its metadata over the members.
-func parseMetadata(r *http.Request, algs, clientAlgs []string, ciba bool, statement func(map[string]json.RawMessage) (string, error)) (*clientMetadata, error) {
+func parseMetadata(r *http.Request, cfg *config.Config, statement func(map[string]json.RawMessage) (string, error)) (*clientMetadata, error) {
+	algs, clientAlgs, ciba := cfg.IDTokenAlgorithms(), cfg.ClientAlgorithms(), cfg.CIBA.Enabled
 	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 64<<10))
 	if err != nil {
 		return nil, badMetadata("the request body could not be read: " + err.Error())
@@ -237,9 +242,9 @@ func parseMetadata(r *http.Request, algs, clientAlgs []string, ciba bool, statem
 	switch m.AuthMethod {
 	case "":
 		m.AuthMethod = authBasic
-	case authBasic, authPost, authNone, config.AuthPrivateKeyJWT, config.AuthClientSecretJWT:
+	case authBasic, authPost, authNone, config.AuthPrivateKeyJWT, config.AuthClientSecretJWT, config.AuthTLSClient, config.AuthSelfSignedTLSClient:
 	default:
-		return nil, badMetadata("token_endpoint_auth_method must be client_secret_basic, client_secret_post, none, private_key_jwt or client_secret_jwt")
+		return nil, badMetadata("token_endpoint_auth_method must be client_secret_basic, client_secret_post, none, private_key_jwt, client_secret_jwt, tls_client_auth or self_signed_tls_client_auth")
 	}
 	if m.JWKSURI, err = str("jwks_uri"); err != nil {
 		return nil, err
@@ -274,6 +279,26 @@ func parseMetadata(r *http.Request, algs, clientAlgs []string, ciba bool, statem
 		if err := json.Unmarshal(v, &m.RequireDPoP); err != nil {
 			return nil, badMetadata("dpop_bound_access_tokens must be a boolean")
 		}
+	}
+	if v, ok := in["tls_client_certificate_bound_access_tokens"]; ok {
+		if err := json.Unmarshal(v, &m.CertBound); err != nil {
+			return nil, badMetadata("tls_client_certificate_bound_access_tokens must be a boolean")
+		}
+	}
+	mt := config.ClientMTLS{Public: m.AuthMethod == authNone, AuthMethod: m.AuthMethod, HasKeys: m.JWKS != nil || m.JWKSURI != "",
+		BoundTokens: m.CertBound, Subjects: map[string]string{}}
+	for _, kind := range config.SubjectKinds {
+		v, err := str(config.SubjectSetting(kind))
+		if err != nil {
+			return nil, err
+		}
+		if v != "" {
+			mt.Subjects[kind] = v
+			m.TLSSubject = &store.TLSSubject{Kind: kind, Value: v}
+		}
+	}
+	if err := cfg.CheckClientMTLS(mt); err != nil {
+		return nil, badMetadata(err.Error())
 	}
 	alg, err := str("id_token_signed_response_alg")
 	if err != nil {
@@ -399,9 +424,10 @@ func (m *clientMetadata) apply(c *store.Client) {
 	c.FrontchannelLogoutURI, c.FrontchannelLogoutSessionRequired = m.FrontchannelURI, m.FrontchannelSessionRequired
 	c.Public = m.AuthMethod == authNone
 	c.AuthMethod = ""
-	if m.AuthMethod == config.AuthPrivateKeyJWT || m.AuthMethod == config.AuthClientSecretJWT {
+	if m.AuthMethod == config.AuthPrivateKeyJWT || m.AuthMethod == config.AuthClientSecretJWT || config.IsMTLSMethod(m.AuthMethod) {
 		c.AuthMethod = m.AuthMethod
 	}
+	c.TLSSubject, c.CertBoundTokens = m.TLSSubject, m.CertBound
 	c.JWKS, c.JWKSURI, c.RequireSignedRequestObject = m.JWKS, m.JWKSURI, m.RequireObject
 	c.RequirePushedAuthorizationRequests = m.RequirePAR
 	c.DPoPBoundAccessTokens = m.RequireDPoP
@@ -410,7 +436,7 @@ func (m *clientMetadata) apply(c *store.Client) {
 	c.AllowedOrigins, c.AllowAnyOrigin = m.AllowedOrigins, m.AllowAnyOrigin
 	c.BackchannelTokenDeliveryMode, c.BackchannelClientNotificationEndpoint = m.DeliveryMode, m.NotificationEndpoint
 	c.BackchannelUserCodeParameter, c.BackchannelAuthRequestSigningAlg = m.UserCode, m.CIBASigningAlg
-	if c.Public || c.AuthMethod == config.AuthPrivateKeyJWT {
+	if c.Public || c.AuthMethod == config.AuthPrivateKeyJWT || config.IsMTLSMethod(c.AuthMethod) {
 		c.Secret = ""
 	} else if c.Secret == "" || needsLongSecret(c) && len(c.Secret) < config.MinSecretJWTLength {
 		c.Secret = store.RandomToken(32)
@@ -475,6 +501,12 @@ func (s *Server) registrationResponse(c *store.Client) map[string]any {
 	out["require_signed_request_object"] = c.RequireSignedRequestObject
 	out["require_pushed_authorization_requests"] = c.RequirePushedAuthorizationRequests
 	out["dpop_bound_access_tokens"] = c.DPoPBoundAccessTokens
+	if s.cfg.TLS.ClientCertificates {
+		out["tls_client_certificate_bound_access_tokens"] = c.CertBoundTokens
+	}
+	if c.TLSSubject != nil {
+		out[config.SubjectSetting(c.TLSSubject.Kind)] = c.TLSSubject.Value
+	}
 	if len(c.AllowedOrigins) > 0 {
 		out["allowed_origins"] = c.AllowedOrigins
 	}
@@ -503,7 +535,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m, err := parseMetadata(r, s.cfg.IDTokenAlgorithms(), s.cfg.ClientAlgorithms(), s.cfg.CIBA.Enabled, s.softwareStatement)
+	m, err := parseMetadata(r, s.cfg, s.softwareStatement)
 	if err != nil {
 		s.metadataFailed(w, err)
 		return
@@ -570,7 +602,7 @@ func (s *Server) handleRegistrationRead(w http.ResponseWriter, r *http.Request, 
 var errRegistrationGone = errors.New("the registration changed")
 
 func (s *Server) handleRegistrationUpdate(w http.ResponseWriter, r *http.Request, c *store.Client) {
-	m, err := parseMetadata(r, s.cfg.IDTokenAlgorithms(), s.cfg.ClientAlgorithms(), s.cfg.CIBA.Enabled, s.softwareStatement)
+	m, err := parseMetadata(r, s.cfg, s.softwareStatement)
 	if err != nil {
 		s.metadataFailed(w, err)
 		return

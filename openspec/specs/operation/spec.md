@@ -4,6 +4,7 @@
 Running IdPify: startup and its configuration source, the configuration file, seeding the store from it, storage, HTTP hardening, and the test API for driving it from tests.
 
 ## Requirements
+
 ### Requirement: Command line
 The binary SHALL take `-config` with the path of the configuration file and `-version` to print its version. An unknown flag MUST exit with status 2. Any startup failure MUST exit with status 1 and a log line that says which stage failed.
 
@@ -965,3 +966,23 @@ JWTs and messages an app makes with its own clock SHALL be checked against real 
 - **GIVEN** the clock moved by `1h`
 - **WHEN** the client authenticates with an assertion whose `exp` is 1 minute before the real time
 - **THEN** the response is 401 `invalid_client`
+
+### Requirement: Client certificates
+With `tls.client_certificates`, the server SHALL ask every TLS client for a certificate on its HTTPS port and accept a handshake without one. `tls.client_ca` SHALL name a PEM file of CA certificates that `tls_client_auth` certificates chain to. Loading MUST fail when `tls.client_certificates` is set without TLS, when `tls.client_ca` is set without `tls.client_certificates`, or when the CA file holds no certificate.
+
+#### Scenario: Certificate asked for, not required
+- **GIVEN** the server runs with `tls.self_signed` and `tls.client_certificates`
+- **WHEN** a TLS client connects, once with a certificate and once without
+- **THEN** the server asks for a certificate in the handshake, and both connections are served
+
+#### Scenario: Client certificates without TLS
+- **WHEN** the configuration sets `tls.client_certificates` and neither `tls.cert` nor `tls.self_signed`
+- **THEN** loading fails naming `tls.client_certificates` and the TLS settings it needs
+
+#### Scenario: CA file without certificates
+- **WHEN** the configuration sets `tls.client_certificates` and a `tls.client_ca` file that holds no PEM certificate
+- **THEN** the server does not start and the error names `tls.client_ca`
+
+#### Scenario: CA file without client certificates
+- **WHEN** the configuration sets `tls.client_ca` without `tls.client_certificates`
+- **THEN** loading fails naming both settings

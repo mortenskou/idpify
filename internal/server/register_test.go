@@ -31,7 +31,7 @@ func (e *env) regCall(method, uri, token, body string) (int, map[string]any) {
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := e.ts.Client().Do(req)
 	if err != nil {
 		e.t.Fatal(err)
 	}
