@@ -425,8 +425,9 @@ func BuildResponse(p ResponseParams, key *rsa.PrivateKey, certDER []byte) (strin
 	return resp.Canonical(), nil
 }
 
-// BuildErrorResponse creates an unsigned error response (e.g. NoPassive).
-func BuildErrorResponse(issuer, destination, inResponseTo, top, second, message string) string {
+// BuildErrorResponse creates an unsigned error response (e.g. NoPassive),
+// issued at now.
+func BuildErrorResponse(issuer, destination, inResponseTo, top, second, message string, now time.Time) string {
 	code := El("samlp:StatusCode", "Value", top)
 	if second != "" {
 		code.Add(El("samlp:StatusCode", "Value", second))
@@ -435,7 +436,7 @@ func BuildErrorResponse(issuer, destination, inResponseTo, top, second, message 
 	if message != "" {
 		status.Add(El("samlp:StatusMessage").T(message))
 	}
-	resp := El("samlp:Response", "ID", NewID(), "Version", "2.0", "IssueInstant", Instant(time.Now()), "Destination", destination)
+	resp := El("samlp:Response", "ID", NewID(), "Version", "2.0", "IssueInstant", Instant(now), "Destination", destination)
 	if inResponseTo != "" {
 		resp.Attrs = append(resp.Attrs, Attr{"InResponseTo", inResponseTo})
 	}
