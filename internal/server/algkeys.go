@@ -3,6 +3,7 @@ package server
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
@@ -18,8 +19,8 @@ import (
 	"github.com/mortenskou/idpify/internal/store"
 )
 
-// Keys of the signing algorithms besides RS256 (PS256, ES256, enabled in
-// signing.algorithms). Each has its own key, generated and kept in the data
+// Keys of the signing algorithms besides RS256 (PS256, ES256, RS384, RS512,
+// ES384 and EdDSA, enabled in signing.algorithms). Each has its own key, generated and kept in the data
 // directory like the RS256 key (signing_key_<alg>.pem and, after a
 // rotation, signing_key_<alg>_previous.pem; no certificates, since SAML
 // uses only the RS256 key), or configured in signing.keys and then used as
@@ -31,14 +32,19 @@ func algPrevKeyFile(alg string) string {
 	return "signing_key_" + strings.ToLower(alg) + "_previous.pem"
 }
 
-// generateAlgKey makes a new key for alg: RSA 2048 for PS256 (and RS256),
-// P-256 for ES256.
+// generateAlgKey makes a new key for alg: P-256 for ES256, P-384 for
+// ES384, Ed25519 for EdDSA, and RSA 2048 for the RSA algorithms.
 func generateAlgKey(alg string) (*jose.Signer, error) {
 	var key crypto.Signer
 	var err error
-	if alg == jose.ES256 {
+	switch alg {
+	case jose.ES256:
 		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	} else {
+	case jose.ES384:
+		key, err = ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	case jose.EdDSA:
+		_, key, err = ed25519.GenerateKey(rand.Reader)
+	default:
 		key, err = rsa.GenerateKey(rand.Reader, 2048)
 	}
 	if err != nil {
@@ -48,8 +54,8 @@ func generateAlgKey(alg string) (*jose.Signer, error) {
 }
 
 // parseAlgKeyPEM reads a private key for alg from PEM: PKCS#8, or SEC 1
-// (EC PRIVATE KEY) for ES256 and PKCS#1 (RSA PRIVATE KEY) for PS256, and
-// checks that it fits alg.
+// (EC PRIVATE KEY) for ES256 and ES384 and PKCS#1 (RSA PRIVATE KEY) for the
+// RSA algorithms, and checks that it fits alg.
 func parseAlgKeyPEM(b []byte, alg string) (*jose.Signer, error) {
 	blk, _ := pem.Decode(b)
 	if blk == nil {
@@ -58,9 +64,9 @@ func parseAlgKeyPEM(b []byte, alg string) (*jose.Signer, error) {
 	var parsed any
 	var err error
 	switch {
-	case blk.Type == "EC PRIVATE KEY" && alg == jose.ES256:
+	case blk.Type == "EC PRIVATE KEY" && (alg == jose.ES256 || alg == jose.ES384):
 		parsed, err = x509.ParseECPrivateKey(blk.Bytes)
-	case blk.Type == "RSA PRIVATE KEY" && alg != jose.ES256:
+	case blk.Type == "RSA PRIVATE KEY" && alg != jose.ES256 && alg != jose.ES384 && alg != jose.EdDSA:
 		parsed, err = x509.ParsePKCS1PrivateKey(blk.Bytes)
 	default:
 		parsed, err = x509.ParsePKCS8PrivateKey(blk.Bytes)
@@ -78,8 +84,11 @@ func parseAlgKeyPEM(b []byte, alg string) (*jose.Signer, error) {
 // algKeyPEM is a signer's private key as PKCS#8 PEM.
 func algKeyPEM(s *jose.Signer) ([]byte, error) {
 	var key any = s.Key
-	if s.EC != nil {
+	switch {
+	case s.EC != nil:
 		key = s.EC
+	case s.Ed != nil:
+		key = s.Ed
 	}
 	b, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
@@ -90,8 +99,11 @@ func algKeyPEM(s *jose.Signer) ([]byte, error) {
 
 // sameKey reports whether two signers hold the same key.
 func sameKey(a, b *jose.Signer) bool {
-	if a.EC != nil {
+	switch {
+	case a.EC != nil:
 		return b.EC != nil && a.EC.Equal(b.EC)
+	case a.Ed != nil:
+		return b.Ed != nil && a.Ed.Equal(b.Ed)
 	}
 	return b.Key != nil && a.Key.Equal(b.Key)
 }
@@ -237,19 +249,20 @@ func signAs(keys *keySnapshot, c *store.Client, alg string, claims map[string]an
 // signWrongAlg signs for the wrong_alg fault: validly, with a published
 // key, but with an algorithm other than alg (the client's). HS256 becomes a
 // valid RS256 token by the published RS256 key (the default). RS256 becomes
-// a PSS signature by the RS256 key under its kid; PS256 a PKCS#1 v1.5
-// signature by the PS256 key under its kid; ES256 a normal RS256 token,
-// except for an access token, which the identity provider's own endpoints
-// must refuse too, and which therefore gets the PSS signature by the RS256
-// key.
+// a PSS signature by the RS256 key under its kid; PS256, RS384 and RS512 a
+// PKCS#1 v1.5 SHA-256 (RS256) signature by their own key under its kid;
+// ES256, ES384 and EdDSA a normal RS256 token, except for an access token,
+// which the identity provider's own endpoints must refuse too, and which
+// therefore gets the PSS signature by the RS256 key.
 func signWrongAlg(keys *keySnapshot, alg string, claims map[string]any, typ string, access bool) (string, error) {
+	nonRSA := alg == jose.ES256 || alg == jose.ES384 || alg == jose.EdDSA
 	switch {
-	case alg == jose.RS256 || alg == jose.ES256 && access:
+	case alg == jose.RS256 || nonRSA && access:
 		rs := keys.current.signer
 		return (&jose.Signer{Key: rs.Key, Alg: jose.PS256, KID: rs.KID}).Sign(claims, typ)
-	case alg == jose.PS256:
-		ps := keys.others[jose.PS256].Current
-		return (&jose.Signer{Key: ps.Key, Alg: jose.RS256, KID: ps.KID}).Sign(claims, typ)
+	case alg == jose.PS256 || alg == jose.RS384 || alg == jose.RS512:
+		own := keys.others[alg].Current
+		return (&jose.Signer{Key: own.Key, Alg: jose.RS256, KID: own.KID}).Sign(claims, typ)
 	}
 	return keys.set.SignAlg(jose.RS256, claims, typ)
 }

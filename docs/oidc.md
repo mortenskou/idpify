@@ -73,7 +73,7 @@ Discovery lists all six response types, the `fragment` mode and the `implicit` g
 
 ## Key-based clients
 
-Apps built for FAPI, Open Banking or Entra ID certificate credentials authenticate with a JWT signed by their private key instead of a secret (`private_key_jwt`, RFC 7523). IdPify keeps only the public keys, as an inline JWK set per client or the URL it publishes them at ([below](#keys-from-a-url)): in `config.json` (`jwks` or `jwks_uri`), on the admin client form ("Public keys" or "Public keys URL"), or in [registration](#dynamic-client-registration). Keys must be RSA of 2048 to 8192 bits or EC P-256; a set with a private part, an RSA key under 2048 or over 8192 bits, another curve, `use` `enc` or a repeated `kid` is refused with an error naming the key and the rule.
+Apps built for FAPI, Open Banking or Entra ID certificate credentials authenticate with a JWT signed by their private key instead of a secret (`private_key_jwt`, RFC 7523). IdPify keeps only the public keys, as an inline JWK set per client or the URL it publishes them at ([below](#keys-from-a-url)): in `config.json` (`jwks` or `jwks_uri`), on the admin client form ("Public keys" or "Public keys URL"), or in [registration](#dynamic-client-registration). Keys must be RSA of 2048 to 8192 bits, EC P-256 or P-384, or OKP Ed25519; a set with a private part, an RSA key under 2048 or over 8192 bits, another curve, `use` `enc` or a repeated `kid` is refused with an error naming the key and the rule.
 
 **A key client.** Set `token_endpoint_auth_method` to `private_key_jwt` (client type "Private key JWT" on the admin form). Such a client has no secret, and a secret sent for it is refused. Secret clients may hold keys too, for request objects.
 
@@ -120,7 +120,7 @@ curl -s http://localhost:8080/token -d grant_type=client_credentials \
 
 The assertion is accepted at `/token`, `/introspect`, `/revoke`, `/device_authorization` and `/par` (and the Entra tenant token path):
 
-- **Signature:** RS256, PS256 (salt as long as the hash) or ES256 (the 64-byte `r||s` form, not DER), with a key of the client's set: the one the header's `kid` names, or any key that fits when there is no `kid`. The algorithm must fit the key type and the key's own `alg` when it has one. `none`, HMAC, other algorithms, `crit`, and keys or key URLs in the header (`jwk`, `jku`, `x5c`, `x5u`) are refused.
+- **Signature:** RS256, RS384, RS512, PS256 (salt as long as the hash), ES256 or ES384 (the raw `r||s` form, 64 or 96 bytes, not DER) or EdDSA (Ed25519), with a key of the client's set: the one the header's `kid` names, or any key that fits when there is no `kid`. The algorithm must fit the key type and the key's own `alg` when it has one. `none`, HMAC, other algorithms, `crit`, and keys or key URLs in the header (`jwk`, `jku`, `x5c`, `x5u`) are refused.
 - **Claims:** `iss` and `sub` are the client ID (and equal `client_id` when the request has one); `aud` is, or is an array holding, the issuer or the URL of the endpoint called; `exp` is in the future and at most an hour ahead; `nbf` and `iat`, when present, are not in the future; `jti` is present. 30 seconds of clock skew are allowed.
 - **Replay:** a `jti` is used once per client until its assertion expires, whether or not the request succeeded. Used `jti`s live in memory: a restart or `/test/reset` forgets them. An assertion with a bad signature uses up nothing.
 - **Errors:** every refusal is 401 `invalid_client`, with an `error_description` naming the failing rule. An assertion together with a secret is refused too.
@@ -153,7 +153,7 @@ A client with keys can send its authorization request as a JWT signed with one o
 - **Requiring them:** `require_signed_request_object` ("Require signed request objects" on the admin form) makes a plain request `invalid_request`.
 - **`request_uri`** works only for one that [`/par`](#pushed-authorization-requests) issued; any other gets `invalid_request_uri`: IdPify never fetches a URL a client names. Encrypted request objects are not supported.
 
-Discovery lists `private_key_jwt`, `token_endpoint_auth_signing_alg_values_supported` (`["RS256","PS256","ES256","HS256"]`, HS256 for [secret-signed assertions](#secret-signed-assertions)) and `request_object_signing_alg_values_supported` (`["RS256","PS256","ES256"]`), `request_parameter_supported: true` and `request_uri_parameter_supported: false`.
+Discovery lists `private_key_jwt`, `token_endpoint_auth_signing_alg_values_supported` (`["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA","HS256"]`, HS256 for [secret-signed assertions](#secret-signed-assertions)) and `request_object_signing_alg_values_supported` (`["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA"]`), `request_parameter_supported: true` and `request_uri_parameter_supported: false`.
 
 **Why no `request_uri` by reference.** It would make IdPify fetch a URL from the request itself, which anyone can send. Client keys can come from a URL ([Keys from a URL](#keys-from-a-url)), but that URL is part of the client's registration, and what it answers never reaches the caller.
 
@@ -182,7 +182,7 @@ DPoP (RFC 9449) binds an access token to a key the client holds, so a stolen tok
 
 **A proof** is a JWT in the `DPoP` header of each request, signed with the client's key, which it carries in its own header:
 
-- header: `typ` `dpop+jwt`, `alg` `RS256`, `PS256` or `ES256`, and `jwk`, the public key: RSA of 2048 to 8192 bits or EC P-256, without private parts. `none`, HMAC, an algorithm that does not fit the key, `jku`, `x5c`, `x5u` and `crit` are refused; `kid` is ignored.
+- header: `typ` `dpop+jwt`, `alg` `RS256`, `PS256`, `ES256`, `RS384`, `RS512`, `ES384` or `EdDSA`, and `jwk`, the public key: RSA of 2048 to 8192 bits, EC P-256 or P-384, or OKP Ed25519, without private parts. `none`, HMAC, an algorithm that does not fit the key, `jku`, `x5c`, `x5u` and `crit` are refused; `kid` is ignored.
 - claims: `jti` (unique), `htm` (the request's method), `htu` (the URL called, without query and fragment; scheme and host in any case, a default port the same as none), `iat` (within 60 seconds of IdPify's clock, either way), and at userinfo `ath`, the base64url SHA-256 of the access token. A `jti` can be used once; used ones are remembered for two minutes, in memory.
 - one `DPoP` header per request. Anything else at the token endpoint is 400 `invalid_dpop_proof`, with an `error_description` naming the rule, and no token. A bad proof never uses up a code or refresh token.
 
@@ -228,7 +228,7 @@ curl -s http://localhost:8080/userinfo -H "Authorization: DPoP <access token>" \
 - **Test API:** [`/test/token`](test-api.md) with `dpop_jkt` returns a bound token, for API tests in CI without a browser (and binds a public client's refresh token).
 - **Memory:** used `jti`s and issued nonces live in memory: a restart or `/test/reset` forgets them.
 
-Discovery lists `dpop_signing_alg_values_supported` (`["RS256","PS256","ES256"]`) at the root and in the Okta and Auth0 profiles' discovery; Entra's, Cognito's and Google's leave it out.
+Discovery lists `dpop_signing_alg_values_supported` (`["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA"]`) at the root and in the Okta and Auth0 profiles' discovery; Entra's, Cognito's and Google's leave it out.
 
 ## Browser apps (CORS)
 

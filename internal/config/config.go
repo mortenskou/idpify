@@ -60,9 +60,9 @@ type Config struct {
 
 	// Signing names PEM files with the RSA signing key and its certificate.
 	// When set they are used instead of a generated key, also in memory.
-	// Algorithms turns on PS256 and ES256 besides RS256, which is always on;
-	// Keys gives a PEM file for an enabled PS256 or ES256 key instead of a
-	// generated one.
+	// Algorithms turns on PS256, ES256, RS384, RS512, ES384, EdDSA and HS256
+	// besides RS256, which is always on; Keys gives a PEM file for an enabled
+	// algorithm's key (not RS256's or HS256's) instead of a generated one.
 	Signing struct {
 		Key         string            `json:"key"`
 		Certificate string            `json:"certificate"`
@@ -1026,7 +1026,8 @@ func (c *Config) checkRotation() error {
 }
 
 // checkSigning refuses an unknown algorithm in signing.algorithms and a
-// key in signing.keys that is not for an enabled PS256 or ES256.
+// key in signing.keys that is not for an enabled algorithm with a key of its
+// own besides RS256.
 func (c *Config) checkSigning() error {
 	for _, a := range c.Signing.Algorithms {
 		if !slices.Contains(jose.Algs, a) && a != jose.HS256 {
@@ -1041,7 +1042,7 @@ func (c *Config) checkSigning() error {
 		case alg == jose.RS256:
 			return fmt.Errorf("signing.keys: RS256 key %q is not accepted here; configure the RS256 key with signing.key and signing.certificate", path)
 		case !slices.Contains(jose.Algs, alg):
-			return fmt.Errorf("signing.keys: %q is not one of: %s, %s", alg, jose.PS256, jose.ES256)
+			return fmt.Errorf("signing.keys: %q is not one of: %s", alg, strings.Join(jose.Algs[1:], ", "))
 		case !c.AlgorithmEnabled(alg):
 			return fmt.Errorf("signing.keys: key %q for %s, but %s is not in signing.algorithms; add it there or remove the key", path, alg, alg)
 		case path == "":
@@ -1078,8 +1079,8 @@ func (c *Config) CheckClientAlg(setting, alg string) error {
 		setting, alg, strings.Join(c.SigningAlgorithms(), ", "))
 }
 
-// SigningAlgorithms returns the enabled signing algorithms in the order
-// RS256, PS256, ES256. RS256 is always enabled.
+// SigningAlgorithms returns the enabled signing algorithms with a key, in
+// the order of jose.Algs. RS256 is always enabled.
 func (c *Config) SigningAlgorithms() []string {
 	var out []string
 	for _, a := range jose.Algs {

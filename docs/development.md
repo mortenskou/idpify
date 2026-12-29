@@ -14,7 +14,7 @@ main.go                      entry point, TLS, graceful shutdown
 Makefile                     optional shortcuts: build (with the release build's flags), test, check, release, image
 internal/config              JSON config with defaults
 internal/store               JSON-file store, PBKDF2 passwords
-internal/jose                JWT signing and verification (RS256, PS256, ES256), JWKS, client JWK sets
+internal/jose                JWT signing and verification (RS256, PS256, ES256, RS384, RS512, ES384, EdDSA, HS256), JWKS, client JWK sets
 internal/totp                RFC 6238
 internal/cbor                minimal CBOR decoder (for WebAuthn)
 internal/webauthn            registration + assertion verification

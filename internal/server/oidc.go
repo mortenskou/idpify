@@ -1159,10 +1159,13 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 			accessToken = jose.Tamper(accessToken)
 		}
 	}
-	// halfHash is at_hash and c_hash, wrong on purpose under wrong_hash.
-	halfHash := jose.HalfHash
+	// halfHash is at_hash and c_hash with the hash of the client's ID token
+	// algorithm (not of a fault token's header), wrong on purpose under
+	// wrong_hash.
+	idAlg := algOr(c.IDTokenAlg)
+	halfHash := func(v string) string { return jose.HalfHash(idAlg, v) }
 	if c.Fault == faultWrongHash {
-		halfHash = func(v string) string { return jose.HalfHash(v + "x") }
+		halfHash = func(v string) string { return jose.HalfHash(idAlg, v+"x") }
 	}
 	resp := map[string]any{
 		"access_token": accessToken, "token_type": tokenType,
@@ -1203,7 +1206,7 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 		idCtx := claimCtx{kind: claimsIDToken, user: u, client: c, scope: scope, lineage: lin, grant: o.grant, org: o.org, front: o.front}
 		s.profileClaims(idCtx, claims)
 		s.profileFault(idCtx, claims)
-		idToken, err := sign(algOr(c.IDTokenAlg), claims, "JWT", false)
+		idToken, err := sign(idAlg, claims, "JWT", false)
 		if err != nil {
 			return nil, &oauthError{500, "server_error", err.Error()}
 		}

@@ -36,7 +36,7 @@ Everything IdPify does at a glance, its endpoints, and the specifications it imp
 - Dynamic client registration and management (RFC 7591/7592), when enabled
 - Consent page per client with a choice per scope, remembered per scope, with `prompt=consent`, `consent_required` and withdrawal on the account page
 - `prompt=none|login`, `max_age`, `acr_values=mfa`, `nonce`, the `iss` response parameter (RFC 9207)
-- ID tokens signed with RS256, or per client [PS256 or ES256](signing-keys.md#signing-algorithms), with `amr` (`pwd`, `otp`, `hwk`, `user`, `mfa`), `acr` (`1fa`/`mfa`), `auth_time`, `sid`, `at_hash`, `c_hash`, groups and custom claims
+- ID tokens signed with RS256, or per client [PS256, ES256, RS384, RS512, ES384, EdDSA](signing-keys.md#signing-algorithms) or [HS256](signing-keys.md#hs256-id-tokens), with `amr` (`pwd`, `otp`, `hwk`, `user`, `mfa`), `acr` (`1fa`/`mfa`), `auth_time`, `sid`, `at_hash`, `c_hash`, groups and custom claims
 - Access tokens are RFC 9068-style JWTs (`typ: at+jwt`; under the Auth0 profile `typ: JWT` by default, as Auth0's)
 
 **SAML 2.0 IdP**
@@ -121,7 +121,8 @@ IdPify implements these specifications, or the parts listed. It is not certified
 - [RFC 8414](https://rfc.dk/rfc8414): Authorization server metadata (`/.well-known/oauth-authorization-server`)
 - [RFC 7515](https://rfc.dk/rfc7515): JSON Web Signature
 - [RFC 7517](https://rfc.dk/rfc7517): JSON Web Key (`/jwks` and client key sets)
-- [RFC 7518](https://rfc.dk/rfc7518): JSON Web Algorithms (RS256, PS256 and ES256 for our tokens and from clients)
+- [RFC 7518](https://rfc.dk/rfc7518): JSON Web Algorithms (RS256, PS256, ES256, RS384, RS512, ES384 and HS256 for our tokens and from clients)
+- [RFC 8037](https://rfc.dk/rfc8037): EdDSA (Ed25519) signatures and `OKP` keys, for our tokens and from clients
 - [RFC 7519](https://rfc.dk/rfc7519): JSON Web Token
 - [RFC 7523](https://rfc.dk/rfc7523): JWT client authentication (`private_key_jwt`) and the JWT bearer grant used for on-behalf-of
 - [RFC 9068](https://rfc.dk/rfc9068): JWT access tokens (`typ: at+jwt`)

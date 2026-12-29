@@ -226,7 +226,7 @@ The details are in [`docs`](docs/), one page per topic:
 - [OpenID Connect and OAuth 2.0](docs/oidc.md): refresh tokens, consent, implicit and hybrid flows, `private_key_jwt`, signed request objects, PAR, DPoP, CORS, APIs and token exchange, dynamic registration, the device flow, CIBA, back- and front-channel logout.
 - [SAML 2.0](docs/saml.md): encrypted NameIDs and attributes, and SOAP Single Logout.
 - [Emulation profiles](docs/profiles.md): replacing Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In and Firebase Authentication, with each profile's paths, claims, faults and library settings.
-- [Signing keys](docs/signing-keys.md): rotating the key, PS256 and ES256, and the algorithm faults.
+- [Signing keys](docs/signing-keys.md): rotating the key, the other signing algorithms (PS256, ES256, RS384, RS512, ES384, EdDSA, HS256), and the algorithm faults.
 - [Provisioning (SCIM)](docs/provisioning.md): SCIM 2.0 targets, what is sent when, Entra's PATCH style, faults and the request log.
 - [Test API](docs/test-api.md): the test-mode password grant, and reset, tokens without a browser, key rotation, CIBA answers and revoking a user's sessions over HTTP.
 - [Security testing with faults](docs/faults.md): every fault, what your app must do about it, outages (slow or unavailable endpoints), and a CI sketch.

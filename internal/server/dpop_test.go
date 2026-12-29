@@ -936,7 +936,7 @@ func TestUserinfoDPoPChallengeOffered(t *testing.T) {
 	st, hdr, out := e.call("GET", "/userinfo", nil, nil)
 	wantOAuthError(t, "no token", st, out, 401, "invalid_request")
 	vals := hdr.Values("WWW-Authenticate")
-	if len(vals) != 2 || vals[0] != "Bearer" || vals[1] != `DPoP algs="RS256 PS256 ES256"` {
+	if len(vals) != 2 || vals[0] != "Bearer" || vals[1] != `DPoP algs="RS256 PS256 ES256 RS384 RS512 ES384 EdDSA"` {
 		t.Fatalf("WWW-Authenticate %q", vals)
 	}
 }
@@ -1047,7 +1047,7 @@ func TestDPoPResetForgetsJTIsAndNonces(t *testing.T) {
 func wantDPoPAlgs(t *testing.T, what string, doc map[string]any) {
 	t.Helper()
 	got, _ := json.Marshal(doc["dpop_signing_alg_values_supported"])
-	if string(got) != `["RS256","PS256","ES256"]` {
+	if string(got) != `["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA"]` {
 		t.Fatalf("%s: dpop_signing_alg_values_supported %s", what, got)
 	}
 }

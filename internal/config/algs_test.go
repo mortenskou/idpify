@@ -44,9 +44,29 @@ func TestSigningAlgorithmsLoad(t *testing.T) {
 
 // Spec: signing-keys / Unknown algorithm
 func TestSigningAlgorithmsUnknown(t *testing.T) {
-	for _, list := range []string{`["RS256","HS512"]`, `["ES384"]`, `["none"]`, `["es256"]`} {
-		wantLoadErr(t, list, `{`+minimalAdmin+`, "signing": {"algorithms": `+list+`}}`, "signing.algorithms", "RS256", "PS256", "ES256")
+	for _, list := range []string{`["RS256","HS512"]`, `["ES512"]`, `["Ed25519"]`, `["PS384"]`, `["none"]`, `["es256"]`, `["eddsa"]`} {
+		wantLoadErr(t, list, `{`+minimalAdmin+`, "signing": {"algorithms": `+list+`}}`, "signing.algorithms",
+			"RS256", "PS256", "ES256", "RS384", "RS512", "ES384", "EdDSA", "HS256")
 	}
+}
+
+// The configuration's half of signing-keys "Added algorithms enabled".
+func TestSigningAlgorithmsAdded(t *testing.T) {
+	c, err := Load(writeConfig(t, `{`+minimalAdmin+`, "signing": {"algorithms": ["EdDSA", "ES384", "RS512", "RS384", "HS256"], "keys": {"ES384": "p384.pem", "EdDSA": "ed.pem"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(c.SigningAlgorithms(), ","); got != "RS256,RS384,RS512,ES384,EdDSA" {
+		t.Errorf("enabled %s", got)
+	}
+	if got := strings.Join(c.ClientAlgorithms(), ","); got != "RS256,RS384,RS512,ES384,EdDSA" {
+		t.Errorf("client algorithms %s", got)
+	}
+	// A key for an added algorithm that is not enabled, or one that is not
+	// supported, is refused with the accepted names.
+	wantLoadErr(t, "ES384 not enabled", `{`+minimalAdmin+`, "signing": {"keys": {"ES384": "p384.pem"}}}`, "signing.keys", "ES384", "signing.algorithms")
+	wantLoadErr(t, "ES512 key", `{`+minimalAdmin+`, "signing": {"algorithms": ["ES384"], "keys": {"ES512": "p521.pem"}}}`,
+		"signing.keys", "ES512", "PS256", "ES256", "RS384", "RS512", "ES384", "EdDSA")
 }
 
 // Spec: signing-keys / Configured key of the wrong type

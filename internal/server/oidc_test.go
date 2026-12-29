@@ -521,7 +521,7 @@ func TestRefreshTokens(t *testing.T) {
 	}
 	// at_hash binds the ID token to its access token.
 	// Spec: oidc / at_hash binds the access token
-	if c["at_hash"] != jose.HalfHash(out["access_token"].(string)) {
+	if c["at_hash"] != jose.HalfHash(jose.RS256, out["access_token"].(string)) {
 		t.Fatal("at_hash does not match the access token")
 	}
 
