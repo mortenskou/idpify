@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mortenskou/idpify/internal/config"
 	"github.com/mortenskou/idpify/internal/store"
 )
 
@@ -160,6 +161,8 @@ type testUser struct {
 	Claims   *map[string]any `json:"claims"`
 	Disabled *bool           `json:"disabled"`
 	Admin    *bool           `json:"admin"`
+	// CIBAUserCode sets the user's CIBA user code; "" removes it.
+	CIBAUserCode *string `json:"ciba_user_code"`
 }
 
 func (t testUser) apply(u *store.User) error {
@@ -190,6 +193,19 @@ func (t testUser) apply(u *store.User) error {
 			return err
 		}
 		u.PasswordHash = h
+	}
+	if t.CIBAUserCode != nil {
+		if err := config.CheckCIBAUserCode(*t.CIBAUserCode); err != nil {
+			return err
+		}
+		u.CIBAUserCodeHash = ""
+		if *t.CIBAUserCode != "" {
+			h, err := store.HashPassword(*t.CIBAUserCode)
+			if err != nil {
+				return err
+			}
+			u.CIBAUserCodeHash = h
+		}
 	}
 	return nil
 }

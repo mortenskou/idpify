@@ -551,6 +551,7 @@ func (s *Server) providerDiscovery(doc map[string]any) {
 		delete(doc, "backchannel_authentication_endpoint")
 		delete(doc, "backchannel_token_delivery_modes_supported")
 		delete(doc, "backchannel_user_code_parameter_supported")
+		delete(doc, "backchannel_authentication_request_signing_alg_values_supported")
 	}
 	if lacks(deviceGrantType) {
 		delete(doc, "device_authorization_endpoint")

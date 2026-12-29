@@ -103,6 +103,10 @@ type clientMetadata struct {
 	// DeliveryMode ("" for poll, or "ping") and NotificationEndpoint are
 	// the client's CIBA settings.
 	DeliveryMode, NotificationEndpoint string
+	// UserCode and CIBASigningAlg are backchannel_user_code_parameter and
+	// backchannel_authentication_request_signing_alg.
+	UserCode       bool
+	CIBASigningAlg string
 	// SoftwareStatement is the verified statement, "" for none;
 	// SoftwareID and SoftwareVersion are the metadata of those names.
 	SoftwareStatement, SoftwareID, SoftwareVersion string
@@ -312,17 +316,19 @@ func parseMetadata(r *http.Request, algs, clientAlgs []string, ciba bool, statem
 	if m.NotificationEndpoint, err = str("backchannel_client_notification_endpoint"); err != nil {
 		return nil, err
 	}
-	var userCode bool
 	if v, ok := in["backchannel_user_code_parameter"]; ok {
-		if err := json.Unmarshal(v, &userCode); err != nil {
+		if err := json.Unmarshal(v, &m.UserCode); err != nil {
 			return nil, badMetadata("backchannel_user_code_parameter must be a boolean")
 		}
 	}
-	if err := config.CheckCIBADelivery(mode, m.NotificationEndpoint, userCode); err != nil {
+	if err := config.CheckCIBADelivery(mode, m.NotificationEndpoint); err != nil {
 		return nil, badMetadata(err.Error())
 	}
-	if _, ok := in["backchannel_authentication_request_signing_alg"]; ok {
-		return nil, badMetadata("backchannel_authentication_request_signing_alg is not supported: signed CIBA requests are not accepted")
+	if m.CIBASigningAlg, err = str("backchannel_authentication_request_signing_alg"); err != nil {
+		return nil, err
+	}
+	if err := config.CheckCIBASigningAlg(m.CIBASigningAlg, m.JWKS, m.JWKSURI); err != nil {
+		return nil, badMetadata(err.Error())
 	}
 	m.DeliveryMode = normalizeDeliveryMode(mode)
 	grants, given, err := list("grant_types")
@@ -403,6 +409,7 @@ func (m *clientMetadata) apply(c *store.Client) {
 	c.UserinfoAlg, c.IDTokenEncAlg, c.IDTokenEncEnc = m.UserinfoAlg, m.IDTokenEncAlg, m.IDTokenEncEnc
 	c.AllowedOrigins, c.AllowAnyOrigin = m.AllowedOrigins, m.AllowAnyOrigin
 	c.BackchannelTokenDeliveryMode, c.BackchannelClientNotificationEndpoint = m.DeliveryMode, m.NotificationEndpoint
+	c.BackchannelUserCodeParameter, c.BackchannelAuthRequestSigningAlg = m.UserCode, m.CIBASigningAlg
 	if c.Public || c.AuthMethod == config.AuthPrivateKeyJWT {
 		c.Secret = ""
 	} else if c.Secret == "" || needsLongSecret(c) && len(c.Secret) < config.MinSecretJWTLength {
@@ -474,7 +481,10 @@ func (s *Server) registrationResponse(c *store.Client) map[string]any {
 	out["allow_any_origin"] = c.AllowAnyOrigin
 	if c.BackchannelTokenDeliveryMode != "" || c.BackchannelClientNotificationEndpoint != "" || slices.Contains(c.Registration.GrantTypes, cibaGrantType) {
 		out["backchannel_token_delivery_mode"] = deliveryModeOr(c.BackchannelTokenDeliveryMode)
-		out["backchannel_user_code_parameter"] = false
+		out["backchannel_user_code_parameter"] = c.BackchannelUserCodeParameter
+		if a := c.BackchannelAuthRequestSigningAlg; a != "" {
+			out["backchannel_authentication_request_signing_alg"] = a
+		}
 		if c.BackchannelClientNotificationEndpoint != "" {
 			out["backchannel_client_notification_endpoint"] = c.BackchannelClientNotificationEndpoint
 		}

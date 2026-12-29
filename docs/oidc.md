@@ -398,7 +398,7 @@ curl -s -X DELETE -H "Authorization: Bearer $RAT" http://localhost:8080/register
 - **Afterwards:** a registered client is an ordinary client. It gets the default second-factor policy and can be edited, rotated and deleted in the admin UI, where it is marked "Registered". A `PUT` replaces the metadata and keeps the `client_id` and secret. Configured clients and clients made in the admin UI can't be read or changed through `/register`: the answer is 401, as for a wrong token.
 - **Housekeeping:** registered clients stay until deleted, also across restarts with a `data_dir`. `/test/reset` removes them.
 - **Browser apps:** `allowed_origins` and `allow_any_origin`, checked like the [configuration settings](#browser-apps-cors) (400 `invalid_client_metadata` for a value that is not an origin, or `*` without `allow_any_origin`). Reads return them.
-- **CIBA:** `backchannel_token_delivery_mode` (`poll` or `ping`; `push` is refused), `backchannel_client_notification_endpoint` (required for `ping`), and `backchannel_user_code_parameter` (only `false`). With CIBA on, `grant_types` may list `urn:openid:params:grant-type:ciba` (not for a public client). `backchannel_authentication_request_signing_alg` is refused: signed CIBA requests are not supported. Reads return them. See [CIBA](#ciba).
+- **CIBA:** `backchannel_token_delivery_mode` (`poll` or `ping`; `push` is refused), `backchannel_client_notification_endpoint` (required for `ping`), `backchannel_user_code_parameter` and `backchannel_authentication_request_signing_alg` (which needs `jwks` or `jwks_uri`). With CIBA on, `grant_types` may list `urn:openid:params:grant-type:ciba` (not for a public client). `backchannel_authentication_request_signing_alg` is refused: signed CIBA requests are not supported. Reads return them. See [CIBA](#ciba).
 - **Keys:** `jwks` (inline public keys, checked like the `jwks` setting) or `jwks_uri` ([fetched](#keys-from-a-url); not both), `token_endpoint_auth_method` `private_key_jwt` (needs one of them; no secret is issued) or `client_secret_jwt` (a secret is issued, for [HS256 assertions](#secret-signed-assertions)), `request_uris` ([request objects by reference](#request-objects-by-reference)), `require_signed_request_object`, `require_pushed_authorization_requests` and `dpop_bound_access_tokens` (see [DPoP](#dpop); `dpop_nonce` is not registration metadata and is ignored). Reads return them.
 - **Userinfo and ID token encryption:** `userinfo_signed_response_alg`, `id_token_encrypted_response_alg` and `id_token_encrypted_response_enc` (see [Encrypted ID tokens and signed userinfo](#encrypted-id-tokens-and-signed-userinfo)), checked like the configuration settings; reads return them when set, the content encryption with its default.
 - **Authorization response algorithm:** `authorization_signed_response_alg` for [JARM](#signed-authorization-responses-jarm), any enabled algorithm allowed for the profile but HS256; reads return it (RS256 when not given).
@@ -523,7 +523,9 @@ Every answer a CIBA client must handle can be reached on purpose:
 | `invalid_client` (401) | `/bc-authorize` | No secret, a wrong secret or an unknown client. |
 | `unauthorized_client` | `/bc-authorize` | A public client. |
 | `invalid_scope` | `/bc-authorize` | A `scope` without `openid`. |
-| `invalid_request` | `/bc-authorize` | Neither or both hints, `login_hint_token` or `user_code` (not supported), a `requested_expiry` outside 1–3600, or a ping client without `client_notification_token`. |
+| `invalid_request` | `/bc-authorize` | Neither or both hints, `login_hint_token`, a `user_code` from a client without user codes, a `requested_expiry` outside 1–3600, a ping client without `client_notification_token`, an unsigned request from a client that signs, or a signed request that fails a check. |
+| `missing_user_code` | `/bc-authorize` | No `user_code` from a client with `backchannel_user_code_parameter`. |
+| `invalid_user_code` | `/bc-authorize` | A wrong `user_code`, or one for a user without a code. |
 | `invalid_binding_message` | `/bc-authorize` | A `binding_message` over 100 characters or with a line break. |
 | `unknown_user_id` | `/bc-authorize` | A hint that names no user or a disabled one, or an ID token that is forged, from another issuer or for another client. This answer tells whether a username exists, which is fine for a test IdP. |
 | `authorization_pending` | `/token` | Poll before the user has answered. |
@@ -536,7 +538,11 @@ All errors but `invalid_client` are 400.
 
 **Faults** for ping clients: `ciba_ping_wrong_token` sends the ping with another bearer token, and `ciba_ping_missing` sends none, so you can test that the app checks the token and falls back to polling. Neither changes the tokens, and the token faults don't change the ping.
 
-**Not supported:** push mode (refused in the configuration, the admin form and registration), `user_code`, `login_hint_token`, signed authentication requests, and an Entra tenant alias (Entra ID has no CIBA). CIBA requests live in memory: a restart or `/test/reset` drops them. Any confidential client can start a request for any user, so keep the switch for test environments.
+**User codes:** give a user a `ciba_user_code` (in the configuration, on the admin user page or with the test API's `PATCH /test/users/{username}`) and the client `"backchannel_user_code_parameter": true`. The client must then send the user's code as `user_code`, so an app cannot start sign-ins for a user who has not told it their code.
+
+**Signed requests:** a client can send its parameters as `request`, a JWT signed with one of its keys (`jwks` or `jwks_uri`) with `aud` the issuer, `iss` its client ID, `exp`, `iat`, `nbf` and `jti`; the claims are the parameters and other form parameters are ignored, but the client still authenticates. With `backchannel_authentication_request_signing_alg` set, the client must sign, with that algorithm. Discovery lists the algorithms in `backchannel_authentication_request_signing_alg_values_supported`.
+
+**Not supported:** push mode (refused in the configuration, the admin form and registration), `login_hint_token`, and an Entra tenant alias (Entra ID has no CIBA). CIBA requests live in memory: a restart or `/test/reset` drops them. Any confidential client can start a request for any user, so keep the switch for test environments.
 
 ## Back-channel logout
 

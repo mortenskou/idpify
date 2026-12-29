@@ -185,6 +185,11 @@ func (s *Server) handleAdminUserSave(w http.ResponseWriter, r *http.Request, ses
 		}
 	}
 	password := form.Get("password")
+	cibaCode, removeCIBACode := form.Get("ciba_user_code"), form.Get("ciba_user_code_remove") == "on"
+	if err := config.CheckCIBAUserCode(cibaCode); err != nil {
+		s.adminUserFormError(w, r, sess, admin, id, fmt.Sprintf("CIBA user code must be at least %d characters. Enter a longer one, or leave it empty.", config.MinCIBAUserCode))
+		return
+	}
 	totpSecret := strings.TrimSpace(form.Get("totp_secret"))
 	if totpSecret != "" {
 		if _, err := totp.DecodeSecret(totpSecret); err != nil {
@@ -220,6 +225,16 @@ func (s *Server) handleAdminUserSave(w http.ResponseWriter, r *http.Request, ses
 		}
 		if totpSecret != "" {
 			x.TOTPSecret, x.TOTPEnabled, x.TOTPLastStep, x.TOTPEnrolledAt = totpSecret, true, 0, time.Now().UTC()
+		}
+		switch {
+		case removeCIBACode:
+			x.CIBAUserCodeHash = ""
+		case cibaCode != "":
+			h, err := store.HashPassword(cibaCode)
+			if err != nil {
+				return err
+			}
+			x.CIBAUserCodeHash = h
 		}
 		return nil
 	}
@@ -402,8 +417,9 @@ type clientForm struct {
 	// FaultProfile names the profile the stored fault needs when the
 	// server runs another one.
 	FaultProfile string
-	// DeliveryModes are the CIBA token delivery modes.
-	DeliveryModes []option
+	// DeliveryModes are the CIBA token delivery modes, CIBASigningAlgs the
+	// choices for signed CIBA requests.
+	DeliveryModes, CIBASigningAlgs []option
 	// KeysFetch is the last fetch from the client's jwks_uri, nil for none.
 	KeysFetch *jwksStatus
 }
@@ -414,6 +430,16 @@ var deliveryModes = []option{
 	{"", "Poll — the app polls the token endpoint (default)"},
 	{config.CIBAPing, "Ping — the app is notified, then polls"},
 }
+
+// cibaSigningAlgs are the choices for signed CIBA requests: none, or a
+// client JWT algorithm.
+var cibaSigningAlgs = func() []option {
+	o := []option{{"", "Not required"}}
+	for _, a := range jose.ClientAlgs {
+		o = append(o, option{a, a})
+	}
+	return o
+}()
 
 // Client types on the admin form.
 const (
@@ -481,7 +507,7 @@ func (s *Server) newClientForm(c *store.Client, isNew bool) clientForm {
 		UserinfoAlgs:  append([]option{{"", "JSON (not signed)"}}, s.algOptions()...),
 		EncAlgs:       encAlgOptions,
 		EncEncs:       encEncOptions,
-		DeliveryModes: deliveryModes}
+		DeliveryModes: deliveryModes, CIBASigningAlgs: cibaSigningAlgs}
 	// A stored fault of another profile (saved before a profile switch)
 	// stays selected, with a warning that it does nothing here.
 	if p := config.FaultProfile(c.Fault); p != "" && p != s.prof.name {
@@ -563,6 +589,8 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		AllowedOrigins:                        splitList(form.Get("allowed_origins")),
 		AllowAnyOrigin:                        form.Get("allow_any_origin") == "on",
 		EmptyGroups:                           form.Get("empty_groups") == "on",
+		BackchannelUserCodeParameter:          form.Get("backchannel_user_code_parameter") == "on",
+		BackchannelAuthRequestSigningAlg:      form.Get("backchannel_authentication_request_signing_alg"),
 	}
 	if c.IDTokenEncAlg == "" {
 		c.IDTokenEncEnc = "" // the select keeps its value when encryption is off
@@ -678,7 +706,7 @@ func (s *Server) checkClient(c *store.Client, typ, jwksText, mode, storedFault s
 	if c.TokenExchange && c.Public {
 		errMsg = "Token exchange needs a confidential client. Turn off Public client or token exchange."
 	}
-	if err := config.CheckCIBADelivery(mode, c.BackchannelClientNotificationEndpoint, false); err != nil {
+	if err := config.CheckCIBADelivery(mode, c.BackchannelClientNotificationEndpoint); err != nil {
 		switch {
 		case mode != "" && mode != config.CIBAPoll && mode != config.CIBAPing:
 			errMsg = "CIBA delivery mode: choose Poll or Ping from the list."
@@ -722,6 +750,12 @@ func (s *Server) checkClient(c *store.Client, typ, jwksText, mode, storedFault s
 		}
 	case c.AuthMethod == config.AuthPrivateKeyJWT:
 		errMsg = "A private key JWT client needs at least one public key. Paste its JWK set into Public keys, or enter the URL it is fetched from."
+	}
+	if errMsg == "" && config.CheckCIBASigningAlg(c.BackchannelAuthRequestSigningAlg, c.JWKS, c.JWKSURI) != nil {
+		errMsg = "Signed CIBA requests need the client's public keys to verify them with. Add them under Public keys, or choose Not required."
+		if !slices.Contains(jose.ClientAlgs, c.BackchannelAuthRequestSigningAlg) {
+			errMsg = "Signed CIBA requests: choose an algorithm from the list."
+		}
 	}
 	if errMsg == "" {
 		if err := config.CheckIDTokenEncryption(c.IDTokenEncAlg, c.IDTokenEncEnc, c.JWKS, c.JWKSURI); err != nil {
