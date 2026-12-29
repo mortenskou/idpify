@@ -310,12 +310,14 @@ A front end often calls API A, which calls API B as the same user. IdPify can is
 
 The access token's `aud` is then the API, and its `scope` claim holds the API's scope names (`read write`, not the full strings). `client_id` stays the client that asked. The ID token is still for that client, and the response's `scope` is what was asked for. This works for every grant: the code flow, refresh, client credentials, the password grant, the device flow and `/test/token`. With the [Entra profile](profiles.md#replacing-entra-id), a user's token for an API also has `scp` (the same names) and `azp` (the client that asked).
 
+**Resource indicators** (RFC 8707) name the API with a `resource` parameter instead, at `/authorize`, `/par` and the token endpoint's client credentials, password and token-exchange grants: `api://<client_id>`, or the API client's ID when that is an absolute URI (an API whose client ID is `https://api.example/`, say). Scope names the API exposes then stand for its scopes, so `resource=api://api-b&scope=openid read` is `openid api://api-b/read`, and with none the token gets all of the API's scopes. The response's `scope` shows the full API scopes. When a code is redeemed or a refresh token used, a `resource` must name the API the tokens are for; another one is `invalid_target` and, as with a wrong PKCE verifier, uses the code or refresh token up. A `resource` that is not an absolute URI, has a fragment, names no API, appears twice, or names another API than the scope's is `invalid_target`. The device flow and CIBA, on-behalf-of, and an emulated provider's own paths don't read `resource` (except that token exchange there refuses it, as before).
+
 A request may combine the OIDC scopes (`openid`, `profile`, `email`, `groups`, `offline_access`) with scopes of one API. Scopes of two APIs, a name the API does not expose, or an API scope next to any other scope is `invalid_scope`: in the redirect for an authorization request, as a 400 from the token endpoint. A scope like `api://other/read`, where `other` exposes no API scopes, is an ordinary scope, as before. Any client may ask for any API's scopes.
 
 **Token exchange.** A confidential client with `token_exchange` can swap a user's access token addressed to it for one addressed to an API. Discovery lists both grant types while at least one client may (a profile's discovery only those its provider has: see [Emulation profiles](profiles.md)). Two forms, both at `/token`; on-behalf-of also at the Entra tenant token endpoint, which refuses RFC 8693 as Entra does:
 
 ```sh
-# RFC 8693 token exchange; audience=api-b instead of scope asks for all of api-b's scopes
+# RFC 8693 token exchange; audience=api-b or resource=api://api-b instead of scope asks for all of api-b's scopes
 curl -u api-a:api-a-secret http://localhost:8080/token \
   -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
   -d subject_token="$USER_TOKEN" \
@@ -333,6 +335,10 @@ curl -u api-a:api-a-secret http://localhost:8080/token \
 ```
 
 The new access token keeps the user's `sub`, `auth_time`, `amr` and `sid` (and `oid` and `tid` with the Entra profile). It has a new `jti` and the usual lifetime. There is no ID token, even when `openid` is asked for. The requesting client's `fault` applies, so API B can be tested against broken exchanged tokens.
+
+The subject token is addressed to the requesting client when its `aud` is that client, or an array that holds it (as the Auth0 profile's tokens for an API and userinfo have).
+
+**Actor tokens** (RFC 8693 delegation). With `actor_token` and `actor_token_type=urn:ietf:params:oauth:token-type:access_token`, the new token says who acts for the user. The actor token is an access token from this IdP addressed to the requesting client, for a user or an app: typically API A's own client credentials token. The new token gets `act` with the actor's `sub`, and the subject token's `act`, if it had one, nested inside, so a chain of APIs reads as `{"sub": "api-b", "act": {"sub": "api-a"}}`. Without an actor token the subject token's `act` is kept. Introspection returns `act`. An emulated provider's own token paths refuse actor tokens, as before.
 
 **Refresh tokens.** On-behalf-of returns a `refresh_token` for API A when the scope includes `offline_access`, as Entra does; MSAL always sends it. RFC 8693 returns none, with or without `offline_access`, as Keycloak, Okta and Google STS do by default.
 
@@ -361,13 +367,13 @@ Errors (all 400):
 | Error | When |
 |---|---|
 | `unauthorized_client` | The client does not have `token_exchange`. |
-| `invalid_request` | RFC 8693: no `subject_token`, a `subject_token_type` or `requested_token_type` other than the access token type, or an `actor_token`. On-behalf-of: `requested_token_use` is not `on_behalf_of`, or no `assertion`. |
-| `invalid_target` | An `audience` that is not an API, or not the API that `scope` names, or a `resource` parameter. |
-| `invalid_grant` | The user's token is not an unexpired access token from this IdP addressed to the requesting client (an ID token, an app-only token, a token for another client, a tampered one), or the user is gone or disabled. |
+| `invalid_request` | RFC 8693: no `subject_token`, a `subject_token_type` or `requested_token_type` other than the access token type, an `actor_token` without `actor_token_type` or the other way round, or an `actor_token_type` other than the access token type. On-behalf-of: `requested_token_use` is not `on_behalf_of`, or no `assertion`. |
+| `invalid_target` | An `audience` or `resource` that is not an API, or not the API that `scope` names. |
+| `invalid_grant` | The user's token is not an unexpired access token from this IdP addressed to the requesting client (an ID token, an app-only token, a token for another client, a tampered one), or the user is gone or disabled. The same for the actor token, which may also be an app's. |
 | `invalid_grant` with `"suberror": "consent_required"` | The requesting client has `consent` and the user has not agreed to these scopes for it. The user agrees by signing in to that client once with the same scopes. |
 | `invalid_scope` | `scope` names no API, or a scope the API does not expose. |
 
-Access tokens are not revoked at logout, so an exchanged token stays valid until it expires, as in Entra. Not supported: custom App ID URIs, restricting which clients may ask for an API, the `act` claim and actor tokens, `resource` indicators (RFC 8707), exchanging ID tokens, refresh tokens or tokens from other issuers, and token exchange through dynamic client registration.
+Access tokens are not revoked at logout, so an exchanged token stays valid until it expires, as in Entra. Not supported: custom App ID URIs, restricting which clients may ask for an API, the `may_act` claim, actor tokens other than access tokens, exchanging ID tokens, refresh tokens or tokens from other issuers, and token exchange through dynamic client registration.
 
 ## Dynamic client registration
 

@@ -122,13 +122,19 @@ const (
 // one addressed to an API: RFC 8693 (with issued_token_type in the answer)
 // or on-behalf-of. Neither gives an ID token; on-behalf-of gives a refresh
 // token with offline_access, as Entra does, RFC 8693 none.
-func (s *Server) exchangeGrant(w http.ResponseWriter, client *store.Client, f url.Values, jkt string) {
+//
+// An RFC 8693 actor token (an access token addressed to the requester)
+// makes the new token's act claim, nesting the subject token's; without
+// one the subject token's act is kept. At the provider surface (prov)
+// actor tokens and resource stay refused.
+func (s *Server) exchangeGrant(w http.ResponseWriter, client *store.Client, f url.Values, jkt string, prov bool) {
 	if !client.TokenExchange || client.Public {
 		tokenError(w, oauthError{400, "unauthorized_client", "this client may not exchange tokens; an administrator can allow it (token_exchange) for a confidential client"})
 		return
 	}
 	rfc8693 := f.Get("grant_type") == tokenExchangeGrantType
 	subject, scope, audience := f.Get("assertion"), f.Get("scope"), ""
+	actorTok, actorType := f.Get("actor_token"), f.Get("actor_token_type")
 	if !rfc8693 {
 		switch {
 		case f.Get("requested_token_use") != "on_behalf_of":
@@ -140,8 +146,17 @@ func (s *Server) exchangeGrant(w http.ResponseWriter, client *store.Client, f ur
 		}
 	} else {
 		switch {
-		case f.Has("actor_token") || f.Has("actor_token_type"):
+		case prov && (actorTok != "" || actorType != ""):
 			tokenError(w, oauthError{400, "invalid_request", "actor tokens (delegation) are not supported"})
+			return
+		case actorTok != "" && actorType == "":
+			tokenError(w, oauthError{400, "invalid_request", "actor_token_type is required with actor_token"})
+			return
+		case actorType != "" && actorTok == "":
+			tokenError(w, oauthError{400, "invalid_request", "actor_token_type is given without an actor_token"})
+			return
+		case actorType != "" && actorType != accessTokenTypeURN:
+			tokenError(w, oauthError{400, "invalid_request", "actor_token_type must be " + accessTokenTypeURN})
 			return
 		case f.Get("subject_token") == "":
 			tokenError(w, oauthError{400, "invalid_request", "subject_token is required"})
@@ -152,7 +167,7 @@ func (s *Server) exchangeGrant(w http.ResponseWriter, client *store.Client, f ur
 		case f.Has("requested_token_type") && f.Get("requested_token_type") != accessTokenTypeURN:
 			tokenError(w, oauthError{400, "invalid_request", "requested_token_type must be " + accessTokenTypeURN + " or left out"})
 			return
-		case f.Has("resource"):
+		case prov && f.Has("resource"):
 			tokenError(w, oauthError{400, "invalid_target", "resource is not supported; name the API with scope or audience"})
 			return
 		}
@@ -174,7 +189,7 @@ func (s *Server) exchangeGrant(w http.ResponseWriter, client *store.Client, f ur
 	}
 	authTimeUnix, isUser := jose.NumericClaim(claims, "auth_time")
 	switch {
-	case s.addressee(claims) != client.ID:
+	case !s.addressedTo(claims, client.ID):
 		tokenError(w, oauthError{400, "invalid_grant", fmt.Sprintf("the subject token is addressed to %v, not to the requesting client %q", s.addressee(claims), client.ID)})
 		return
 	case !isUser:
@@ -204,6 +219,29 @@ func (s *Server) exchangeGrant(w http.ResponseWriter, client *store.Client, f ur
 			"error_description": fmt.Sprintf("the user has not agreed to these scopes for %q; they agree by signing in to it once with these scopes", client.ID)})
 		return
 	}
+	act, _ := claims["act"].(map[string]any)
+	if actorTok != "" {
+		ac, err := s.verifyAccessToken(actorTok)
+		if err != nil {
+			tokenError(w, oauthError{400, "invalid_grant", "the actor token is not a valid access token of this identity provider: " + err.Error()})
+			return
+		}
+		if !s.addressedTo(ac, client.ID) {
+			tokenError(w, oauthError{400, "invalid_grant", fmt.Sprintf("the actor token is addressed to %v, not to the requesting client %q", s.addressee(ac), client.ID)})
+			return
+		}
+		if _, ofUser := jose.NumericClaim(ac, "auth_time"); ofUser {
+			if au, err := s.tokenUser(ac); err != nil || au.Disabled {
+				tokenError(w, oauthError{400, "invalid_grant", "the actor token's user no longer exists or is disabled"})
+				return
+			}
+		}
+		na := map[string]any{"sub": ac["sub"]}
+		if act != nil {
+			na["act"] = act
+		}
+		act = na
+	}
 	sid, _ := claims["sid"].(string)
 	authTime := time.Unix(authTimeUnix, 0)
 	var amr []string
@@ -214,7 +252,7 @@ func (s *Server) exchangeGrant(w http.ResponseWriter, client *store.Client, f ur
 			}
 		}
 	}
-	resp, oerr := s.buildTokens(client, u, scope, "", sid, authTime, amr, tokenOpts{jkt: jkt, refresh: !rfc8693, exchange: !rfc8693})
+	resp, oerr := s.buildTokens(client, u, scope, "", sid, authTime, amr, tokenOpts{jkt: jkt, refresh: !rfc8693, exchange: !rfc8693, act: act})
 	if oerr != nil {
 		tokenError(w, *oerr)
 		return
@@ -238,4 +276,16 @@ func (s *Server) addressee(claims map[string]any) any {
 		return t.Client.ID
 	}
 	return nil
+}
+
+// addressedTo says whether an access token is addressed to the client: its
+// addressee, or one of the values of an aud array.
+func (s *Server) addressedTo(claims map[string]any, id string) bool {
+	switch a := s.addressee(claims).(type) {
+	case string:
+		return a == id
+	case []any:
+		return slices.Contains(a, any(id))
+	}
+	return false
 }
