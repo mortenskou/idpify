@@ -341,6 +341,14 @@ func (f *fakeSCIM) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		w.WriteHeader(204)
+	case r.Method == "DELETE" && strings.HasPrefix(path, "/Groups/"):
+		id := pathID(path, "/Groups/")
+		if f.groups[id] == nil {
+			f.write(w, 404, scimError(404, "no such group"))
+			return
+		}
+		delete(f.groups, id)
+		w.WriteHeader(204)
 	default:
 		f.write(w, 404, scimError(404, "unknown endpoint"))
 	}
@@ -1113,18 +1121,20 @@ func TestSCIMMemberRemoved(t *testing.T) {
 	t.Parallel()
 	f := newFakeSCIM(t)
 	s := newSCIMEnv(t, f, withGroups)
+	s.createUser("bob", func(v url.Values) { v.Set("groups", "admins, eng") })
 	s.createUser("alice", func(v url.Values) { v.Set("groups", "admins, eng") })
 	uid, _ := f.user("alice")
+	bid, _ := f.user("bob")
 	gid, _ := f.group("admins")
 	f.forget()
 	s.saveUser("alice", func(v url.Values) { v.Set("groups", "eng") })
 	wantLines(t, f, "PATCH /Groups/"+gid)
 	wantOps(t, f.received()[0], `remove members[value eq "`+uid+`"]`)
-	if _, g := f.group("admins"); g == nil || len(g.Members) != 0 {
+	if _, g := f.group("admins"); g == nil || !slices.Equal(g.Members, []string{bid}) {
 		t.Fatalf("group %+v", g)
 	}
-	// Deleting the user removes her from her remaining group; no group is
-	// deleted.
+	// Deleting the user removes her from her remaining group; bob still
+	// has it, so no group is deleted.
 	f.forget()
 	eid, _ := f.group("eng")
 	s.deleteUser("alice")
@@ -1182,6 +1192,8 @@ func TestSCIMStandardStyle(t *testing.T) {
 	f := newFakeSCIM(t)
 	f.idFor["alice"] = "42"
 	s := newSCIMEnv(t, f, withGroups)
+	// bob keeps admins, so it is not deleted when alice leaves it.
+	s.createUser("bob", func(v url.Values) { v.Set("groups", "admins") })
 	s.createUser("alice", func(v url.Values) { v.Set("groups", "admins") })
 	gid, _ := f.group("admins")
 	f.forget()
@@ -1203,6 +1215,8 @@ func TestSCIMEntraStyle(t *testing.T) {
 	f := newFakeSCIM(t)
 	f.idFor["alice"] = "42"
 	s := newSCIMEnv(t, f, func(p *config.ProvisioningSeed) { p.ProvisionGroups, p.PatchStyle = true, config.PatchEntra })
+	// bob keeps admins, so it is not deleted when alice leaves it.
+	s.createUser("bob", func(v url.Values) { v.Set("groups", "admins") })
 	s.createUser("alice", func(v url.Values) { v.Set("groups", "admins") })
 	gid, _ := f.group("admins")
 	r := f.received()
@@ -1275,6 +1289,8 @@ func TestSCIMStopsAfterTransportError(t *testing.T) {
 	t.Parallel()
 	f := newFakeSCIM(t)
 	s := newSCIMEnv(t, f, withGroups)
+	// bob keeps admins, so alice leaving it is a PATCH.
+	s.createUser("bob", func(v url.Values) { v.Set("groups", "admins") })
 	id := s.provisioned("alice", func(v url.Values) { v.Set("groups", "admins") })
 	s.srv.scimTimeout.Store(int64(200 * time.Millisecond))
 	f.answer("PATCH /Users/"+id, scimAnswer{status: 200, delay: 3 * time.Second})

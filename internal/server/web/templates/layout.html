@@ -90,7 +90,7 @@
 
 {{define "alerts"}}
 {{if .Flash}}<div class="ma-alert ma-alert--success" role="status">{{icon "checkCircle" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-title">{{.Flash}}</div></div></div>{{end}}
-{{if .Warning}}<div class="ma-alert ma-alert--warning" role="status">{{icon "alert" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-title">{{.Warning}}</div>{{if .ProvFailed}}<div class="ma-alert-text">Failed at: {{range $i, $t := .ProvFailed}}{{if $i}}, {{end}}<a href="/admin/provisioning/{{$t.Value}}#log">{{$t.Label}}</a>{{end}}</div>{{end}}</div></div>{{end}}
+{{if .Warning}}<div class="ma-alert ma-alert--warning" role="status">{{icon "alert" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-title">{{.Warning}}</div>{{if .ProvFailed}}<div class="ma-alert-text">{{.ProvLabel}}: {{range $i, $t := .ProvFailed}}{{if $i}}, {{end}}<a href="/admin/provisioning/{{$t.Value}}#log">{{$t.Label}}</a>{{end}}</div>{{end}}</div></div>{{end}}
 {{if .Error}}<div class="ma-alert ma-alert--danger" role="alert">{{icon "xCircle" "ma-alert-icon"}}<div class="ma-alert-body"><div class="ma-alert-title">{{.Error}}</div></div></div>{{end}}
 {{end}}
 

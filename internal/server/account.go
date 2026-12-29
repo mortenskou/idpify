@@ -43,6 +43,7 @@ var flashMessages = map[string]string{
 var warningMessages = map[string]string{
 	"revoked-unconfirmed":       "Session revoked, but an app did not confirm the back-channel logout. The log says why.",
 	"saved-provisioning-failed": "Saved, but a provisioning request failed. The change stands in IdPify; the target's log says what the app answered.",
+	"saved-provisioning-held":   "Saved. A provisioning target is in quarantine, so the change waits for its next retry. Provision now on the target's page sends it at once.",
 	"target-off":                "This target is switched off, so nothing was sent. Turn on Enabled and save the target first.",
 	"no-user":                   "There is no user with that username, so nothing was sent. Check the spelling on the Users page.",
 }

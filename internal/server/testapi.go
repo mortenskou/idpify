@@ -95,6 +95,7 @@ func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
 	s.toolkitMFA.clear()
 	s.jwks.clear()
 	s.scimLog.clear()
+	s.startCycles()
 	s.resetOutages()
 	s.resetRateLimits()
 	s.lockout.clear()

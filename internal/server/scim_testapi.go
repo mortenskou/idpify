@@ -25,6 +25,7 @@ func (s *Server) provisioningAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /test/provisioning/{target}/users/{username}", k(s.handleTestProvisioningUser(s.deprovisionOnDemand)))
 	mux.HandleFunc("PATCH /test/provisioning/{target}", k(s.handleTestProvisioningSwitch))
 	mux.HandleFunc("GET /test/provisioning/{target}/log", k(s.handleTestProvisioningLog))
+	mux.HandleFunc("GET /test/provisioning/{target}", k(s.handleTestProvisioningStatus))
 	mux.HandleFunc("POST /test/users", k(s.handleTestUserCreate))
 	mux.HandleFunc("PATCH /test/users/{username}", k(s.handleTestUserChange))
 	mux.HandleFunc("DELETE /test/users/{username}", k(s.handleTestUserDelete))
@@ -130,6 +131,18 @@ func (s *Server) handleTestProvisioningSwitch(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"target": id, "enabled": *req.Enabled})
+}
+
+// handleTestProvisioningStatus is GET /test/provisioning/{target}: the
+// target's schedule and quarantine.
+func (s *Server) handleTestProvisioningStatus(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("target")
+	t, err := s.store.Target(id)
+	if err != nil {
+		provisioningError(w, id, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.provisioningStatus(t))
 }
 
 func (s *Server) handleTestProvisioningLog(w http.ResponseWriter, r *http.Request) {

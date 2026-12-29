@@ -100,7 +100,7 @@ func seedTarget(st *store.Store, ps config.ProvisioningSeed, overwrite bool) err
 	}
 	return st.PutTarget(&store.ProvisioningTarget{ID: ps.ID, Name: ps.Name, Disabled: !ps.IsEnabled(), BaseURL: ps.BaseURL,
 		Token: ps.Token, ScopeGroups: ps.ScopeGroups, ProvisionGroups: ps.ProvisionGroups, Deprovision: ps.Deprovision,
-		PatchStyle: ps.PatchStyle, ExternalID: ps.ExternalID, Fault: ps.Fault}, !exists)
+		PatchStyle: ps.PatchStyle, ExternalID: ps.ExternalID, Fault: ps.Fault, CycleInterval: ps.CycleInterval}, !exists)
 }
 
 // seedUser creates the user when no user has its username. In overwrite
