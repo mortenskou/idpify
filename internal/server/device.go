@@ -98,6 +98,11 @@ func (s *Server) handleDeviceAuthorization(w http.ResponseWriter, r *http.Reques
 	}
 	s.corsClient(r, client)
 	f := r.PostForm
+	style := s.deviceStyleFor(r)
+	if sc := style.deviceScopeRefused(f.Get("scope")); sc != "" {
+		tokenError(w, oauthError{400, "invalid_scope", "scope " + sc + " is not allowed for the device flow; use openid, email or profile"})
+		return
+	}
 	// Under a profile that reads audience, the API is settled here, as at
 	// the authorization endpoint.
 	target, _, oerr := s.apiFor(apiRequest{audience: f.Get("audience"), scope: f.Get("scope"), grant: deviceGrantType, client: client})
@@ -125,20 +130,13 @@ func (s *Server) handleDeviceAuthorization(w http.ResponseWriter, r *http.Reques
 	}
 	s.devices.put(deviceCode, g, ttl)
 	uri := s.cfg.Issuer + "/device"
-	shown := showUserCode(g.UserCode)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"device_code":               deviceCode,
-		"user_code":                 shown,
-		"verification_uri":          uri,
-		"verification_uri_complete": uri + "?user_code=" + url.QueryEscape(shown),
-		"expires_in":                int(lifetime.Seconds()),
-		"interval":                  int(interval.Seconds()),
-		"message":                   fmt.Sprintf("To sign in, use a web browser to open the page %s and enter the code %s to authenticate.", uri, shown),
-	})
+	writeJSON(w, http.StatusOK, deviceAnswer(style, deviceCode, showUserCode(g.UserCode), uri, lifetime, interval))
 }
 
 // deviceTokenGrant answers a device's poll at the token endpoint.
-func (s *Server) deviceTokenGrant(w http.ResponseWriter, client *store.Client, deviceCode, jkt string) {
+// base carries the request's DPoP thumbprint and provider flag.
+func (s *Server) deviceTokenGrant(w http.ResponseWriter, r *http.Request, client *store.Client, deviceCode string, base tokenOpts) {
+	style := s.deviceStyleFor(r)
 	var (
 		result string
 		grant  deviceGrant
@@ -153,17 +151,17 @@ func (s *Server) deviceTokenGrant(w http.ResponseWriter, client *store.Client, d
 	}
 	switch result {
 	case pollInvalid:
-		tokenError(w, oauthError{400, "invalid_grant", "device code is invalid, already used or belongs to another client"})
+		s.devicePollError(w, r, style, pollInvalid, 0, oauthError{400, "invalid_grant", "device code is invalid, already used or belongs to another client"})
 	case pollExpired:
 		s.dropDevice(deviceCode, grant.UserCode)
-		tokenError(w, oauthError{400, "expired_token", "the device code expired; request a new one"})
+		s.devicePollError(w, r, style, pollExpired, 0, oauthError{400, "expired_token", "the device code expired; request a new one"})
 	case pollSlowDown:
-		tokenError(w, oauthError{400, "slow_down", fmt.Sprintf("polling too fast; wait %d seconds between requests", int(grant.Interval.Seconds()))})
+		s.devicePollError(w, r, style, pollSlowDown, grant.Interval, oauthError{400, "slow_down", fmt.Sprintf("polling too fast; wait %d seconds between requests", int(grant.Interval.Seconds()))})
 	case devicePending:
-		tokenError(w, oauthError{400, "authorization_pending", "the user has not answered yet"})
+		s.devicePollError(w, r, style, pollPending, 0, oauthError{400, "authorization_pending", "the user has not answered yet"})
 	case deviceDenied:
 		s.dropDevice(deviceCode, grant.UserCode)
-		tokenError(w, oauthError{400, "access_denied", "the user denied the request"})
+		s.devicePollError(w, r, style, pollDenied, 0, oauthError{400, "access_denied", "the user denied the request"})
 	case deviceApproved:
 		s.dropDevice(deviceCode, grant.UserCode)
 		u, err := s.store.User(grant.UserID)
@@ -171,7 +169,7 @@ func (s *Server) deviceTokenGrant(w http.ResponseWriter, client *store.Client, d
 			tokenError(w, oauthError{400, "invalid_grant", "user no longer exists or is disabled"})
 			return
 		}
-		s.issueTokens(w, client, u, grant.Scope, "", grant.SID, grant.AuthTime, grant.AMR, tokenOpts{refresh: true, jkt: jkt, grant: deviceGrantType, audience: grant.Audience})
+		s.issueTokens(w, client, u, grant.Scope, "", grant.SID, grant.AuthTime, grant.AMR, tokenOpts{refresh: true, jkt: base.jkt, provider: base.provider, grant: deviceGrantType, audience: grant.Audience})
 	default:
 		tokenError(w, oauthError{400, "invalid_grant", "device code is invalid"})
 	}

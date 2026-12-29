@@ -9,6 +9,8 @@ The OpenID Connect and OAuth 2.0 features that have settings or rules worth know
   - [Keys from a URL](#keys-from-a-url)
 - [Signed request objects](#signed-request-objects)
 - [Pushed authorization requests](#pushed-authorization-requests)
+- [Signed authorization responses (JARM)](#signed-authorization-responses-jarm)
+- [Encrypted ID tokens and signed userinfo](#encrypted-id-tokens-and-signed-userinfo)
 - [DPoP](#dpop)
 - [Browser apps (CORS)](#browser-apps-cors)
 - [APIs and token exchange](#apis-and-token-exchange)
@@ -73,7 +75,7 @@ Discovery lists all six response types, the `fragment` mode and the `implicit` g
 
 ## Key-based clients
 
-Apps built for FAPI, Open Banking or Entra ID certificate credentials authenticate with a JWT signed by their private key instead of a secret (`private_key_jwt`, RFC 7523). IdPify keeps only the public keys, as an inline JWK set per client or the URL it publishes them at ([below](#keys-from-a-url)): in `config.json` (`jwks` or `jwks_uri`), on the admin client form ("Public keys" or "Public keys URL"), or in [registration](#dynamic-client-registration). Keys must be RSA of 2048 to 8192 bits or EC P-256; a set with a private part, an RSA key under 2048 or over 8192 bits, another curve, `use` `enc` or a repeated `kid` is refused with an error naming the key and the rule.
+Apps built for FAPI, Open Banking or Entra ID certificate credentials authenticate with a JWT signed by their private key instead of a secret (`private_key_jwt`, RFC 7523). IdPify keeps only the public keys, as an inline JWK set per client or the URL it publishes them at ([below](#keys-from-a-url)): in `config.json` (`jwks` or `jwks_uri`), on the admin client form ("Public keys" or "Public keys URL"), or in [registration](#dynamic-client-registration). Keys must be RSA of 2048 to 8192 bits, EC P-256 or P-384, or OKP Ed25519; a set with a private part, an RSA key under 2048 or over 8192 bits, another curve, `use` `enc` or a repeated `kid` is refused with an error naming the key and the rule.
 
 **A key client.** Set `token_endpoint_auth_method` to `private_key_jwt` (client type "Private key JWT" on the admin form). Such a client has no secret, and a secret sent for it is refused. Secret clients may hold keys too, for request objects.
 
@@ -120,7 +122,7 @@ curl -s http://localhost:8080/token -d grant_type=client_credentials \
 
 The assertion is accepted at `/token`, `/introspect`, `/revoke`, `/device_authorization` and `/par` (and the Entra tenant token path):
 
-- **Signature:** RS256, PS256 (salt as long as the hash) or ES256 (the 64-byte `r||s` form, not DER), with a key of the client's set: the one the header's `kid` names, or any key that fits when there is no `kid`. The algorithm must fit the key type and the key's own `alg` when it has one. `none`, HMAC, other algorithms, `crit`, and keys or key URLs in the header (`jwk`, `jku`, `x5c`, `x5u`) are refused.
+- **Signature:** RS256, RS384, RS512, PS256 (salt as long as the hash), ES256 or ES384 (the raw `r||s` form, 64 or 96 bytes, not DER) or EdDSA (Ed25519), with a key of the client's set: the one the header's `kid` names, or any key that fits when there is no `kid`. The algorithm must fit the key type and the key's own `alg` when it has one. `none`, HMAC, other algorithms, `crit`, and keys or key URLs in the header (`jwk`, `jku`, `x5c`, `x5u`) are refused.
 - **Claims:** `iss` and `sub` are the client ID (and equal `client_id` when the request has one); `aud` is, or is an array holding, the issuer or the URL of the endpoint called; `exp` is in the future and at most an hour ahead; `nbf` and `iat`, when present, are not in the future; `jti` is present. 30 seconds of clock skew are allowed.
 - **Replay:** a `jti` is used once per client until its assertion expires, whether or not the request succeeded. Used `jti`s live in memory: a restart or `/test/reset` forgets them. An assertion with a bad signature uses up nothing.
 - **Errors:** every refusal is 401 `invalid_client`, with an `error_description` naming the failing rule. An assertion together with a secret is refused too.
@@ -153,7 +155,7 @@ A client with keys can send its authorization request as a JWT signed with one o
 - **Requiring them:** `require_signed_request_object` ("Require signed request objects" on the admin form) makes a plain request `invalid_request`.
 - **`request_uri`** works only for one that [`/par`](#pushed-authorization-requests) issued; any other gets `invalid_request_uri`: IdPify never fetches a URL a client names. Encrypted request objects are not supported.
 
-Discovery lists `private_key_jwt`, `token_endpoint_auth_signing_alg_values_supported` (`["RS256","PS256","ES256","HS256"]`, HS256 for [secret-signed assertions](#secret-signed-assertions)) and `request_object_signing_alg_values_supported` (`["RS256","PS256","ES256"]`), `request_parameter_supported: true` and `request_uri_parameter_supported: false`.
+Discovery lists `private_key_jwt`, `token_endpoint_auth_signing_alg_values_supported` (`["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA","HS256"]`, HS256 for [secret-signed assertions](#secret-signed-assertions)) and `request_object_signing_alg_values_supported` (`["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA"]`), `request_parameter_supported: true` and `request_uri_parameter_supported: false`.
 
 **Why no `request_uri` by reference.** It would make IdPify fetch a URL from the request itself, which anyone can send. Client keys can come from a URL ([Keys from a URL](#keys-from-a-url)), but that URL is part of the client's registration, and what it answers never reaches the caller.
 
@@ -176,13 +178,51 @@ curl -s -u web:web-secret http://localhost:8080/par -d response_type=code \
 
 Discovery lists `pushed_authorization_request_endpoint` (`{issuer}/par`, also under the Entra profile, which has no tenant path for it) and `require_pushed_authorization_requests: false`. `request_uri_parameter_supported` stays `false`: that is about fetching requests by reference, which IdPify does not do.
 
+## Signed authorization responses (JARM)
+
+FAPI apps and some OAuth libraries ask for the authorization response as a signed JWT (JARM, "JWT Secured Authorization Response Mode"), so the redirect back from IdPify cannot be forged or swapped:
+
+```sh
+# The browser goes to:
+http://localhost:8080/authorize?client_id=web&redirect_uri=http://localhost:3000/callback&response_type=code&scope=openid&state=xyz&response_mode=query.jwt
+# and comes back with one parameter:
+http://localhost:3000/callback?response=eyJhbGciOiJSUzI1NiIsImtpZCI6...
+# whose claims are {"iss": "http://localhost:8080", "aud": "web", "exp": ..., "iat": ..., "code": "...", "state": "xyz"}
+```
+
+- **Modes:** `query.jwt`, `fragment.jwt` and `form_post.jwt` put `response` in the query, the fragment, or a page that posts it; `jwt` is `query.jwt` for `response_type=code` and `fragment.jwt` for the [implicit and hybrid types](#implicit-and-hybrid-flows). `query.jwt` with a type that returns tokens is refused (`invalid_request`, sent as `fragment.jwt`), as the JWT is signed but not encrypted.
+- **Claims:** `iss`, `aud` (the client ID), `iat`, `exp` (ten minutes later) and the response parameters as they would otherwise be sent (`code`, `state`, `access_token`, `token_type`, `expires_in` as a string, `id_token`, `scope`). Check the signature with the JWKS, then `iss`, `aud` and `exp`, before you read the code.
+- **Errors** are signed too (`error`, `error_description`, `state`), once the client and redirect URI are known. An unknown client or unregistered redirect URI is a 400 page, as without JARM.
+- **Algorithm:** `authorization_signed_response_alg` per client (config, admin form "Authorization response algorithm", [registration](#dynamic-client-registration), the test API), RS256 by default, any [enabled algorithm](signing-keys.md#signing-algorithms) but HS256. `/par` and [request objects](#signed-request-objects) take the modes as `/authorize` does.
+- **Faults:** `jarm_expired`, `jarm_wrong_audience`, `jarm_wrong_issuer`, `jarm_bad_signature` and `jarm_alg_none` break only the response JWT; see [Faults](faults.md#faults-and-what-your-app-must-do).
+
+Discovery lists the four modes in `response_modes_supported` and `authorization_signing_alg_values_supported` (the enabled algorithms but HS256). No emulated provider offers JARM, so their paths (Entra's tenant paths, Okta's, Cognito's, Google's) refuse the modes as an unsupported `response_mode`, and their discovery documents leave both out; IdPify's own `/authorize` keeps them under every profile.
+
+## Encrypted ID tokens and signed userinfo
+
+Apps built for Keycloak, Ping, Connect2id or regulated profiles may ask for ID tokens encrypted to their own key, and for userinfo as a signed JWT (OpenID Connect Core 10.2 and 5.3.2). Per client:
+
+```json
+{"client_id": "web", "jwks": {"keys": [{"kty": "RSA", "use": "enc", "kid": "app-enc", "n": "...", "e": "AQAB"}]},
+ "id_token_encrypted_response_alg": "RSA-OAEP-256", "id_token_encrypted_response_enc": "A256GCM",
+ "userinfo_signed_response_alg": "ES256"}
+```
+
+- **Encrypted ID tokens:** every ID token, from `/token` and from the [authorization endpoint](#implicit-and-hybrid-flows), is signed as usual and then encrypted as a compact JWE (five parts, `cty` `JWT`, the key's `kid`) to the client's RSA key with `use` `enc`. Decrypt it with your private key, then verify the inner token as always. `id_token_encrypted_response_alg` is `RSA-OAEP` or `RSA-OAEP-256`; `id_token_encrypted_response_enc` is `A128CBC-HS256` (the default), `A256CBC-HS512`, `A128GCM` or `A256GCM`. Access, refresh and logout tokens are not encrypted.
+- **The key** is an RSA key with `use` `enc` in the client's `jwks` or at its [`jwks_uri`](#keys-from-a-url). It only ever encrypts: an assertion or request object signed with it is refused. With inline keys a set without such a key is refused when the client is saved; with `jwks_uri` the token request answers 500 `server_error` when the keys can't be fetched or have none.
+- **Signed userinfo:** with `userinfo_signed_response_alg`, `/userinfo` answers `Content-Type: application/jwt`, a JWT signed with that algorithm (any [enabled algorithm](signing-keys.md#signing-algorithms) but HS256) holding the usual claims plus `iss` and `aud` (the client ID). Without it, userinfo is JSON.
+- **Settings** are in the configuration, the admin client form ("Userinfo response", "ID token encryption", "Content encryption"), [registration](#dynamic-client-registration) and the test API's client call.
+- **Faults:** `id_token_unencrypted` (a plain signed ID token although encryption is set), `id_token_wrong_key` (encrypted to another key under the client's `kid`), `userinfo_unsigned` (JSON although a JWT is set) and `userinfo_bad_signature`; see [Faults](faults.md#faults-and-what-your-app-must-do).
+
+Discovery lists `userinfo_signing_alg_values_supported`, `id_token_encryption_alg_values_supported` and `id_token_encryption_enc_values_supported`. No emulated provider offers either feature, so their paths (Entra's tenant paths, Okta's, Google's and the others) issue plain ID tokens and JSON userinfo, and their discovery documents leave the three out.
+
 ## DPoP
 
 DPoP (RFC 9449) binds an access token to a key the client holds, so a stolen token is useless without the key. Clients that send a `DPoP` header get bound tokens; clients that don't see no change at all.
 
 **A proof** is a JWT in the `DPoP` header of each request, signed with the client's key, which it carries in its own header:
 
-- header: `typ` `dpop+jwt`, `alg` `RS256`, `PS256` or `ES256`, and `jwk`, the public key: RSA of 2048 to 8192 bits or EC P-256, without private parts. `none`, HMAC, an algorithm that does not fit the key, `jku`, `x5c`, `x5u` and `crit` are refused; `kid` is ignored.
+- header: `typ` `dpop+jwt`, `alg` `RS256`, `PS256`, `ES256`, `RS384`, `RS512`, `ES384` or `EdDSA`, and `jwk`, the public key: RSA of 2048 to 8192 bits, EC P-256 or P-384, or OKP Ed25519, without private parts. `none`, HMAC, an algorithm that does not fit the key, `jku`, `x5c`, `x5u` and `crit` are refused; `kid` is ignored.
 - claims: `jti` (unique), `htm` (the request's method), `htu` (the URL called, without query and fragment; scheme and host in any case, a default port the same as none), `iat` (within 60 seconds of IdPify's clock, either way), and at userinfo `ath`, the base64url SHA-256 of the access token. A `jti` can be used once; used ones are remembered for two minutes, in memory.
 - one `DPoP` header per request. Anything else at the token endpoint is 400 `invalid_dpop_proof`, with an `error_description` naming the rule, and no token. A bad proof never uses up a code or refresh token.
 
@@ -228,7 +268,7 @@ curl -s http://localhost:8080/userinfo -H "Authorization: DPoP <access token>" \
 - **Test API:** [`/test/token`](test-api.md) with `dpop_jkt` returns a bound token, for API tests in CI without a browser (and binds a public client's refresh token).
 - **Memory:** used `jti`s and issued nonces live in memory: a restart or `/test/reset` forgets them.
 
-Discovery lists `dpop_signing_alg_values_supported` (`["RS256","PS256","ES256"]`) at the root and in the Okta and Auth0 profiles' discovery; Entra's, Cognito's and Google's leave it out.
+Discovery lists `dpop_signing_alg_values_supported` (`["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA"]`) at the root and in the Okta and Auth0 profiles' discovery; Entra's, Cognito's and Google's leave it out.
 
 ## Browser apps (CORS)
 
@@ -340,6 +380,9 @@ curl -s -X DELETE -H "Authorization: Bearer $RAT" http://localhost:8080/register
 - **Browser apps:** `allowed_origins` and `allow_any_origin`, checked like the [configuration settings](#browser-apps-cors) (400 `invalid_client_metadata` for a value that is not an origin, or `*` without `allow_any_origin`). Reads return them.
 - **CIBA:** `backchannel_token_delivery_mode` (`poll` or `ping`; `push` is refused), `backchannel_client_notification_endpoint` (required for `ping`), and `backchannel_user_code_parameter` (only `false`). With CIBA on, `grant_types` may list `urn:openid:params:grant-type:ciba` (not for a public client). `backchannel_authentication_request_signing_alg` is refused: signed CIBA requests are not supported. Reads return them. See [CIBA](#ciba).
 - **Keys:** `jwks` (inline public keys, checked like the `jwks` setting) or `jwks_uri` ([fetched](#keys-from-a-url); not both), `token_endpoint_auth_method` `private_key_jwt` (needs one of them; no secret is issued) or `client_secret_jwt` (a secret is issued, for [HS256 assertions](#secret-signed-assertions)), `require_signed_request_object`, `require_pushed_authorization_requests` and `dpop_bound_access_tokens` (see [DPoP](#dpop); `dpop_nonce` is not registration metadata and is ignored). Reads return them.
+- **Userinfo and ID token encryption:** `userinfo_signed_response_alg`, `id_token_encrypted_response_alg` and `id_token_encrypted_response_enc` (see [Encrypted ID tokens and signed userinfo](#encrypted-id-tokens-and-signed-userinfo)), checked like the configuration settings; reads return them when set, the content encryption with its default.
+- **Authorization response algorithm:** `authorization_signed_response_alg` for [JARM](#signed-authorization-responses-jarm), any enabled algorithm allowed for the profile but HS256; reads return it (RS256 when not given).
+- **ID token algorithm:** `id_token_signed_response_alg`, any enabled algorithm allowed for the profile (see [Signing algorithms](signing-keys.md#signing-algorithms)); reads return it. `HS256` needs a client with a secret (not `none` or `private_key_jwt`), and the issued secret is long enough for it.
 - **Not supported:** software statements, and per-client restrictions: `grant_types` is checked and echoed, but a client can use every grant, like any other client.
 - **Open registration** lets anyone who can reach IdPify create clients. The server logs a warning at start. Outside a private test network, set `registration.initial_access_token`.
 
@@ -372,6 +415,19 @@ Every answer a device must handle can be reached on purpose:
 | `slow_down` | Poll again sooner than `interval` seconds after the previous poll. Each time adds 5 seconds to that code's interval. |
 | `access_denied` | Choose Deny, or cancel the sign-in. |
 | `expired_token` | Poll after `code_lifetime`. Set `"device_flow": {"interval": "1s", "code_lifetime": "3s"}` to get there quickly. |
+
+### The device flow at a provider's paths
+
+Under an [emulation profile](profiles.md), the device flow at the provider's own paths answers as that provider does, so an app written for it reads the fields and errors it expects. IdPify's own `/device_authorization` (and `/token` where no profile presents it as its provider's) keeps the answers above.
+
+| Profile | Device code path | Answer members | Polling refusals |
+|---|---|---|---|
+| Entra | `/{tenant}/oauth2/v2.0/devicecode` | `verification_uri` and `message`, no `verification_uri_complete` | 400 in Entra's error body: `authorization_pending` (AADSTS70016, also when polling too fast: Entra has no `slow_down`), `authorization_declined` (AADSTS65004), `expired_token` (AADSTS70019), `bad_verification_code` (AADSTS70018) for an unknown code |
+| Okta | `/oauth2/{server}/v1/device/authorize` | `verification_uri` and `verification_uri_complete`, no `message` | RFC 8628's, with Okta's `authorization_pending` description |
+| Auth0 | `/oauth/device/code` | `verification_uri` and `verification_uri_complete`, no `message` | 403 `authorization_pending`, 429 `slow_down`, 403 `access_denied`, 403 `expired_token` (once; then 400 `invalid_grant`) |
+| Google | `/device/code` | `verification_url` (Google's name), nothing else | 428 `authorization_pending`, 403 `slow_down`, 403 `access_denied`; only `openid`, `email` and `profile` are allowed (`invalid_scope`), and every device grant gets a refresh token |
+
+Cognito and Firebase have no device flow, as their providers have none. Code lifetimes and intervals come from `device_flow` under every profile; the verification URI is always IdPify's `{issuer}/device`.
 
 With MSAL for Python and the [Entra profile](profiles.md#replacing-entra-id), use the tenant authority as for the other flows (`https`, `validate_authority=False`); MSAL finds `/{tenant_id}/oauth2/v2.0/devicecode` in the tenant discovery. Port 443 is not needed:
 

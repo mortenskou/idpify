@@ -72,7 +72,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if postLogout != "" {
 		clientID := r.Form.Get("client_id")
 		if hint := r.Form.Get("id_token_hint"); hint != "" {
-			if _, claims, err := s.keys().set.Verify(hint); err == nil && claims["iss"] == s.oidcIssuer {
+			if _, claims, err := s.verifyIDTokenHint(hint); err == nil && claims["iss"] == s.oidcIssuer {
 				if aud, ok := claims["aud"].(string); ok && clientID == "" {
 					clientID = aud
 				}
@@ -303,7 +303,7 @@ func (s *Server) handleSAMLSLO(w http.ResponseWriter, r *http.Request) {
 }
 
 // decryptNameID turns a LogoutRequest's EncryptedID, encrypted to the IdP's
-// certificate, into its NameID: with the current key, or the previous one
+// certificate, into its NameID: with the current key, or a previous one
 // after a rotation. Call it after the signature check. It returns "" on
 // success (or without an EncryptedID), otherwise the message for the
 // sender; every decryption failure gets the same one, and the reason goes
@@ -314,8 +314,8 @@ func (s *Server) decryptNameID(req *saml.LogoutRequest, sp *store.ServiceProvide
 	}
 	keys := s.keys()
 	priv := []*rsa.PrivateKey{keys.current.key}
-	if keys.previous != nil {
-		priv = append(priv, keys.previous.key)
+	for _, p := range keys.previous {
+		priv = append(priv, p.key)
 	}
 	err := req.DecryptNameID(priv...)
 	if err == nil {

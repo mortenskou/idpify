@@ -32,6 +32,7 @@ var auth0Profile = profile{
 	// Auth0 SDKs build https://{domain}/ and compare it exactly.
 	issuer:    func(cfg *config.Config) string { return cfg.Issuer + "/" },
 	routes:    auth0Routes,
+	device:    auth0Device,
 	discovery: auth0Discovery,
 	overview: func(s *Server) []option {
 		a := s.cfg.Auth0()
@@ -440,7 +441,7 @@ func (s *Server) auth0OIDCLogout(w http.ResponseWriter, r *http.Request) {
 	f := r.Form
 	hintAud := ""
 	if hint := f.Get("id_token_hint"); hint != "" {
-		if _, claims, err := s.keys().set.Verify(hint); err == nil && claims["iss"] == s.oidcIssuer {
+		if _, claims, err := s.verifyIDTokenHint(hint); err == nil && claims["iss"] == s.oidcIssuer {
 			hintAud, _ = claims["aud"].(string)
 		}
 	}

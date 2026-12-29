@@ -5,7 +5,7 @@ How clients authenticate and send requests beyond the basics: client key sets an
 
 ## Requirements
 ### Requirement: Clients can hold a public key set
-A client SHALL be able to hold a JWK set of public signing keys, given inline as `jwks` in its configuration entry or on the admin client form. Each key MUST be an RSA key of at least 2048 and at most 8192 bits or an EC key on P-256, without private key parts, with `use` absent or `sig`, and with a `kid` unique in the set when the set has several keys. A set that breaks a rule MUST be refused with an error naming the rule.
+A client SHALL be able to hold a JWK set of public keys, given inline as `jwks` in its configuration entry or on the admin client form. Each key MUST be an RSA key of at least 2048 and at most 8192 bits, an EC key on P-256 or P-384, or an OKP key on Ed25519, without private key parts, with `use` absent, `sig`, or `enc` for an RSA key only, and with a `kid` unique in the set when the set has several keys. A set that breaks a rule MUST be refused with an error naming the rule.
 
 #### Scenario: Keys in the configuration
 - **GIVEN** a configuration where client `api` has `jwks` with one RSA 2048-bit key and one P-256 key, each with a `kid`
@@ -13,7 +13,7 @@ A client SHALL be able to hold a JWK set of public signing keys, given inline as
 - **THEN** it starts, and an assertion signed with either private key authenticates `api`
 
 #### Scenario: Invalid key set in the configuration
-- **GIVEN** a configuration where a client's `jwks` has a key with a private part `d`, a 1024-bit RSA key, a P-384 key, a key with `use` `enc`, or two keys with the same `kid`
+- **GIVEN** a configuration where a client's `jwks` has a key with a private part `d`, a 1024-bit RSA key, a P-521 key, an OKP key on Ed448, an EC key with `use` `enc`, or two keys with the same `kid`
 - **WHEN** it is loaded
 - **THEN** each fails with an error naming the client and the problem
 
@@ -26,6 +26,11 @@ A client SHALL be able to hold a JWK set of public signing keys, given inline as
 - **GIVEN** a configuration where client `api` has `jwks` with an RSA key whose modulus has 8200 bits
 - **WHEN** it is loaded
 - **THEN** it fails with an error naming the client, `jwks` and the 8192-bit limit
+
+#### Scenario: Keys of the added types
+- **GIVEN** a configuration where client `api` has `jwks` with a P-384 key `p384` and an Ed25519 key `ed`
+- **WHEN** the server starts and `api` authenticates with an ES384 assertion signed by `p384` and an EdDSA assertion signed by `ed`
+- **THEN** both succeed, and an OKP key whose `x` is not 32 bytes is refused at loading naming the key
 
 ### Requirement: A client can authenticate with its key instead of a secret
 A confidential client SHALL be able to use the authentication method `private_key_jwt`, set by `token_endpoint_auth_method` in the configuration or as a client type on the admin form. Such a client MUST have at least one key and no secret, and it MUST NOT be able to authenticate with a secret. Setting the method without keys, with a secret, or on a public client MUST be refused.
@@ -63,7 +68,7 @@ With registration enabled, an app SHALL be able to register `jwks` or `jwks_uri`
 - **THEN** each answer is 400 `invalid_client_metadata` and no client is created
 
 ### Requirement: A client's signature is checked only with its own keys
-The system SHALL verify a JWT from a client only with a key in that client's set whose type matches the header `alg` (RS256 and PS256 for RSA, ES256 for P-256) and whose `alg`, when set, equals it, chosen by `kid` when the header has one. It MUST refuse `none`, HMAC and other algorithms, `crit` headers, and keys or key URLs in the header (`jwk`, `jku`, `x5c`, `x5u`).
+The system SHALL verify a JWT from a client only with a key in that client's set whose type matches the header `alg` (RS256, PS256, RS384 and RS512 for RSA, ES256 for P-256, ES384 for P-384, EdDSA for Ed25519) and whose `alg`, when set, equals it, chosen by `kid` when the header has one. It MUST refuse `none`, HMAC and other algorithms, `crit` headers, and keys or key URLs in the header (`jwk`, `jku`, `x5c`, `x5u`).
 
 #### Scenario: Key chosen by kid
 - **GIVEN** client `api` with two RSA keys `k1` and `k2`
@@ -80,8 +85,18 @@ The system SHALL verify a JWT from a client only with a key in that client's set
 - **WHEN** `api` sends an ES256 assertion whose signature is the 64-byte `r||s` form, then one whose signature is DER-encoded, and `rsa` sends a PS256 assertion with a salt as long as the hash, then one with a longer salt
 - **THEN** the first and third are accepted, and the second and fourth get 401 `invalid_client`
 
+#### Scenario: Added algorithms with their keys
+- **GIVEN** client `rsa` with one RSA key, client `p384` with one P-384 key and client `ed` with one Ed25519 key
+- **WHEN** `rsa` sends RS384 and RS512 assertions, `p384` an ES384 assertion with a 96-byte `r||s` and `ed` an EdDSA assertion
+- **THEN** each succeeds
+
+#### Scenario: Added algorithms with the wrong key
+- **GIVEN** client `api` with one P-256 key, client `p384` with one P-384 key and client `ed` with one Ed25519 key
+- **WHEN** `api` sends an ES384 assertion, `p384` an ES256 assertion and one whose ES384 signature is DER-encoded, and `ed` an ES256 assertion and an EdDSA assertion signed by another Ed25519 key
+- **THEN** each gets 401 `invalid_client`
+
 ### Requirement: Clients authenticate with a signed assertion
-At the token, introspection and revocation endpoints, a `private_key_jwt` client SHALL authenticate with `client_assertion_type` `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and a `client_assertion` JWT whose `iss` and `sub` are its client ID, signed with one of its keys by RS256, PS256 or ES256. Discovery SHALL list `private_key_jwt` and these algorithms, and HS256 for `client_secret_jwt`, in `token_endpoint_auth_signing_alg_values_supported`.
+At the token, introspection and revocation endpoints, a `private_key_jwt` client SHALL authenticate with `client_assertion_type` `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and a `client_assertion` JWT whose `iss` and `sub` are its client ID, signed with one of its keys by RS256, PS256, ES256, RS384, RS512, ES384 or EdDSA. Discovery SHALL list `private_key_jwt` and these algorithms, and HS256 for `client_secret_jwt`, in `token_endpoint_auth_signing_alg_values_supported`.
 
 #### Scenario: Assertion at the token endpoint
 - **GIVEN** a `private_key_jwt` client `api` with an RSA key and a code issued to it
@@ -105,7 +120,7 @@ At the token, introspection and revocation endpoints, a `private_key_jwt` client
 
 #### Scenario: Discovery lists the method
 - **WHEN** a client reads the discovery document
-- **THEN** `token_endpoint_auth_signing_alg_values_supported` is `["RS256","PS256","ES256","HS256"]`
+- **THEN** `token_endpoint_auth_signing_alg_values_supported` is `["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA","HS256"]`
 
 ### Requirement: The assertion's claims are checked
 An assertion MUST have an `aud` that is, or is an array containing, the issuer or the URL of the endpoint receiving it; an `exp` in the future and at most one hour ahead; a `jti`; `iss` equal to `sub`; and, when the request has a `client_id` parameter, `iss` equal to it. An assertion that breaks a rule MUST get 401 `invalid_client`.
@@ -158,7 +173,7 @@ The authorization endpoint SHALL accept a `request` parameter holding a JWT sign
 
 #### Scenario: Discovery lists the algorithms
 - **WHEN** a client reads the discovery document
-- **THEN** `request_object_signing_alg_values_supported` is `["RS256","PS256","ES256"]`
+- **THEN** `request_object_signing_alg_values_supported` is `["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA"]`
 
 ### Requirement: A request object that fails is refused
 A request object that is malformed or encrypted, unsigned, signed with a key not in the client's set, from a client without keys, for another audience, expired, naming another client, or holding `request` or `request_uri`, MUST make the client receive `invalid_request_object` at the redirect URI given by the outer parameters, without a sign-in page. When the outer parameters give no registered redirect URI, the response MUST be a 400 page.
@@ -275,7 +290,7 @@ A client SHALL be able to require pushed authorization requests, set by `require
 - **THEN** both settings are stored, the registration response returns the value, and plain authorization requests from either client get `invalid_request`
 
 ### Requirement: Token requests can carry a DPoP proof
-The token endpoint SHALL accept one `DPoP` header holding a JWT with `typ` `dpop+jwt`, `alg` RS256, PS256 or ES256, a public RSA (2048 to 8192 bits) or P-256 key in `jwk`, `htm` `POST`, `htu` the URL called, an `iat` within 60 seconds of now and a `jti` not seen before, whose signature verifies with that key. Any other proof MUST get 400 `invalid_dpop_proof` naming the failed rule, and no token.
+The token endpoint SHALL accept one `DPoP` header holding a JWT with `typ` `dpop+jwt`, `alg` RS256, PS256, ES256, RS384, RS512, ES384 or EdDSA, a public RSA (2048 to 8192 bits), P-256, P-384 or Ed25519 key in `jwk` that fits it, `htm` `POST`, `htu` the URL called, an `iat` within 60 seconds of now and a `jti` not seen before, whose signature verifies with that key. Any other proof MUST get 400 `invalid_dpop_proof` naming the failed rule, and no token.
 
 #### Scenario: Valid proof
 - **GIVEN** a P-256 key pair held by client `web`
@@ -307,6 +322,15 @@ The token endpoint SHALL accept one `DPoP` header holding a JWT with `typ` `dpop
 #### Scenario: Oversize RSA key in a proof
 - **WHEN** a token request redeeming a code carries a proof whose `jwk` is an RSA key with an 8200-bit modulus
 - **THEN** the response is 400 `invalid_dpop_proof` naming the 8192-bit limit, no token is issued, and the code can still be redeemed
+
+#### Scenario: Proofs with the added algorithms
+- **GIVEN** a 2048-bit RSA key, a P-384 key and an Ed25519 key
+- **WHEN** proofs signed with RS384 and RS512 by the RSA key, ES384 by the P-384 key and EdDSA by the Ed25519 key are each sent with a client credentials request
+- **THEN** each response is 200 with `token_type` `DPoP` and `cnf.jkt` the RFC 7638 thumbprint of the proof's key
+
+#### Scenario: Added algorithm with the wrong key in a proof
+- **WHEN** a proof has `alg` ES384 with a P-256 `jwk`, `alg` EdDSA with a P-256 `jwk`, or an OKP `jwk` on Ed448
+- **THEN** each response is 400 `invalid_dpop_proof` and no token is issued
 
 ### Requirement: A valid proof binds the access token
 With a valid proof, the access token SHALL carry `cnf` with `jkt`, the base64url RFC 7638 SHA-256 thumbprint of the proof key, and the response `token_type` SHALL be `DPoP`. This MUST hold for the authorization code, refresh token, client credentials, device code, token exchange and password grants. Without a proof, the response MUST be as it is today, with `token_type` `Bearer` and no `cnf`.
@@ -441,7 +465,7 @@ The discovery document at the root, and at each profile discovery path whose pro
 
 #### Scenario: Algorithms listed
 - **WHEN** a client reads `/.well-known/openid-configuration`
-- **THEN** `dpop_signing_alg_values_supported` is `["RS256","PS256","ES256"]`
+- **THEN** `dpop_signing_alg_values_supported` is `["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA"]`
 
 #### Scenario: Tenant token endpoint
 - **GIVEN** Entra tenant ID `T`
@@ -875,3 +899,11 @@ An `allowed_origins` entry with more than one `*`, a `*` outside the leftmost ho
 #### Scenario: Invalid wildcard origins
 - **WHEN** the server loads a config file whose client `spa` has one of `https://*.test`, `https://a.*.preview.test`, `https://*.*.preview.test` or `https://*.0.0.1` in `allowed_origins`
 - **THEN** loading fails with a message naming client `spa` and the value
+
+### Requirement: Encryption keys never verify signatures
+A key with `use` `enc` in a client's key set SHALL be used only to encrypt to the client and MUST never verify an assertion, a request object or any other signature of the client.
+
+#### Scenario: Encryption key refused for an assertion
+- **GIVEN** client `api` whose `jwks` holds an RSA key `s1` with `use` `sig` and an RSA key `e1` with `use` `enc`
+- **WHEN** `api` sends an assertion signed with `e1`'s private key with `kid` `e1`, and one without a `kid`, and one signed with `s1`
+- **THEN** the first two are refused with `invalid_client` and the third authenticates

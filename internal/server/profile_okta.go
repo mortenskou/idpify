@@ -36,6 +36,7 @@ var oktaProfile = profile{
 		return "" // the org authorization server: the configured issuer
 	},
 	routes: oktaRoutes,
+	device: oktaDevice,
 	claims: oktaClaims,
 	overview: func(s *Server) []option {
 		rows := []option{
@@ -295,7 +296,7 @@ func (s *Server) oktaHintProblem(r *http.Request, hint string) string {
 	if hint == "" {
 		return "This sign-out needs an id_token_hint: send the ID token the app got for this user, as Okta's logout endpoint requires. You are still signed in."
 	}
-	h, claims, err := s.keys().set.Verify(hint)
+	h, claims, err := s.verifyIDTokenHint(hint)
 	if err != nil || h.Typ != "JWT" || claims["iss"] != s.oidcIssuer {
 		return "The id_token_hint is not an ID token this authorization server issued (its signature, type or issuer is wrong). Send the ID token the app got from " + s.oidcIssuer + ". You are still signed in."
 	}

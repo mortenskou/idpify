@@ -156,6 +156,11 @@ var profileSamples = map[string]string{
 var ownPrefixes = []string{"/static/", "/admin", "/account", "/login", "/logout", "/consent", "/device", "/saml/", "/test/",
 	"/register", "/healthz", "/favicon.ico"}
 
+// ownPrefixExceptions are the profile routes allowed under an own prefix,
+// by profile and pattern: Google's device authorization endpoint sits
+// beside IdPify's /device pages, which have no POST /device/code.
+var ownPrefixExceptions = map[string]bool{"google POST " + googleDevicePath: true}
+
 // TestProfileRoutesLiteral checks every registered profile's routes: literal
 // patterns only, none under IdPify's own paths, none that clash with a root
 // route (ServeMux would panic at start).
@@ -192,7 +197,7 @@ func TestProfileRoutesLiteral(t *testing.T) {
 				t.Errorf("profile %s: pattern %q has a wildcard", name, rt.pattern)
 			}
 			for _, own := range ownPrefixes {
-				if strings.HasPrefix(path, own) {
+				if strings.HasPrefix(path, own) && !ownPrefixExceptions[name+" "+rt.pattern] {
 					t.Errorf("profile %s: pattern %q is under IdPify's %s", name, rt.pattern, own)
 				}
 			}

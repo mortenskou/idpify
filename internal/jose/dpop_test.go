@@ -22,7 +22,7 @@ func mustKey(t *testing.T, jwk string) ClientKey {
 	if err := json.Unmarshal([]byte(jwk), &m); err != nil {
 		t.Fatal(err)
 	}
-	k, err := parseClientKey(m)
+	k, err := parseClientKey(m, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +42,11 @@ func TestThumbprintRFCExamples(t *testing.T) {
 	ecKey := `{"kty":"EC","x":"l8tFrhx-34tV3hRICRDY9zCkDlpBhF42UQUfWVAWBFs","y":"9VE4jf_Ok_o64zbTTlcuNJajHmt6v9TDVrU0CdvGRDA","crv":"P-256"}`
 	if got, want := Thumbprint(mustKey(t, ecKey)), "0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I"; got != want {
 		t.Errorf("RFC 9449 P-256 example: %s, want %s", got, want)
+	}
+	// RFC 8037 appendix A.3: the thumbprint of the Ed25519 key of A.2.
+	edKey := `{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}`
+	if got, want := Thumbprint(mustKey(t, edKey)), "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k"; got != want {
+		t.Errorf("RFC 8037 Ed25519 example: %s, want %s", got, want)
 	}
 }
 
@@ -82,7 +87,7 @@ func TestDPoPProofVectors(t *testing.T) {
 			invalid++
 		}
 	}
-	if valid < 4 || invalid < 18 {
+	if valid < 9 || invalid < 24 {
 		t.Fatalf("only %d valid and %d invalid vectors", valid, invalid)
 	}
 }
@@ -178,7 +183,7 @@ func TestVerifyDPoPProofRefused(t *testing.T) {
 		{"no typ", ek.sign("ES256", map[string]any{"typ": nil}), "typ"},
 		{"alg none", ek.sign("none", nil), "none"},
 		{"alg HS256", rk.sign("HS256", nil), "HMAC"},
-		{"alg RS384", rk.sign("RS384", nil), "RS384"},
+		{"alg PS384", rk.sign("PS384", nil), "PS384"},
 		{"RS256 with an EC key", ek.sign("RS256", nil), "fit"},
 		{"private part d", ek.sign("ES256", map[string]any{"jwk": ecPriv}), "private"},
 		{"1024-bit RSA key", proofSigner{rsa: weak}.sign("RS256", nil), "2048"},
