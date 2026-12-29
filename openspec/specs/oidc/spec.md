@@ -645,7 +645,7 @@ The system SHALL accept the access token in an `Authorization: Bearer` header, w
 
 #### Scenario: DPoP challenge offered
 - **WHEN** a client requests `GET /userinfo` with no token
-- **THEN** the response is 401 `invalid_request`, the first `WWW-Authenticate` value is `Bearer`, and another `WWW-Authenticate` value is `DPoP algs="RS256 PS256 ES256"`
+- **THEN** the response is 401 `invalid_request`, the first `WWW-Authenticate` value is `Bearer`, and another `WWW-Authenticate` value is `DPoP algs="RS256 PS256 ES256 RS384 RS512 ES384 EdDSA"`
 
 ### Requirement: Only valid access tokens of active users are accepted
 The system MUST answer 401 `invalid_token`, with a `WWW-Authenticate` header carrying `error="invalid_token"`, when the token is not a JWT signed by this provider, is not an access token, is outside its validity period, names another issuer, or belongs to no enabled user.

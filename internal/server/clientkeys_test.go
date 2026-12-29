@@ -3,11 +3,13 @@ package server
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
 	"math/big"
@@ -30,7 +32,8 @@ import (
 type clientKey struct {
 	kid string
 	rsa *rsa.PrivateKey
-	ec  *ecdsa.PrivateKey
+	ec  *ecdsa.PrivateKey // P-256, or P-384 for ES384
+	ed  ed25519.PrivateKey
 }
 
 var (
@@ -62,8 +65,33 @@ func ecKey(kid string) *clientKey {
 	return &clientKey{kid: kid, ec: k}
 }
 
+// p384Key is a P-384 key with the kid, for ES384.
+func p384Key(kid string) *clientKey {
+	k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	return &clientKey{kid: kid, ec: k}
+}
+
+// edKey is an Ed25519 key with the kid, for EdDSA.
+func edKey(kid string) *clientKey {
+	_, k, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	return &clientKey{kid: kid, ed: k}
+}
+
 func (k *clientKey) jwk() map[string]any {
 	b64 := base64.RawURLEncoding
+	if k.ed != nil {
+		return map[string]any{"kty": "OKP", "crv": "Ed25519", "kid": k.kid, "x": b64.EncodeToString(k.ed.Public().(ed25519.PublicKey))}
+	}
+	if k.ec != nil && k.ec.Curve == elliptic.P384() {
+		return map[string]any{"kty": "EC", "crv": "P-384", "kid": k.kid,
+			"x": b64.EncodeToString(k.ec.X.FillBytes(make([]byte, 48))), "y": b64.EncodeToString(k.ec.Y.FillBytes(make([]byte, 48)))}
+	}
 	if k.rsa != nil {
 		return map[string]any{"kty": "RSA", "kid": k.kid, "n": b64.EncodeToString(k.rsa.N.Bytes()),
 			"e": b64.EncodeToString(big.NewInt(int64(k.rsa.E)).Bytes())}
@@ -81,7 +109,8 @@ func jwksOf(keys ...*clientKey) json.RawMessage {
 	return b
 }
 
-// signJWT signs claims with alg (RS256, PS256, ES256) and the header, to
+// signJWT signs claims with alg (RS256, PS256, ES256, RS384, RS512, ES384,
+// EdDSA, and the broken forms below) and the header, to
 // which alg and the key's kid are added unless the header sets them.
 func (k *clientKey) signJWT(alg string, header, claims map[string]any) string {
 	h := map[string]any{"alg": alg, "typ": "JWT"}
@@ -114,6 +143,22 @@ func (k *clientKey) signJWT(alg string, header, claims map[string]any) string {
 		sig, err = append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...), e
 	case "ES256-der":
 		sig, err = ecdsa.SignASN1(rand.Reader, k.ec, sum[:])
+	case "RS384":
+		d := sha512.Sum384([]byte(si))
+		sig, err = rsa.SignPKCS1v15(rand.Reader, k.rsa, crypto.SHA384, d[:])
+	case "RS512":
+		d := sha512.Sum512([]byte(si))
+		sig, err = rsa.SignPKCS1v15(rand.Reader, k.rsa, crypto.SHA512, d[:])
+	case "ES384", "ES384-der":
+		d := sha512.Sum384([]byte(si))
+		if alg == "ES384-der" {
+			sig, err = ecdsa.SignASN1(rand.Reader, k.ec, d[:])
+			break
+		}
+		r, s, e := ecdsa.Sign(rand.Reader, k.ec, d[:])
+		sig, err = append(r.FillBytes(make([]byte, 48)), s.FillBytes(make([]byte, 48))...), e
+	case "EdDSA":
+		sig = ed25519.Sign(k.ed, []byte(si))
 	default:
 		panic("signJWT: " + alg)
 	}
@@ -124,7 +169,12 @@ func (k *clientKey) signJWT(alg string, header, claims map[string]any) string {
 }
 
 func (k *clientKey) alg() string {
-	if k.ec != nil {
+	switch {
+	case k.ed != nil:
+		return "EdDSA"
+	case k.ec != nil && k.ec.Curve == elliptic.P384():
+		return "ES384"
+	case k.ec != nil:
 		return "ES256"
 	}
 	return "RS256"
@@ -729,10 +779,10 @@ func TestDiscoveryListsClientKeyAlgorithms(t *testing.T) {
 	e := newEnv(t)
 	d := e.discovery("/.well-known/openid-configuration")
 	// HS256 is for client_secret_jwt assertions only, never request objects.
-	if got := mustJSON(d["token_endpoint_auth_signing_alg_values_supported"]); got != `["RS256","PS256","ES256","HS256"]` {
+	if got := mustJSON(d["token_endpoint_auth_signing_alg_values_supported"]); got != `["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA","HS256"]` {
 		t.Errorf("token_endpoint_auth_signing_alg_values_supported = %s", got)
 	}
-	if got := mustJSON(d["request_object_signing_alg_values_supported"]); got != `["RS256","PS256","ES256"]` {
+	if got := mustJSON(d["request_object_signing_alg_values_supported"]); got != `["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA"]` {
 		t.Errorf("request_object_signing_alg_values_supported = %s", got)
 	}
 	if got := mustJSON(d["token_endpoint_auth_methods_supported"]); got != `["client_secret_basic","client_secret_post","none","private_key_jwt","client_secret_jwt"]` {

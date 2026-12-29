@@ -72,7 +72,7 @@ func TestClientKeysConfigInvalid(t *testing.T) {
 	for _, c := range []struct{ name, jwks, want string }{
 		{"private part d", jwkSet(r1, withMember(r2, "d", "AQAB")), "private key part d"},
 		{"1024-bit RSA", jwkSet(testRSAJWK(t, 1024, "small")), "2048 bits"},
-		{"P-384", jwkSet(testECJWK(t, elliptic.P384(), "P-384", "e384")), "P-256"},
+		{"P-521", jwkSet(testECJWK(t, elliptic.P521(), "P-521", "e521")), "P-521"},
 		{"use enc", jwkSet(withMember(r1, "use", "enc")), "use"},
 		{"duplicate kid", jwkSet(r1, withMember(r2, "kid", "r1")), `kid "r1" is used twice`},
 		{"not a key set", `[1, 2]`, "keys"},

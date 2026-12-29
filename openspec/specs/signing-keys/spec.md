@@ -1,11 +1,11 @@
 # signing-keys Specification
 
 ## Purpose
-The keys IdPify signs with: the RS256, PS256 and ES256 algorithms, HS256 ID tokens keyed with a client's secret, their published key set, and rotating and retiring keys.
+The keys IdPify signs with: the RS256, PS256, ES256, RS384, RS512, ES384 and EdDSA algorithms, HS256 ID tokens keyed with a client's secret, their published key set, and rotating and retiring keys.
 
 ## Requirements
 ### Requirement: Signing algorithms are enabled in the configuration
-The system SHALL sign with RS256 always and with each of PS256, ES256 and HS256 listed in `signing.algorithms`. PS256 and ES256 each have their own key: a generated key (an RSA key of 2048 bits or more for PS256, a P-256 key for ES256) or one configured in `signing.keys`. Any other algorithm name, or a configured key of the wrong type, MUST stop startup naming the setting.
+The system SHALL sign with RS256 always and with each of PS256, ES256, RS384, RS512, ES384, EdDSA and HS256 listed in `signing.algorithms`. Each but HS256 has its own key, generated or configured in `signing.keys`, of the type it needs: RSA of 2048 bits or more, P-256 for ES256, P-384 for ES384, Ed25519 for EdDSA. Any other algorithm name, or a configured key of the wrong type, MUST stop startup naming the setting.
 
 #### Scenario: Extra algorithms enabled
 - **GIVEN** `signing.algorithms` `["RS256","ES256","PS256"]`
@@ -18,8 +18,8 @@ The system SHALL sign with RS256 always and with each of PS256, ES256 and HS256 
 - **THEN** `keys` holds exactly one key, with `alg` `RS256`
 
 #### Scenario: Unknown algorithm
-- **WHEN** `signing.algorithms` is `["RS256","HS512"]` or `["ES384"]`
-- **THEN** startup fails naming `signing.algorithms` and the accepted values `RS256`, `PS256`, `ES256`, `HS256`
+- **WHEN** `signing.algorithms` is `["RS256","HS512"]`, `["ES512"]` or `["Ed25519"]`
+- **THEN** startup fails naming `signing.algorithms` and the accepted values `RS256`, `PS256`, `ES256`, `RS384`, `RS512`, `ES384`, `EdDSA`, `HS256`
 
 #### Scenario: Configured keys
 - **GIVEN** `signing.algorithms` `["ES256"]` and `signing.keys` `{"ES256": "<path to a P-256 PKCS#8 PEM>"}`
@@ -27,13 +27,28 @@ The system SHALL sign with RS256 always and with each of PS256, ES256 and HS256 
 - **THEN** the ES256 key in the JWKS has the same `kid` and coordinates both times, and nothing is written to the data directory for it
 
 #### Scenario: Configured key of the wrong type
-- **WHEN** `signing.keys` gives an RSA key for `ES256`, a P-384 key for `ES256`, a 1024-bit RSA key for `PS256`, a missing file, or a key for an algorithm not in `signing.algorithms`
+- **WHEN** `signing.keys` gives an RSA key for `ES256`, a P-384 key for `ES256`, a P-256 key for `ES384`, an RSA key for `EdDSA`, an Ed25519 key for `RS384`, a 1024-bit RSA key for `PS256`, a missing file, or a key for an algorithm not in `signing.algorithms`
 - **THEN** startup fails naming the algorithm and the file
 
 #### Scenario: Generated keys survive a restart
 - **GIVEN** on-disk storage with `signing.algorithms` `["ES256","PS256"]`
 - **WHEN** the server restarts
 - **THEN** the JWKS lists the same three keys, and the new key files are readable only by the owner
+
+#### Scenario: Added algorithms enabled
+- **GIVEN** `signing.algorithms` `["RS256","RS384","RS512","ES384","EdDSA"]`
+- **WHEN** the server starts and a client reads `/jwks`
+- **THEN** `keys` holds five keys in the order `RS256`, `RS384`, `RS512`, `ES384`, `EdDSA`: three with `kty` `RSA` and distinct moduli, one with `kty` `EC`, `crv` `P-384` and 48-byte `x` and `y`, and one with `kty` `OKP`, `crv` `Ed25519` and a 32-byte `x`, each with `use` `sig`, its own `kid` and no private member
+
+#### Scenario: Added algorithms' keys survive a restart
+- **GIVEN** on-disk storage with `signing.algorithms` `["ES384","EdDSA","RS512"]`
+- **WHEN** the server restarts
+- **THEN** the JWKS lists the same four keys, and the key files are readable only by the owner
+
+#### Scenario: Configured keys of the added algorithms
+- **GIVEN** `signing.algorithms` `["ES384","EdDSA"]` and `signing.keys` giving a P-384 PKCS#8 PEM for `ES384` and an Ed25519 PKCS#8 PEM for `EdDSA`
+- **WHEN** the server starts twice with in-memory storage
+- **THEN** both keys in the JWKS have the same `kid` and public values both times
 
 ### Requirement: Clients choose their token algorithms
 A client SHALL accept `id_token_signed_response_alg` and `access_token_signed_response_alg` from the configuration and the admin client form, and `id_token_signed_response_alg` from dynamic registration, which SHALL return it. Each defaults to RS256 and MUST be an enabled algorithm; otherwise loading fails, the form answers 400 and registration answers 400 `invalid_client_metadata`, each naming the enabled algorithms.
@@ -131,7 +146,7 @@ Userinfo, introspection, ID token hints and subject tokens SHALL be accepted onl
 - **THEN** userinfo answers 401 `invalid_token` and introspection `active` `false`
 
 ### Requirement: Tokens with wrong algorithms can be issued on purpose
-A client with fault `alg_none` SHALL receive ID and access tokens with `alg` `none` and an empty signature; with `alg_hs256`, HS256 tokens whose HMAC key is the PEM of the current RS256 public key; with `wrong_alg`, tokens validly signed by a published key with an `alg` other than the client's. Their claims MUST be correct, and userinfo MUST refuse them.
+A client with fault `alg_none` SHALL receive ID and access tokens with `alg` `none` and an empty signature; with `alg_hs256`, HS256 tokens whose HMAC key is the PEM of the current RS256 public key; with `wrong_alg`, tokens validly signed by a published key with an `alg` other than the client's: for RS384 and RS512 clients an RS256 signature by their own key under its `kid`, for ES384 and EdDSA clients what an ES256 client gets. Their claims MUST be correct, and userinfo MUST refuse them.
 
 #### Scenario: Unsigned tokens
 - **GIVEN** client `web` with the fault `alg_none`
@@ -151,6 +166,11 @@ A client with fault `alg_none` SHALL receive ID and access tokens with `alg` `no
 #### Scenario: Unknown algorithm fault name
 - **WHEN** the configuration sets a client's fault to `alg_hs512`
 - **THEN** loading fails naming the fault and the accepted values
+
+#### Scenario: Wrong algorithm for the added algorithms
+- **GIVEN** RS384 and EdDSA enabled, client `r3` with ID and access token algorithm `RS384` and client `ed` with ID token algorithm `EdDSA`, both with fault `wrong_alg`
+- **WHEN** tokens are issued to each
+- **THEN** `r3`'s ID token has `alg` `RS256`, the `kid` of the RS384 key and an RSA PKCS#1 v1.5 SHA-256 signature by that key, userinfo answers 401 `invalid_token` to `r3`'s access token, and `ed`'s ID token has `alg` `RS256` and verifies with the RS256 key
 
 ### Requirement: SAML keeps signing with the RSA key
 SAML assertions, responses, logout messages and metadata SHALL keep using the RS256 key and its certificate with RSA-SHA256, whichever algorithms are enabled for tokens.
@@ -505,3 +525,29 @@ For a client with ID token algorithm `HS256`, the signature and algorithm faults
 - **GIVEN** HS256 enabled and client `web` with ID token algorithm `HS256` and the fault `unknown_kid`
 - **WHEN** tokens are issued to it
 - **THEN** the ID token has `alg` `HS256`, a `kid` that is not in the JWKS, and an HMAC keyed with the secret that matches
+
+### Requirement: Token hashes follow the ID token algorithm
+`at_hash` and `c_hash` SHALL be the left half of the hash of the access token or code with the hash of the client's ID token algorithm: SHA-256 for RS256, PS256, ES256 and HS256, SHA-384 for RS384 and ES384, SHA-512 for RS512, and SHA-512 for EdDSA (Ed25519). The `wrong_hash` fault MUST still make them not match.
+
+#### Scenario: SHA-384 and SHA-512 hashes
+- **GIVEN** RS384, RS512 and EdDSA enabled and clients with ID token algorithms `RS384`, `RS512` and `EdDSA`, each allowed the hybrid response type `code id_token token`
+- **WHEN** each completes a hybrid flow
+- **THEN** `at_hash` and `c_hash` are the base64url of the left 24 bytes of the SHA-384 hash for the RS384 client and of the left 32 bytes of the SHA-512 hash for the others
+
+#### Scenario: Wrong hash with another algorithm
+- **GIVEN** ES384 enabled and a client with ID token algorithm `ES384` and fault `wrong_hash`
+- **WHEN** it redeems a code
+- **THEN** `at_hash` is 32 base64url characters and does not equal the left half of the SHA-384 hash of the access token
+
+### Requirement: Tokens of the added algorithms verify independently
+Tokens signed with RS384, RS512, ES384 and EdDSA SHALL verify with an independent implementation that rebuilds each key from the JWKS: RSA PKCS#1 v1.5 with SHA-384 or SHA-512, ECDSA P-384 with SHA-384 over a 96-byte `r||s`, and Ed25519 over the signing input. IdPify's own endpoints SHALL accept them as they accept RS256 tokens.
+
+#### Scenario: Independent verification of the added algorithms
+- **GIVEN** RS384, RS512, ES384 and EdDSA enabled, and ID, access and logout tokens issued to clients using each
+- **WHEN** a verifier using Python's `cryptography` rebuilds the keys from the JWKS and checks each token
+- **THEN** every signature verifies with the key its `kid` names, and a token whose signature has one bit changed does not
+
+#### Scenario: Added algorithms at userinfo and introspection
+- **GIVEN** four clients whose access tokens are signed with RS384, RS512, ES384 and EdDSA
+- **WHEN** each access token is sent to userinfo and introspection, and then each with one signature bit changed
+- **THEN** userinfo answers 200 and introspection `active` `true` for the first four, and 401 `invalid_token` and `active` `false` for the changed ones

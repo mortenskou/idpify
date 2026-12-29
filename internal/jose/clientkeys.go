@@ -10,7 +10,7 @@ package jose
 import (
 	"bytes"
 	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -18,17 +18,23 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 )
 
-// ClientAlgs are the signature algorithms accepted from clients.
-var ClientAlgs = []string{"RS256", "PS256", "ES256"}
+// ClientAlgs are the signature algorithms accepted from clients, in the
+// order discovery lists them.
+var ClientAlgs = []string{RS256, PS256, ES256, RS384, RS512, ES384, EdDSA}
+
+// clientAlgList is ClientAlgs for error messages.
+var clientAlgList = "RS256, PS256, ES256, RS384, RS512, ES384 or EdDSA"
 
 // ClientKey is one public key of a client.
 type ClientKey struct {
 	KID, Use, Alg string
 	RSA           *rsa.PublicKey
 	EC            *ecdsa.PublicKey
+	Ed            ed25519.PublicKey
 }
 
 // ClientKeys is a client's public key set.
@@ -43,7 +49,8 @@ var b64s = b64.Strict()
 var privateMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
 
 // ParseClientKeys reads a JWK set ({"keys": [...]}) of public signing keys:
-// RSA of at least 2048 bits or EC P-256, without private parts, use absent
+// RSA of at least 2048 bits, EC P-256 or P-384, or OKP Ed25519, without
+// private parts, use absent
 // or sig, alg absent or one that fits the key, and distinct kids when there
 // are several keys. Errors name the key (counted from 1) and the rule.
 func ParseClientKeys(raw []byte) (ClientKeys, error) {
@@ -131,8 +138,8 @@ func parseClientKey(m map[string]json.RawMessage) (ClientKey, error) {
 	}
 	switch kty {
 	case "RSA":
-		if k.Alg != "" && k.Alg != "RS256" && k.Alg != "PS256" {
-			return k, fmt.Errorf("alg %q does not fit an RSA key; use RS256 or PS256, or leave alg out", k.Alg)
+		if k.Alg != "" && (algTable[k.Alg].kty != "RSA") {
+			return k, fmt.Errorf("alg %q does not fit an RSA key; use RS256, PS256, RS384 or RS512, or leave alg out", k.Alg)
 		}
 		n, err := bin("n")
 		if err != nil {
@@ -155,15 +162,20 @@ func parseClientKey(m map[string]json.RawMessage) (ClientKey, error) {
 		}
 		k.RSA = &rsa.PublicKey{N: N, E: int(E.Int64())}
 	case "EC":
-		if k.Alg != "" && k.Alg != "ES256" {
-			return k, fmt.Errorf("alg %q does not fit a P-256 key; use ES256, or leave alg out", k.Alg)
-		}
 		crv, err := str("crv")
 		if err != nil {
 			return k, err
 		}
-		if crv != "P-256" {
-			return k, fmt.Errorf("curve %q; only P-256 is supported", crv)
+		curve, ok := ecCurves[crv]
+		if !ok {
+			return k, fmt.Errorf("curve %q; only P-256 and P-384 are supported", crv)
+		}
+		want := ES256
+		if crv == "P-384" {
+			want = ES384
+		}
+		if k.Alg != "" && k.Alg != want {
+			return k, fmt.Errorf("alg %q does not fit a %s key; use %s, or leave alg out", k.Alg, crv, want)
 		}
 		x, err := bin("x")
 		if err != nil {
@@ -173,18 +185,38 @@ func parseClientKey(m map[string]json.RawMessage) (ClientKey, error) {
 		if err != nil {
 			return k, err
 		}
-		if len(x) != 32 || len(y) != 32 {
-			return k, errors.New("P-256 coordinates x and y must be 32 bytes each")
+		size := algTable[want].size
+		if len(x) != size || len(y) != size {
+			return k, fmt.Errorf("%s coordinates x and y must be %d bytes each", crv, size)
 		}
-		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{4}, x...), y...))
+		pub, err := ecdsa.ParseUncompressedPublicKey(curve, append(append([]byte{4}, x...), y...))
 		if err != nil {
-			return k, errors.New("the point x, y is not on the P-256 curve")
+			return k, fmt.Errorf("the point x, y is not on the %s curve", crv)
 		}
 		k.EC = pub
+	case "OKP":
+		crv, err := str("crv")
+		if err != nil {
+			return k, err
+		}
+		if crv != "Ed25519" {
+			return k, fmt.Errorf("OKP curve %q; only Ed25519 is supported", crv)
+		}
+		if k.Alg != "" && k.Alg != EdDSA {
+			return k, fmt.Errorf("alg %q does not fit an Ed25519 key; use EdDSA, or leave alg out", k.Alg)
+		}
+		x, err := bin("x")
+		if err != nil {
+			return k, err
+		}
+		if len(x) != ed25519.PublicKeySize {
+			return k, fmt.Errorf("Ed25519 x must be %d bytes", ed25519.PublicKeySize)
+		}
+		k.Ed = ed25519.PublicKey(x)
 	case "":
-		return k, errors.New("kty is missing; use RSA or EC")
+		return k, errors.New("kty is missing; use RSA, EC or OKP")
 	default:
-		return k, fmt.Errorf("kty %q; only RSA and EC keys are supported", kty)
+		return k, fmt.Errorf("kty %q; only RSA, EC and OKP keys are supported", kty)
 	}
 	return k, nil
 }
@@ -195,11 +227,15 @@ func (ks ClientKeys) JSON() []byte {
 	keys := make([]map[string]string, 0, len(ks.keys))
 	for _, k := range ks.keys {
 		m := map[string]string{}
-		if k.RSA != nil {
+		switch {
+		case k.RSA != nil:
 			m["kty"], m["n"], m["e"] = "RSA", b64.EncodeToString(k.RSA.N.Bytes()), b64.EncodeToString(big.NewInt(int64(k.RSA.E)).Bytes())
-		} else {
+		case k.Ed != nil:
+			m["kty"], m["crv"], m["x"] = "OKP", "Ed25519", b64.EncodeToString(k.Ed)
+		default:
 			raw, _ := k.EC.Bytes()
-			m["kty"], m["crv"], m["x"], m["y"] = "EC", "P-256", b64.EncodeToString(raw[1:33]), b64.EncodeToString(raw[33:])
+			n := (len(raw) - 1) / 2
+			m["kty"], m["crv"], m["x"], m["y"] = "EC", crvOf(k.EC.Curve), b64.EncodeToString(raw[1:1+n]), b64.EncodeToString(raw[1+n:])
 		}
 		for name, v := range map[string]string{"kid": k.KID, "use": k.Use, "alg": k.Alg} {
 			if v != "" {
@@ -285,9 +321,9 @@ func VerifyClientJWT(token string, ks ClientKeys) (Header, map[string]any, error
 	case h.Alg == "none":
 		return h, nil, errors.New("unsigned JWTs (alg none) are not accepted")
 	case strings.HasPrefix(h.Alg, "HS"):
-		return h, nil, fmt.Errorf("alg %s (HMAC) is not accepted; sign with RS256, PS256 or ES256", h.Alg)
-	case h.Alg != "RS256" && h.Alg != "PS256" && h.Alg != "ES256":
-		return h, nil, fmt.Errorf("alg %q is not supported; use RS256, PS256 or ES256", h.Alg)
+		return h, nil, fmt.Errorf("alg %s (HMAC) is not accepted; sign with %s", h.Alg, clientAlgList)
+	case !slices.Contains(ClientAlgs, h.Alg):
+		return h, nil, fmt.Errorf("alg %q is not supported; use %s", h.Alg, clientAlgList)
 	}
 	sig, err := b64s.DecodeString(parts[2])
 	if err != nil {
@@ -306,14 +342,14 @@ func VerifyClientJWT(token string, ks ClientKeys) (Header, map[string]any, error
 	} else {
 		candidates = ks.keys
 	}
-	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	in := parts[0] + "." + parts[1]
 	fits, ok := false, false
 	for _, k := range candidates {
 		if k.Alg != "" && k.Alg != h.Alg {
 			continue
 		}
 		var f bool
-		if f, ok = verifySignature(h.Alg, k.RSA, k.EC, digest[:], sig); f {
+		if f, ok = verifySignature(h.Alg, k, in, sig); f {
 			fits = true
 		}
 		if ok {

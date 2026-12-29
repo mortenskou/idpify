@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 )
 
@@ -31,9 +32,9 @@ type DPoPProof struct {
 // chain, since the key is the jwk member and nothing is fetched.
 var dpopRefusedHeaders = []string{"crit", "jku", "x5c", "x5u"}
 
-// VerifyDPoPProof checks a DPoP proof JWT: typ dpop+jwt, alg RS256, PS256
-// or ES256, a public key in jwk that passes the client-key rules (RSA of at
-// least 2048 bits or P-256, no private parts) and fits alg, no crit, jku,
+// VerifyDPoPProof checks a DPoP proof JWT: typ dpop+jwt, alg one of
+// ClientAlgs, a public key in jwk that passes the client-key rules (RSA of
+// 2048 to 8192 bits, P-256, P-384 or Ed25519, no private parts) and fits alg, no crit, jku,
 // x5c or x5u, and a signature that verifies with that key. kid is ignored.
 // Errors name the failed rule. No claim is checked.
 func VerifyDPoPProof(proof string) (DPoPProof, error) {
@@ -72,9 +73,9 @@ func VerifyDPoPProof(proof string) (DPoPProof, error) {
 	case h.Alg == "none":
 		return p, errors.New("unsigned proofs (alg none) are not accepted")
 	case strings.HasPrefix(strings.ToUpper(h.Alg), "HS"):
-		return p, fmt.Errorf("alg %s (HMAC) is not accepted; sign with RS256, PS256 or ES256", h.Alg)
-	case h.Alg != RS256 && h.Alg != PS256 && h.Alg != ES256:
-		return p, fmt.Errorf("alg %q is not supported; use RS256, PS256 or ES256", h.Alg)
+		return p, fmt.Errorf("alg %s (HMAC) is not accepted; sign with %s", h.Alg, clientAlgList)
+	case !slices.Contains(ClientAlgs, h.Alg):
+		return p, fmt.Errorf("alg %q is not supported; use %s", h.Alg, clientAlgList)
 	}
 	var jwk map[string]json.RawMessage
 	if raw, ok := hm["jwk"]; !ok {
@@ -93,8 +94,7 @@ func VerifyDPoPProof(proof string) (DPoPProof, error) {
 	if err != nil {
 		return p, errors.New("the proof signature is not base64url")
 	}
-	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	fits, ok := verifySignature(h.Alg, key.RSA, key.EC, digest[:], sig)
+	fits, ok := verifySignature(h.Alg, key, parts[0]+"."+parts[1], sig)
 	if !fits {
 		return p, fmt.Errorf("alg %s does not fit the jwk's key type", h.Alg)
 	}
@@ -117,14 +117,19 @@ func VerifyDPoPProof(proof string) (DPoPProof, error) {
 // Thumbprint returns the RFC 7638 JWK SHA-256 thumbprint of k, base64url
 // without padding: the hash of the key's required members in lexicographic
 // order with no whitespace. n and e carry no leading zero bytes; x and y
-// are 32 bytes each.
+// have the curve's size; an Ed25519 key's members are crv, kty and x (RFC
+// 8037 section 2).
 func Thumbprint(k ClientKey) string {
 	var s string
-	if k.RSA != nil {
+	switch {
+	case k.RSA != nil:
 		s = `{"e":"` + b64.EncodeToString(big.NewInt(int64(k.RSA.E)).Bytes()) + `","kty":"RSA","n":"` + b64.EncodeToString(k.RSA.N.Bytes()) + `"}`
-	} else {
+	case k.Ed != nil:
+		s = `{"crv":"Ed25519","kty":"OKP","x":"` + b64.EncodeToString(k.Ed) + `"}`
+	default:
 		raw, _ := k.EC.Bytes()
-		s = `{"crv":"P-256","kty":"EC","x":"` + b64.EncodeToString(raw[1:33]) + `","y":"` + b64.EncodeToString(raw[33:]) + `"}`
+		n := (len(raw) - 1) / 2
+		s = `{"crv":"` + crvOf(k.EC.Curve) + `","kty":"EC","x":"` + b64.EncodeToString(raw[1:1+n]) + `","y":"` + b64.EncodeToString(raw[1+n:]) + `"}`
 	}
 	sum := sha256.Sum256([]byte(s))
 	return b64.EncodeToString(sum[:])

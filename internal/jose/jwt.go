@@ -1,16 +1,19 @@
 // Package jose implements the small subset of JWS/JWT/JWK needed by the IdP:
-// compact JWTs signed with RS256, PS256 or ES256 and a JWKS document.
+// compact JWTs signed with RS256, PS256, ES256, RS384, RS512, ES384 or
+// EdDSA (Ed25519) and a JWKS document.
 // Standard library only.
 package jose
 
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	_ "crypto/sha512" // SHA-384 and SHA-512 for crypto.Hash
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -28,22 +31,63 @@ const (
 	RS256 = "RS256"
 	PS256 = "PS256"
 	ES256 = "ES256"
+	RS384 = "RS384"
+	RS512 = "RS512"
+	ES384 = "ES384"
+	EdDSA = "EdDSA"
 )
+
+// algInfo is what an asymmetric algorithm needs: its key type, the curve
+// and the size of r and s for ECDSA, its hash (none for EdDSA, which signs
+// the message), and whether it is RSA-PSS.
+type algInfo struct {
+	kty   string // RSA, EC or OKP
+	curve elliptic.Curve
+	crv   string
+	size  int // bytes of r and of s
+	hash  crypto.Hash
+	pss   bool
+}
+
+var algTable = map[string]algInfo{
+	RS256: {kty: "RSA", hash: crypto.SHA256},
+	PS256: {kty: "RSA", hash: crypto.SHA256, pss: true},
+	ES256: {kty: "EC", curve: elliptic.P256(), crv: "P-256", size: 32, hash: crypto.SHA256},
+	RS384: {kty: "RSA", hash: crypto.SHA384},
+	RS512: {kty: "RSA", hash: crypto.SHA512},
+	ES384: {kty: "EC", curve: elliptic.P384(), crv: "P-384", size: 48, hash: crypto.SHA384},
+	EdDSA: {kty: "OKP", crv: "Ed25519"},
+}
+
+// ecCurves maps the JWK crv of the accepted EC curves to their curve.
+var ecCurves = map[string]elliptic.Curve{"P-256": elliptic.P256(), "P-384": elliptic.P384()}
+
+// crvOf names a supported EC curve as a JWK crv.
+func crvOf(c elliptic.Curve) string {
+	for name, cc := range ecCurves {
+		if cc == c {
+			return name
+		}
+	}
+	return c.Params().Name
+}
 
 // HS256 is HMAC-SHA256. It has no key of its own: a client's HS256 ID
 // tokens are keyed with its secret, so it is not in Algs.
 const HS256 = "HS256"
 
 // Algs are the algorithms the IdP signs with its own keys, in publishing
-// order.
-var Algs = []string{RS256, PS256, ES256}
+// order: the three first algorithms keep their places.
+var Algs = []string{RS256, PS256, ES256, RS384, RS512, ES384, EdDSA}
 
-// Signer signs and verifies JWTs with one key: an RSA key for RS256 or
-// PS256, or a P-256 key for ES256. Exactly one of Key and EC is set; an
-// empty Alg means RS256.
+// Signer signs and verifies JWTs with one key: an RSA key for RS256,
+// PS256, RS384 or RS512, a P-256 key for ES256, a P-384 key for ES384, or an
+// Ed25519 key for EdDSA. Exactly one of Key, EC and Ed is set; an empty Alg
+// means RS256.
 type Signer struct {
 	Key *rsa.PrivateKey
 	EC  *ecdsa.PrivateKey
+	Ed  ed25519.PrivateKey
 	Alg string
 	KID string
 }
@@ -55,14 +99,19 @@ func NewSigner(key *rsa.PrivateKey) (*Signer, error) {
 }
 
 // NewSignerAlg makes a signer for alg, checking that the key fits it: RSA
-// of at least 2048 bits for RS256 and PS256, P-256 for ES256. The key ID is
+// of at least 2048 bits for the RSA algorithms, P-256 for ES256, P-384 for
+// ES384, Ed25519 for EdDSA. The key ID is
 // the base64url of the first 12 bytes of the SHA-256 of the PKIX public
 // key, whatever the algorithm.
 func NewSignerAlg(alg string, key crypto.Signer) (*Signer, error) {
 	s := &Signer{Alg: alg}
+	info, known := algTable[alg]
+	if !known {
+		return nil, fmt.Errorf("jwt: cannot sign %s", alg)
+	}
 	switch k := key.(type) {
 	case *rsa.PrivateKey:
-		if alg != RS256 && alg != PS256 {
+		if info.kty != "RSA" {
 			return nil, fmt.Errorf("an RSA key cannot sign %s", alg)
 		}
 		if k.N == nil {
@@ -73,13 +122,21 @@ func NewSignerAlg(alg string, key crypto.Signer) (*Signer, error) {
 		}
 		s.Key = k
 	case *ecdsa.PrivateKey:
-		if alg != ES256 {
+		if info.kty != "EC" {
 			return nil, fmt.Errorf("an EC key cannot sign %s", alg)
 		}
-		if k.Curve != elliptic.P256() {
-			return nil, fmt.Errorf("EC key on curve %s, ES256 needs P-256", k.Curve.Params().Name)
+		if k.Curve != info.curve {
+			return nil, fmt.Errorf("EC key on curve %s, %s needs %s", k.Curve.Params().Name, alg, info.crv)
 		}
 		s.EC = k
+	case ed25519.PrivateKey:
+		if info.kty != "OKP" {
+			return nil, fmt.Errorf("an Ed25519 key cannot sign %s", alg)
+		}
+		if len(k) != ed25519.PrivateKeySize {
+			return nil, errors.New("Ed25519 key of the wrong size")
+		}
+		s.Ed = k
 	default:
 		return nil, fmt.Errorf("unsupported key type %T", key)
 	}
@@ -105,37 +162,65 @@ func (s *Signer) Algorithm() string { return s.alg() }
 
 // Public returns the public key.
 func (s *Signer) Public() crypto.PublicKey {
-	if s.EC != nil {
+	switch {
+	case s.EC != nil:
 		return &s.EC.PublicKey
+	case s.Ed != nil:
+		return s.Ed.Public()
 	}
 	return &s.Key.PublicKey
 }
 
+// publicKey is the signer's public key in the form verifySignature takes.
+func (s *Signer) publicKey() ClientKey {
+	switch {
+	case s.EC != nil:
+		return ClientKey{EC: &s.EC.PublicKey}
+	case s.Ed != nil:
+		return ClientKey{Ed: s.Ed.Public().(ed25519.PublicKey)}
+	}
+	return ClientKey{RSA: &s.Key.PublicKey}
+}
+
 // Sign produces a compact JWS. typ is the JOSE "typ" header ("JWT", "at+jwt").
 func (s *Signer) Sign(claims map[string]any, typ string) (string, error) {
-	signingInput, err := signingInput(map[string]any{"alg": s.alg(), "kid": s.KID, "typ": typ}, claims)
+	return s.signHeader(map[string]any{"alg": s.alg(), "kid": s.KID, "typ": typ}, claims)
+}
+
+// signHeader signs claims under header with the signer's key and alg.
+func (s *Signer) signHeader(header, claims map[string]any) (string, error) {
+	signingInput, err := signingInput(header, claims)
 	if err != nil {
 		return "", err
 	}
-	digest := sha256.Sum256([]byte(signingInput))
+	info, known := algTable[s.alg()]
 	var sig []byte
-	switch s.alg() {
-	case RS256:
-		sig, err = rsa.SignPKCS1v15(rand.Reader, s.Key, crypto.SHA256, digest[:])
-	case PS256:
-		// RFC 7518 section 3.5: MGF1 with SHA-256, salt as long as the hash.
-		sig, err = rsa.SignPSS(rand.Reader, s.Key, crypto.SHA256, digest[:], &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash})
-	case ES256:
-		// RFC 7518 section 3.4: r and s as 32-byte big-endian integers,
-		// concatenated; never ASN.1.
+	switch {
+	case !known:
+		err = fmt.Errorf("jwt: cannot sign %s", s.alg())
+	case info.kty == "OKP" && s.Ed != nil:
+		// RFC 8037: pure Ed25519 over the signing input itself.
+		sig = ed25519.Sign(s.Ed, []byte(signingInput))
+	case info.kty == "RSA" && s.Key != nil:
+		digest := hashOf(info.hash, signingInput)
+		if info.pss {
+			// RFC 7518 section 3.5: MGF1 with the same hash, salt as long
+			// as the hash.
+			sig, err = rsa.SignPSS(rand.Reader, s.Key, info.hash, digest, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash})
+		} else {
+			sig, err = rsa.SignPKCS1v15(rand.Reader, s.Key, info.hash, digest)
+		}
+	case info.kty == "EC" && s.EC != nil && s.EC.Curve == info.curve:
+		// RFC 7518 section 3.4: r and s as big-endian integers of the
+		// curve's size, concatenated; never ASN.1.
 		var r, ss *big.Int
-		if r, ss, err = ecdsa.Sign(rand.Reader, s.EC, digest[:]); err == nil {
-			sig = make([]byte, 64)
-			r.FillBytes(sig[:32])
-			ss.FillBytes(sig[32:])
+		if r, ss, err = ecdsa.Sign(rand.Reader, s.EC, hashOf(info.hash, signingInput)); err == nil {
+			sig = make([]byte, 2*info.size)
+			r.FillBytes(sig[:info.size])
+			ss.FillBytes(sig[info.size:])
 		}
 	default:
-		err = fmt.Errorf("jwt: cannot sign %s", s.alg())
+		err = fmt.Errorf("jwt: this key cannot sign %s", s.alg())
 	}
 	if err != nil {
 		return "", err
@@ -156,22 +241,36 @@ func signingInput(header, claims map[string]any) (string, error) {
 	return b64.EncodeToString(hb) + "." + b64.EncodeToString(cb), nil
 }
 
-// verifySignature checks sig over digest (a SHA-256 hash) with alg and the
-// public key. fits says whether the key can be used with alg at all. It is
-// the one place that verifies RS256, PS256 and ES256, for client keys and
-// the IdP's own.
-func verifySignature(alg string, rsaPub *rsa.PublicKey, ecPub *ecdsa.PublicKey, digest, sig []byte) (fits, ok bool) {
+// hashOf hashes the signing input with h.
+func hashOf(h crypto.Hash, in string) []byte {
+	w := h.New()
+	w.Write([]byte(in))
+	return w.Sum(nil)
+}
+
+// verifySignature checks sig over the signing input in with alg and the
+// public key k. fits says whether the key can be used with alg at all (the
+// key type, and for ECDSA the curve). It is the one place that verifies
+// signatures, for client keys, DPoP proofs and the IdP's own keys.
+func verifySignature(alg string, k ClientKey, in string, sig []byte) (fits, ok bool) {
+	info, known := algTable[alg]
 	switch {
-	case alg == RS256 && rsaPub != nil:
-		return true, rsa.VerifyPKCS1v15(rsaPub, crypto.SHA256, digest, sig) == nil
-	case alg == PS256 && rsaPub != nil:
-		return true, rsa.VerifyPSS(rsaPub, crypto.SHA256, digest, sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}) == nil
-	case alg == ES256 && ecPub != nil:
-		if len(sig) != 64 {
+	case !known:
+		return false, false
+	case info.kty == "RSA" && k.RSA != nil:
+		digest := hashOf(info.hash, in)
+		if info.pss {
+			return true, rsa.VerifyPSS(k.RSA, info.hash, digest, sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}) == nil
+		}
+		return true, rsa.VerifyPKCS1v15(k.RSA, info.hash, digest, sig) == nil
+	case info.kty == "EC" && k.EC != nil && k.EC.Curve == info.curve:
+		if len(sig) != 2*info.size {
 			return true, false
 		}
-		r, s := new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])
-		return true, ecdsa.Verify(ecPub, digest, r, s)
+		r, s := new(big.Int).SetBytes(sig[:info.size]), new(big.Int).SetBytes(sig[info.size:])
+		return true, ecdsa.Verify(k.EC, hashOf(info.hash, in), r, s)
+	case info.kty == "OKP" && len(k.Ed) == ed25519.PublicKeySize:
+		return true, ed25519.Verify(k.Ed, []byte(in), sig)
 	}
 	return false, false
 }
@@ -214,15 +313,7 @@ func (s *Signer) Verify(token string) (Header, map[string]any, error) {
 	if err != nil {
 		return h, nil, ErrMalformed
 	}
-	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	var rsaPub *rsa.PublicKey
-	var ecPub *ecdsa.PublicKey
-	if s.EC != nil {
-		ecPub = &s.EC.PublicKey
-	} else {
-		rsaPub = &s.Key.PublicKey
-	}
-	if _, ok := verifySignature(h.Alg, rsaPub, ecPub, digest[:], sig); !ok {
+	if _, ok := verifySignature(h.Alg, s.publicKey(), parts[0]+"."+parts[1], sig); !ok {
 		return h, nil, ErrSignature
 	}
 	cb, err := b64.DecodeString(parts[1])
@@ -279,15 +370,26 @@ func NumericClaim(claims map[string]any, name string) (int64, bool) {
 // JWK returns the public key as a JWK map, marked with the signer's alg.
 func (s *Signer) JWK() map[string]any {
 	if s.EC != nil {
-		raw, _ := s.EC.PublicKey.Bytes() // 0x04 || x || y, 32 bytes each
+		raw, _ := s.EC.PublicKey.Bytes() // 0x04 || x || y, of the curve's size each
+		n := (len(raw) - 1) / 2
 		return map[string]any{
 			"kty": "EC",
 			"use": "sig",
 			"alg": s.alg(),
 			"kid": s.KID,
-			"crv": "P-256",
-			"x":   b64.EncodeToString(raw[1:33]),
-			"y":   b64.EncodeToString(raw[33:65]),
+			"crv": crvOf(s.EC.Curve),
+			"x":   b64.EncodeToString(raw[1 : 1+n]),
+			"y":   b64.EncodeToString(raw[1+n:]),
+		}
+	}
+	if s.Ed != nil {
+		return map[string]any{
+			"kty": "OKP",
+			"use": "sig",
+			"alg": s.alg(),
+			"kid": s.KID,
+			"crv": "Ed25519",
+			"x":   b64.EncodeToString(s.Ed.Public().(ed25519.PublicKey)),
 		}
 	}
 	pub := s.Key.PublicKey
@@ -321,10 +423,21 @@ func Tamper(token string) string {
 	return parts[0] + "." + parts[1] + "." + b64.EncodeToString(sig)
 }
 
-// HalfHash computes OIDC at_hash/c_hash for RS256 (left half of SHA-256).
-func HalfHash(v string) string {
-	sum := sha256.Sum256([]byte(v))
-	return b64.EncodeToString(sum[:16])
+// HalfHash computes OIDC at_hash and c_hash for an ID token signed with
+// alg: the left half of the hash of v with alg's hash. That is SHA-256 for
+// RS256, PS256, ES256 and HS256 (and an empty alg), SHA-384 for RS384 and
+// ES384, and SHA-512 for RS512 and for EdDSA with Ed25519, which OIDC Core
+// leaves open and common implementations hash with SHA-512, the hash
+// Ed25519 is built on.
+func HalfHash(alg, v string) string {
+	h := crypto.SHA256
+	if info, ok := algTable[alg]; ok && info.hash != 0 {
+		h = info.hash
+	} else if alg == EdDSA {
+		h = crypto.SHA512
+	}
+	sum := hashOf(h, v)
+	return b64.EncodeToString(sum[:len(sum)/2])
 }
 
 // SignNone makes an unsigned token: header {"alg":"none","typ":typ}, no

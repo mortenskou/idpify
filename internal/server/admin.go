@@ -421,6 +421,10 @@ var algLabels = map[string]string{
 	jose.RS256: "RS256 (default)",
 	jose.PS256: "PS256 — RSA-PSS",
 	jose.ES256: "ES256 — ECDSA P-256",
+	jose.RS384: "RS384 — RSA SHA-384",
+	jose.RS512: "RS512 — RSA SHA-512",
+	jose.ES384: "ES384 — ECDSA P-384",
+	jose.EdDSA: "EdDSA — Ed25519",
 	jose.HS256: "HS256 — HMAC with the client secret",
 }
 

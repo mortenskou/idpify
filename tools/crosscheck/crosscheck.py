@@ -22,7 +22,7 @@ from lxml import etree
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -262,10 +262,16 @@ def jwk_public_key(k):
     """Rebuild a public key from a JWK's public members only."""
     if k["kty"] == "RSA":
         return rsa.RSAPublicNumbers(int.from_bytes(b64u(k["e"]), "big"), int.from_bytes(b64u(k["n"]), "big")).public_key()
-    assert k["kty"] == "EC" and k["crv"] == "P-256", k
+    if k["kty"] == "OKP":
+        assert k["crv"] == "Ed25519" and "y" not in k, k
+        x = b64u(k["x"])
+        assert len(x) == 32, k
+        return ed25519.Ed25519PublicKey.from_public_bytes(x)
+    assert k["kty"] == "EC" and k["crv"] in ("P-256", "P-384"), k
+    curve, size = (ec.SECP256R1(), 32) if k["crv"] == "P-256" else (ec.SECP384R1(), 48)
     x, y = b64u(k["x"]), b64u(k["y"])
-    assert len(x) == 32 and len(y) == 32, k
-    return ec.EllipticCurvePublicNumbers(int.from_bytes(x, "big"), int.from_bytes(y, "big"), ec.SECP256R1()).public_key()
+    assert len(x) == size and len(y) == size, k
+    return ec.EllipticCurvePublicNumbers(int.from_bytes(x, "big"), int.from_bytes(y, "big"), curve).public_key()
 
 
 def jws_verifies(token, alg, pub):
@@ -273,15 +279,22 @@ def jws_verifies(token, alg, pub):
     h, p, s = token.split(".")
     data, sig = (h + "." + p).encode(), b64u(s)
     try:
-        if alg == "RS256":
-            pub.verify(sig, data, padding.PKCS1v15(), hashes.SHA256())
+        if alg in ("RS256", "RS384", "RS512"):
+            if not isinstance(pub, rsa.RSAPublicKey):
+                return False
+            pub.verify(sig, data, padding.PKCS1v15(), {"RS256": hashes.SHA256(), "RS384": hashes.SHA384(), "RS512": hashes.SHA512()}[alg])
         elif alg == "PS256":
             pub.verify(sig, data, padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32), hashes.SHA256())
-        elif alg == "ES256":
-            if len(sig) != 64:
+        elif alg in ("ES256", "ES384"):
+            size, curve, h = (32, "secp256r1", hashes.SHA256()) if alg == "ES256" else (48, "secp384r1", hashes.SHA384())
+            if not isinstance(pub, ec.EllipticCurvePublicKey) or pub.curve.name != curve or len(sig) != 2 * size:
                 return False
-            der = encode_dss_signature(int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big"))
-            pub.verify(der, data, ec.ECDSA(hashes.SHA256()))
+            der = encode_dss_signature(int.from_bytes(sig[:size], "big"), int.from_bytes(sig[size:], "big"))
+            pub.verify(der, data, ec.ECDSA(h))
+        elif alg == "EdDSA":
+            if not isinstance(pub, ed25519.Ed25519PublicKey):
+                return False
+            pub.verify(sig, data)
         else:
             return False
         return True
@@ -289,16 +302,34 @@ def jws_verifies(token, alg, pub):
         return False
 
 
+ALL_ALGS = ("RS256", "PS256", "ES256", "RS384", "RS512", "ES384", "EdDSA")
+
+
+def half_hash(alg, value):
+    """OIDC at_hash for an ID token signed with alg: SHA-384 for RS384 and
+    ES384, SHA-512 for RS512 and EdDSA (Ed25519), else SHA-256."""
+    h = {"RS384": hashlib.sha384, "ES384": hashlib.sha384, "RS512": hashlib.sha512, "EdDSA": hashlib.sha512}.get(alg, hashlib.sha256)
+    d = h(value.encode()).digest()
+    return base64.urlsafe_b64encode(d[:len(d) // 2]).rstrip(b"=").decode()
+
+
+def flip(token):
+    h, p, s = token.split(".")
+    sig = bytearray(b64u(s))
+    sig[len(sig) // 2] ^= 1
+    return h + "." + p + "." + base64.urlsafe_b64encode(bytes(sig)).rstrip(b"=").decode()
+
+
 def jws_header(token):
     return json.loads(b64u(token.split(".")[0]))
 
 
 def check_jwt_algs(jwtdir):
-    """Tokens signed with RS256, PS256 and ES256 verify with the key their
-    kid names, rebuilt from the JWKS, under the JWK's alg; and not under
-    another algorithm."""
+    """Tokens signed with every algorithm verify with the key their kid
+    names, rebuilt from the JWKS, under the JWK's alg; and not under another
+    algorithm, nor with one signature bit changed."""
     keys = json.load(open(os.path.join(jwtdir, "jwks.json")))["keys"]
-    report("jwt: JWKS has keys of all three algorithms", sorted({k["alg"] for k in keys}) == ["ES256", "PS256", "RS256"],
+    report("jwt: JWKS has keys of all seven algorithms", sorted({k["alg"] for k in keys}) == sorted(ALL_ALGS),
            " ".join(k["alg"] for k in keys))
     report("jwt: no private members in the JWKS", all(not ({"d", "p", "q", "dp", "dq", "qi", "k"} & set(k)) for k in keys))
     by_kid = {k["kid"]: k for k in keys}
@@ -309,23 +340,28 @@ def check_jwt_algs(jwtdir):
         ok = k is not None and h["alg"] == t["Alg"] == k["alg"] and jws_verifies(t["Token"], h["alg"], jwk_public_key(k))
         label = f"jwt: {t['Alg']} token {i}{' (r or s padded)' if t.get('padded') else ''} verifies with its JWKS key"
         report(label, ok)
-        other = {"RS256": "PS256", "PS256": "RS256", "ES256": "RS256"}[t["Alg"]]
-        if k is not None and k["kty"] == "RSA":
+        other = {"RS256": "PS256", "PS256": "RS256", "ES256": "RS256", "RS384": "RS512", "RS512": "RS384",
+                 "ES384": "ES256", "EdDSA": "ES256"}[t["Alg"]]
+        if k is not None:
             report(f"jwt: {t['Alg']} token {i} does not verify as {other}", not jws_verifies(t["Token"], other, jwk_public_key(k)))
-    padded = [t for t in toks if t.get("padded")]
-    report("jwt: an ES256 signature with a leading zero byte was checked", len(padded) > 0 and all(
-        (lambda s: s[0] == 0 or s[32] == 0)(b64u(t["Token"].split(".")[2])) for t in padded))
+            report(f"jwt: {t['Alg']} token {i} with one signature bit changed does not verify", not jws_verifies(flip(t["Token"]), t["Alg"], jwk_public_key(k)))
+    for alg, size in (("ES256", 32), ("ES384", 48)):
+        padded = [t for t in toks if t.get("padded") and t["Alg"] == alg]
+        report(f"jwt: an {alg} signature with a leading zero byte was checked", len(padded) > 0 and all(
+            (lambda s: s[0] == 0 or s[size] == 0)(b64u(t["Token"].split(".")[2])) for t in padded))
 
 
 def check_jwt_server(sdir):
-    """Tokens issued by the server with PS256 and ES256 enabled, and the
-    algorithm fault tokens: each is checked the way an app's verifier sees it."""
+    """Tokens issued by the server with every algorithm enabled, and the
+    algorithm fault tokens: each is checked the way an app's verifier sees it.
+    The ID tokens' at_hash is checked with the hash of their algorithm."""
     keys = json.load(open(os.path.join(sdir, "jwks.json")))["keys"]
     by_kid = {k["kid"]: k for k in keys}
     rs = next(k for k in keys if k["alg"] == "RS256")
     rs_pem = jwk_public_key(rs).public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
     toks = json.load(open(os.path.join(sdir, "tokens.json")))
-    report("jwt server: tokens written", len(toks) == 17, str(len(toks)))
+    report("jwt server: tokens written", len(toks) == 33, str(len(toks)))
+    access = {(t["Client"], t["Fault"]): t["Token"] for t in toks if t["Name"] == "access_token"}
     for t in toks:
         tok, h = t["Token"], jws_header(t["Token"])
         label = f"jwt server: {t['Client']} {t['Name']}{' fault ' + t['Fault'] if t['Fault'] else ''}"
@@ -337,13 +373,19 @@ def check_jwt_server(sdir):
             mac = hmac.new(t["secret"].encode(), (hb + "." + pb).encode(), hashlib.sha256).digest()
             report(f"{label}: HS256 without a kid", h.get("alg") == "HS256" and "kid" not in h)
             report(f"{label}: HMAC keyed with the client secret matches", hmac.compare_digest(mac, b64u(sb)))
-            report(f"{label}: verifies with no published key", not any(jws_verifies(tok, a, jwk_public_key(x)) for x in keys for a in ("RS256", "PS256", "ES256")))
+            report(f"{label}: verifies with no published key", not any(jws_verifies(tok, a, jwk_public_key(x)) for x in keys for a in ALL_ALGS))
         elif not t["Fault"]:
             report(f"{label}: {t['client_alg']} verifies with its JWKS key",
                    k is not None and h["alg"] == t["client_alg"] == k["alg"] and jws_verifies(tok, h["alg"], jwk_public_key(k)))
+            report(f"{label}: with one signature bit changed it does not verify",
+                   k is not None and not jws_verifies(flip(tok), h["alg"], jwk_public_key(k)))
+            at = access.get((t["Client"], ""))
+            if t["Name"] == "id_token" and at:
+                claims = json.loads(b64u(tok.split(".")[1]))
+                report(f"{label}: at_hash with the hash of {h['alg']}", claims.get("at_hash") == half_hash(h["alg"], at))
         elif t["Fault"] == "alg_none":
             report(f"{label}: alg none, no kid, empty signature", h.get("alg") == "none" and "kid" not in h and tok.endswith(".") and tok.count(".") == 2)
-            report(f"{label}: verifies with no published key", not any(jws_verifies(tok, a, jwk_public_key(x)) for x in keys for a in ("RS256", "PS256", "ES256")))
+            report(f"{label}: verifies with no published key", not any(jws_verifies(tok, a, jwk_public_key(x)) for x in keys for a in ALL_ALGS))
         elif t["Fault"] == "alg_hs256":
             hb, pb, sb = tok.split(".")
             mac = hmac.new(rs_pem, (hb + "." + pb).encode(), hashlib.sha256).digest()

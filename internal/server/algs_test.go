@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -92,22 +94,35 @@ func jwkPublic(t *testing.T, k map[string]any) crypto.PublicKey {
 		return &rsa.PublicKey{N: new(big.Int).SetBytes(b64member(t, k, "n")), E: int(new(big.Int).SetBytes(b64member(t, k, "e")).Int64())}
 	case "EC":
 		x, y := b64member(t, k, "x"), b64member(t, k, "y")
-		if k["crv"] != "P-256" || len(x) != 32 || len(y) != 32 {
+		curve, size := elliptic.P256(), 32
+		if k["crv"] == "P-384" {
+			curve, size = elliptic.P384(), 48
+		} else if k["crv"] != "P-256" {
 			t.Fatalf("EC JWK %v", k)
 		}
-		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{4}, x...), y...))
+		if len(x) != size || len(y) != size {
+			t.Fatalf("EC JWK %v", k)
+		}
+		pub, err := ecdsa.ParseUncompressedPublicKey(curve, append(append([]byte{4}, x...), y...))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return pub
+	case "OKP":
+		x := b64member(t, k, "x")
+		if k["crv"] != "Ed25519" || len(x) != ed25519.PublicKeySize {
+			t.Fatalf("OKP JWK %v", k)
+		}
+		return ed25519.PublicKey(x)
 	}
 	t.Fatalf("JWK kty %v", k["kty"])
 	return nil
 }
 
 // verifyJWS checks a compact JWS with alg and pub with the standard
-// library: RS256 PKCS#1 v1.5, PS256 PSS with a 32-byte salt, ES256 over
-// the raw 64-byte r||s.
+// library: RS256, RS384 and RS512 PKCS#1 v1.5, PS256 PSS with a 32-byte
+// salt, ES256 and ES384 over the raw r||s of the curve's size, EdDSA with
+// Ed25519 over the signing input.
 func verifyJWS(tok, alg string, pub crypto.PublicKey) bool {
 	p := strings.Split(tok, ".")
 	if len(p) != 3 {
@@ -117,19 +132,30 @@ func verifyJWS(tok, alg string, pub crypto.PublicKey) bool {
 	if err != nil {
 		return false
 	}
-	sum := sha256.Sum256([]byte(p[0] + "." + p[1]))
+	in := []byte(p[0] + "." + p[1])
+	sum := sha256.Sum256(in)
+	s384, s512 := sha512.Sum384(in), sha512.Sum512(in)
 	switch k := pub.(type) {
 	case *rsa.PublicKey:
 		switch alg {
 		case "RS256":
 			return rsa.VerifyPKCS1v15(k, crypto.SHA256, sum[:], sig) == nil
+		case "RS384":
+			return rsa.VerifyPKCS1v15(k, crypto.SHA384, s384[:], sig) == nil
+		case "RS512":
+			return rsa.VerifyPKCS1v15(k, crypto.SHA512, s512[:], sig) == nil
 		case "PS256":
 			return rsa.VerifyPSS(k, crypto.SHA256, sum[:], sig, &rsa.PSSOptions{SaltLength: 32}) == nil
 		}
 	case *ecdsa.PublicKey:
-		if alg == "ES256" && len(sig) == 64 {
+		if alg == "ES256" && k.Curve == elliptic.P256() && len(sig) == 64 {
 			return ecdsa.Verify(k, sum[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
 		}
+		if alg == "ES384" && k.Curve == elliptic.P384() && len(sig) == 96 {
+			return ecdsa.Verify(k, s384[:], new(big.Int).SetBytes(sig[:48]), new(big.Int).SetBytes(sig[48:]))
+		}
+	case ed25519.PublicKey:
+		return alg == "EdDSA" && ed25519.Verify(k, in, sig)
 	}
 	return false
 }
@@ -284,6 +310,7 @@ func TestConfiguredAlgorithmKeyWrongType(t *testing.T) {
 	small, _ := rsa.GenerateKey(rand.Reader, 1024)
 	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	p256, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	_, edk, _ := ed25519.GenerateKey(rand.Reader)
 	notPEM := filepath.Join(t.TempDir(), "not.pem")
 	os.WriteFile(notPEM, []byte("garbage"), 0o600)
 	for _, c := range []struct{ name, alg, path string }{
@@ -291,11 +318,17 @@ func TestConfiguredAlgorithmKeyWrongType(t *testing.T) {
 		{"P-384 key for ES256", "ES256", writeKeyPEM(t, p384, "PRIVATE KEY")},
 		{"1024-bit key for PS256", "PS256", writeKeyPEM(t, small, "PRIVATE KEY")},
 		{"EC key for PS256", "PS256", writeKeyPEM(t, p256, "PRIVATE KEY")},
+		{"P-256 key for ES384", "ES384", writeKeyPEM(t, p256, "PRIVATE KEY")},
+		{"P-256 SEC 1 key for ES384", "ES384", writeKeyPEM(t, p256, "EC PRIVATE KEY")},
+		{"RSA key for EdDSA", "EdDSA", writeKeyPEM(t, rk, "PRIVATE KEY")},
+		{"P-384 key for EdDSA", "EdDSA", writeKeyPEM(t, p384, "PRIVATE KEY")},
+		{"Ed25519 key for RS384", "RS384", writeKeyPEM(t, edk, "PRIVATE KEY")},
+		{"1024-bit key for RS512", "RS512", writeKeyPEM(t, small, "PRIVATE KEY")},
 		{"missing file", "ES256", filepath.Join(t.TempDir(), "missing.pem")},
 		{"not PEM", "PS256", notPEM},
 	} {
 		_, err := tryNew(t, func(cfg *config.Config) {
-			cfg.Signing.Algorithms = []string{"ES256", "PS256"}
+			cfg.Signing.Algorithms = []string{"ES256", "PS256", "RS384", "RS512", "ES384", "EdDSA"}
 			cfg.Signing.Keys = map[string]string{c.alg: c.path}
 		})
 		if err == nil || !strings.Contains(err.Error(), c.alg) || !strings.Contains(err.Error(), c.path) {
@@ -1089,10 +1122,16 @@ func TestWriteServerAlgCrossCheck(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	e := newEnvCfg(t, chain(withAlgs("PS256", "ES256", "HS256"), func(c *config.Config) {
+	e := newEnvCfg(t, chain(withAlgs("PS256", "ES256", "HS256", "RS384", "RS512", "ES384", "EdDSA"), func(c *config.Config) {
 		c.Clients = append(c.Clients,
 			config.ClientSeed{ClientID: "ec", ClientSecret: "ec-secret", RedirectURIs: []string{"http://app.test/cb"}, IDTokenAlg: "ES256", AccessTokenAlg: "PS256"},
-			config.ClientSeed{ClientID: "hs", ClientSecret: hsSecret, RedirectURIs: []string{"http://app.test/cb"}, IDTokenAlg: "HS256"})
+			config.ClientSeed{ClientID: "hs", ClientSecret: hsSecret, RedirectURIs: []string{"http://app.test/cb"}, IDTokenAlg: "HS256"},
+			// The added algorithms, each as an ID token and an access token
+			// algorithm.
+			config.ClientSeed{ClientID: "r3", ClientSecret: "r3-secret", RedirectURIs: []string{"http://app.test/cb"}, IDTokenAlg: "RS384", AccessTokenAlg: "RS512"},
+			config.ClientSeed{ClientID: "r5", ClientSecret: "r5-secret", RedirectURIs: []string{"http://app.test/cb"}, IDTokenAlg: "RS512", AccessTokenAlg: "RS384"},
+			config.ClientSeed{ClientID: "e3", ClientSecret: "e3-secret", RedirectURIs: []string{"http://app.test/cb"}, IDTokenAlg: "ES384", AccessTokenAlg: "EdDSA"},
+			config.ClientSeed{ClientID: "ed", ClientSecret: "ed-secret", RedirectURIs: []string{"http://app.test/cb"}, IDTokenAlg: "EdDSA", AccessTokenAlg: "ES384"})
 	}))
 	type entry struct {
 		Name, Client, Fault, Token string
@@ -1130,6 +1169,21 @@ func TestWriteServerAlgCrossCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	out = append(out, entry{Name: "logout_token", Client: "hs", Token: lt, ClientAlg: "HS256", Secret: hsSecret})
+	// Spec: signing-keys / Independent verification of the added algorithms
+	added := map[string][2]string{"r3": {"RS384", "RS512"}, "r5": {"RS512", "RS384"}, "e3": {"ES384", "EdDSA"}, "ed": {"EdDSA", "ES384"}}
+	for _, id := range []string{"r3", "r5", "e3", "ed"} {
+		plain, faulty := e.faultTokens(id, id+"-secret", "wrong_alg")
+		add(id, "", plain, added[id][0], added[id][1])
+		if id == "r3" || id == "ed" {
+			add(id, "wrong_alg", faulty, added[id][0], added[id][1])
+		}
+		c, _ := e.srv.store.Client(id)
+		lt, err := e.srv.logoutToken(e.srv.keys(), c, &Session{UserID: e.user("alice").ID, Handle: "sid-" + id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, entry{Name: "logout_token", Client: id, Token: lt, ClientAlg: added[id][0]})
+	}
 	b, _ := json.MarshalIndent(map[string]any{"keys": e.jwksKeys()}, "", "  ")
 	os.WriteFile(filepath.Join(dir, "jwks.json"), b, 0o644)
 	b, _ = json.MarshalIndent(out, "", "  ")
