@@ -70,7 +70,7 @@ internal/config              JSON config, defaults, validation (DisallowUnknownF
 internal/store               JSON-file store with atomic writes; PBKDF2-SHA256 passwords
 internal/jose                JWT sign/verify (RS256, PS256, ES256, RS384, RS512, ES384, EdDSA; one table, algTable), per-algorithm KeySet, JWKS, at_hash per algorithm, fault helpers (Tamper, SignNone, SignHMAC); DPoP proofs and RFC 7638 thumbprints (dpop.go); JWE encryption (jwe.go: RSA-OAEP(-256), AES-CBC-HMAC and AES-GCM; DecryptJWE for tests only)
   clientkeys.go              client JWK sets (ParseClientKeys) and VerifyClientJWT for client-signed JWTs
-  testdata/                  independent JWT vectors + gen_jwt_vectors.py
+  testdata/                  independent JWT, DPoP and JWE vectors + their generators (gen_*_vectors.py)
 internal/totp                RFC 6238 (SHA-1, 6 digits, 30 s), replay protection via last step
 internal/cbor                minimal CBOR decoder/encoder for WebAuthn; containers reserve at most 16 elements and grow as decoded, so memory follows the input, not declared lengths
 internal/webauthn            registration + assertion verification (ES256, RS256, EdDSA; "none" attestation)
@@ -211,6 +211,7 @@ How that applies here:
   - Signature verification and `EncryptedID` decryption: `internal/saml/testdata/gen_vectors.py` (regenerate with `python3 -I gen_vectors.py .` inside `testdata/`), checked by `vectors_test.go`. To support a new SP's quirks, add a vector to the generator.
   - Client JWT verification: `internal/jose/testdata/gen_jwt_vectors.py` (Python `cryptography` only; regenerate with `python3 -I gen_jwt_vectors.py .` inside `testdata/`), checked by `jwt_vectors_test.go`. Add a vector for every new algorithm or refusal rule.
   - DPoP proofs and RFC 7638 thumbprints: `internal/jose/testdata/gen_dpop_vectors.py` (same rules), checked by `TestDPoPProofVectors`; the RFC 7638 and RFC 9449 example thumbprints are in `dpop_test.go`.
+  - JWE decryption (every alg and enc, and the pitfalls: changed parts, AAD, truncated tag, wrong recipient, RSA1_5, wrong key length, CBC padding under a good tag): `internal/jose/testdata/gen_jwe_vectors.py` (same rules), checked by `TestJWEVectors`
   - Encrypted ID tokens (every alg and enc; the RFC 7516 Appendix B vector is in `jwe_test.go`) and signed userinfo: the cross-check script decrypts with Python's `cryptography` primitives
   - Token signing (every algorithm, including padded ES256 and ES384 `r||s`, `at_hash` per algorithm, HS256 keyed with the client secret, JARM response JWTs) and the `alg_none`/`alg_hs256`/`alg_hs256_secret`/`wrong_alg` fault tokens: the cross-check script rebuilds the keys from the JWKS with Python's `cryptography`
   - QR: OpenCV decode via the cross-check script
