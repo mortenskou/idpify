@@ -208,7 +208,7 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 	add("ciba_denied", body, res.StatusCode, true)
 
 	// The overview under the Google and Firebase profiles, with their rows.
-	for name, block := range map[string]string{"admin_dashboard_google": googleBlock, "admin_dashboard_firebase": firebaseBlock} {
+	for name, block := range map[string]string{"admin_dashboard_google": googleBlock, "admin_dashboard_firebase": firebaseBlock, "admin_dashboard_keycloak": keycloakBlock} {
 		pb, _ := newEnvJSON(t, block, nil).signIn("admin", "admin-pass")
 		res, body = pb.get("/admin")
 		add(name, body, res.StatusCode, true)
@@ -226,6 +226,11 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 	sob.get("/logout")
 	res, body = sob.follow(sob.get("/authorize?" + webQuery.Encode()))
 	add("account_picker_signed_out", body, res.StatusCode, false)
+
+	// Keycloak's sign-out confirmation.
+	kb, _ := newKeycloak(t, keycloakBlock, nil).signIn("alice", "alice-pass")
+	res, body = kb.get(kcOIDC + "/logout?client_id=web")
+	add("keycloak_logout", body, res.StatusCode, false)
 
 	// The overview with a rotation schedule, after a rotation, so the card
 	// shows the next rotation and the retirement.

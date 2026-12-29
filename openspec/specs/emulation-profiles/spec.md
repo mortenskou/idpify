@@ -4,8 +4,9 @@
 Emulation profiles that make IdPify present a hosted identity provider's surface (issuer, paths, claims, grants, errors and faults): the shared rules, and Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In and Firebase Authentication.
 
 ## Requirements
+
 ### Requirement: Profile setting
-The configuration SHALL accept an optional `emulate.profile`: `none` or empty (no profile, the default) or the name of a profile; the profiles are `entra`, `cognito`, `okta`, `auth0`, `google` and `firebase`. A profile's settings SHALL be an object under `emulate` named after the profile. Loading MUST fail naming `emulate.profile` and listing the accepted values for any other value, and MUST fail naming the setting when the chosen profile lacks a required setting.
+The configuration SHALL accept an optional `emulate.profile`: `none` or empty (no profile, the default) or the name of a profile; the profiles are `entra`, `cognito`, `okta`, `auth0`, `google`, `firebase` and `keycloak`. A profile's settings SHALL be an object under `emulate` named after the profile. Loading MUST fail naming `emulate.profile` and listing the accepted values for any other value, and MUST fail naming the setting when the chosen profile lacks a required setting.
 
 #### Scenario: Entra profile chosen
 - **GIVEN** `emulate.profile` is `entra` and `emulate.entra.tenant_id` is `6F1C2E4A-0B9D-4C3E-8A7F-123456789ABC`
@@ -19,7 +20,7 @@ The configuration SHALL accept an optional `emulate.profile`: `none` or empty (n
 
 #### Scenario: Unknown profile
 - **WHEN** `emulate.profile` is `example` or `Entra`
-- **THEN** loading fails with a message naming `emulate.profile`, the value and the accepted values `none` and `entra`
+- **THEN** loading fails with a message naming `emulate.profile`, the value and the accepted values `none`, `entra` and `keycloak`
 
 #### Scenario: Chosen profile without its settings
 - **WHEN** `emulate.profile` is `entra` and `emulate.entra.tenant_id` is missing or empty
@@ -2485,3 +2486,360 @@ At an emulation profile's authorization paths a redirect URI SHALL match by the 
 - **GIVEN** the Okta profile and a client registered with `http://127.0.0.1/callback`
 - **WHEN** a browser requests IdPify's own `/authorize` with `redirect_uri=http://127.0.0.1:53817/callback`
 - **THEN** the request proceeds to sign-in
+
+### Requirement: Keycloak profile settings
+The configuration SHALL accept `keycloak` as `emulate.profile`, with settings under `emulate.keycloak`: `realm` (`master` when empty; 1 to 64 letters, digits, `.`, `_` or `-`, not `.` or `..`) and `client_roles` (optional: by client ID, then by IdPify group, a list of role names). Loading MUST fail naming the setting for any other value, also when the profile is not chosen.
+
+#### Scenario: Default realm
+- **GIVEN** `emulate.profile` is `keycloak` and `emulate.keycloak` is absent
+- **WHEN** the configuration is loaded
+- **THEN** loading succeeds and the realm is `master`
+
+#### Scenario: Named realm
+- **GIVEN** `emulate.profile` is `keycloak` and `emulate.keycloak.realm` is `shop-test`
+- **WHEN** the configuration is loaded
+- **THEN** loading succeeds and the realm is `shop-test`
+
+#### Scenario: Invalid realm name
+- **WHEN** `emulate.keycloak.realm` is `my realm`, `a/b`, `..` or 65 letters
+- **THEN** loading fails naming `emulate.keycloak.realm`
+
+#### Scenario: Invalid client roles
+- **WHEN** `emulate.keycloak.client_roles` gives client `web` the group `staff` with the role `""`
+- **THEN** loading fails naming `emulate.keycloak.client_roles`
+
+#### Scenario: Keycloak settings checked when not chosen
+- **WHEN** `emulate.profile` is `none` and `emulate.keycloak.realm` is `a/b`
+- **THEN** loading fails naming `emulate.keycloak.realm`
+
+### Requirement: Keycloak issuer and paths
+With the Keycloak profile and realm `R`, the OIDC issuer SHALL be `{issuer}/realms/R`. The server SHALL serve `/realms/R/.well-known/openid-configuration` and, under `/realms/R/protocol/openid-connect/`, `auth`, `token`, `userinfo` (GET and POST), `certs`, `logout`, `token/introspect`, `revoke`, `ext/par/request`, `auth/device` with the device flow on and `ext/ciba/auth` with CIBA on. Other realms MUST be 404.
+
+#### Scenario: Code flow at the realm paths
+- **GIVEN** the Keycloak profile with realm `shop-test`
+- **WHEN** `alice` completes the code flow for `web` at `/realms/shop-test/protocol/openid-connect/auth` and `…/token`
+- **THEN** the ID token's and the access token's `iss` is `{issuer}/realms/shop-test`, and both verify with the keys from `…/certs`
+
+#### Scenario: Realm discovery
+- **GIVEN** the Keycloak profile with realm `shop-test`
+- **WHEN** `/realms/shop-test/.well-known/openid-configuration` is requested
+- **THEN** the response is 200 with `issuer` `{issuer}/realms/shop-test`, every endpoint under `{issuer}/realms/shop-test/protocol/openid-connect/`, and `end_session_endpoint` `…/logout`
+
+#### Scenario: Another realm
+- **GIVEN** the Keycloak profile with realm `shop-test`
+- **WHEN** `/realms/master/.well-known/openid-configuration` or `/realms/master/protocol/openid-connect/token` is requested
+- **THEN** the response is 404
+
+#### Scenario: Token with the configured issuer refused
+- **GIVEN** the Keycloak profile with realm `shop-test`
+- **WHEN** `…/token/introspect` receives, from an authenticated client, an access token signed by the server's current key whose `iss` is the configured issuer
+- **THEN** the response is 200 with `active` `false`
+
+### Requirement: Keycloak loopback redirect URIs
+At the Keycloak authorization path, an `http` redirect URI on `localhost`, `127.0.0.1` or `[::1]` SHALL match a registered URI that has no port whatever port it names, and MUST match a URI registered with a port only at that port; everything but the port is compared exactly.
+
+#### Scenario: Keycloak ignores the port of a loopback URI registered without one
+- **GIVEN** the Keycloak profile and a client with redirect URIs `http://localhost/callback` and `http://127.0.0.1:8080/callback`
+- **WHEN** it asks the realm's `auth` path for `http://localhost:53817/callback`, and then for `http://127.0.0.1:53817/callback`
+- **THEN** the first returns a code to `http://localhost:53817/callback`, and the second is refused as an unregistered redirect URI
+
+### Requirement: Keycloak grants
+At the Keycloak token path the server SHALL take the code, client credentials, password (with the test-mode password grant on), refresh, device code and CIBA grants and RFC 8693 token exchange, and MUST refuse any other grant type, the on-behalf-of `jwt-bearer` grant included, with 400 `unsupported_grant_type` and `Unsupported grant_type`, before client authentication; realm discovery SHALL leave out the `jwt-bearer` grant type. DPoP SHALL work as at `/token`.
+
+#### Scenario: Client credentials at the realm
+- **GIVEN** the Keycloak profile and confidential client `svc`
+- **WHEN** `svc` sends `grant_type=client_credentials` to `…/protocol/openid-connect/token`
+- **THEN** the response is 200 with an access token whose `azp` is `svc` and `preferred_username` is `service-account-svc`
+
+#### Scenario: On-behalf-of refused at the realm
+- **GIVEN** the Keycloak profile, `api-a` allowed to exchange, and an access token for `alice` addressed to `api-a`
+- **WHEN** `api-a` sends the on-behalf-of `jwt-bearer` grant to `…/protocol/openid-connect/token`
+- **THEN** the response is 400 `unsupported_grant_type` with `error_description` `Unsupported grant_type`, no token is issued, and realm discovery's `grant_types_supported` has no `jwt-bearer` grant type
+
+### Requirement: Keycloak subject identifiers
+With the Keycloak profile, a user's `sub` SHALL be the user ID in lower case when it is a UUID, otherwise a name-based UUID of the user ID in a namespace derived from the realm issuer, the same on every start; every place that reads a `sub` back (userinfo, introspection, logout hints, token exchange) SHALL find the user by it.
+
+#### Scenario: Derived subject
+- **GIVEN** the Keycloak profile with realm `shop-test` and user `alice` with ID `alice`
+- **WHEN** `alice` gets an ID token and calls userinfo with the access token
+- **THEN** the ID token's `sub` is a UUID, the access token's `sub` is the same, and userinfo answers 200 with that `sub` and `preferred_username` `alice`
+
+#### Scenario: Subject of a deleted user
+- **GIVEN** the Keycloak profile and an access token for `alice`
+- **WHEN** `alice` is deleted and the token is sent to `…/protocol/openid-connect/userinfo`
+- **THEN** the response is 401 and names no user
+
+### Requirement: Keycloak access token claims
+With the Keycloak profile, an access token SHALL carry `typ` `Bearer`, `azp` the client ID, `sid` the session's ID for a user, `scope`, `preferred_username` and the granted profile and email claims, `allowed-origins` (the client's allowed origins and redirect URI origins), and `realm_access` and `resource_access` (Keycloak roles). It MUST NOT carry `groups` unless `microprofile-jwt` is granted.
+
+#### Scenario: Access token shape
+- **GIVEN** the Keycloak profile, realm `shop-test`, client `web` with redirect URI `https://app.test/cb`, and `alice` in group `staff`
+- **WHEN** `alice` completes the code flow for `web` with scope `openid`
+- **THEN** the access token has `typ` `Bearer`, `azp` `web`, a `sid` equal to the ID token's, `allowed-origins` `["https://app.test"]`, `preferred_username` `alice`, `email`, and no `groups`
+
+#### Scenario: Changed access token refused at userinfo
+- **GIVEN** the Keycloak profile and an access token for `alice` whose signature was changed
+- **WHEN** it is sent to `…/protocol/openid-connect/userinfo`
+- **THEN** the response is 401 and names no claim
+
+### Requirement: Keycloak roles and audience
+With the Keycloak profile, `realm_access.roles` SHALL be `default-roles-{realm}`, `offline_access`, `uma_authorization` and the user's groups; `resource_access` SHALL hold `account` with `manage-account`, `manage-account-links` and `view-profile`, and each client whose `client_roles` give one of the user's groups a role. An access token's `aud` SHALL be those clients other than the requester, or the IdPify API a scope names. App-only tokens carry no `account` roles.
+
+#### Scenario: Client roles from groups
+- **GIVEN** the Keycloak profile, `client_roles` giving client `orders` the role `reader` for group `staff`, and `alice` in `staff`
+- **WHEN** `alice` gets an access token for `web`
+- **THEN** `realm_access.roles` contains `default-roles-{realm}` and `staff`, `resource_access.orders.roles` is `["reader"]`, `resource_access.account.roles` has the three account roles, and `aud` is `["orders","account"]`
+
+#### Scenario: No client roles for the user
+- **GIVEN** the Keycloak profile and `bob`, who is in no group with client roles
+- **WHEN** `bob` gets an access token for `web`
+- **THEN** `resource_access` has only `account` and `aud` is `account`
+
+#### Scenario: Roles not in the ID token or userinfo
+- **GIVEN** the Keycloak profile and `alice` with client roles
+- **WHEN** `alice` gets an ID token and calls userinfo
+- **THEN** neither has `realm_access` or `resource_access`
+
+### Requirement: Keycloak ID token and userinfo claims
+With the Keycloak profile, an ID token SHALL carry `typ` `ID`, `azp` the client ID, `sid`, `acr` `1` (or `2` when the sign-in used two factors), `preferred_username` and the profile and email claims. Userinfo SHALL answer `sub`, `preferred_username` and the profile and email claims, and MUST refuse a token granted without `openid` with 403.
+
+#### Scenario: ID token shape
+- **GIVEN** the Keycloak profile
+- **WHEN** `alice` signs in with a password and the code flow for `web` completes
+- **THEN** the ID token has `typ` `ID`, `azp` `web`, `acr` `1`, `preferred_username` `alice` and `name`
+
+#### Scenario: Two-factor ID token
+- **GIVEN** the Keycloak profile and `bob`, who has TOTP
+- **WHEN** `bob` signs in with password and TOTP for `web`
+- **THEN** the ID token's `acr` is `2`
+
+#### Scenario: Userinfo without openid
+- **GIVEN** the Keycloak profile and an access token from `svc`'s client credentials grant
+- **WHEN** it is sent to `…/protocol/openid-connect/userinfo`
+- **THEN** the response is 403 with `WWW-Authenticate` naming `insufficient_scope` and `Missing openid scope`
+
+### Requirement: Keycloak default scopes
+With the Keycloak profile, the scopes `profile` and `email` SHALL be granted with every request, as Keycloak's default client scopes, and the token response's `scope` SHALL list them. The `microprofile-jwt` scope SHALL add `upn` (the username) and `groups` (the realm roles) to the access and ID tokens. A scope the client may not use MUST still be refused as without the profile.
+
+#### Scenario: Default scopes granted
+- **GIVEN** the Keycloak profile
+- **WHEN** `alice` completes the code flow for `web` with scope `openid`
+- **THEN** the token response's `scope` contains `openid`, `profile` and `email`, and the ID token has `name` and `email`
+
+#### Scenario: MicroProfile JWT scope
+- **GIVEN** the Keycloak profile and `alice` in group `staff`
+- **WHEN** `alice` completes the code flow with scope `openid microprofile-jwt`
+- **THEN** the access token has `upn` `alice` and `groups` containing `staff` and `offline_access`
+
+#### Scenario: Unknown API scope still refused
+- **GIVEN** the Keycloak profile and an API `api-a` that exposes only `read`
+- **WHEN** `web` asks for scope `openid api://api-a/nope`
+- **THEN** the redirect carries `invalid_scope`, as without the profile
+
+### Requirement: Keycloak refresh tokens and token response
+With the Keycloak profile, a code, password or device grant for a user SHALL get a refresh token without `offline_access`. A refresh token SHALL be a JWT signed HS512 with `typ` `Refresh` (`Offline` with `offline_access`), `iss`, `aud` the issuer, `sub`, `azp`, `sid`, `scope`, `jti`, `iat` and `exp`. A refresh SHALL return a new one and the old one SHALL stay usable until it expires. Responses SHALL add `refresh_expires_in`, `not-before-policy` `0` and `session_state`.
+
+#### Scenario: Refresh token shape
+- **GIVEN** the Keycloak profile
+- **WHEN** `alice` completes the code flow for `web` with scope `openid`
+- **THEN** the response has a `refresh_token` whose header has `alg` `HS512` and whose payload has `typ` `Refresh`, `azp` `web` and `exp` equal to `iat` plus `refresh_expires_in`, and the response has `session_state` equal to the ID token's `sid`
+
+#### Scenario: Old refresh token still usable
+- **GIVEN** the Keycloak profile and a refresh token `T1` for `alice`
+- **WHEN** `web` refreshes with `T1`, gets `T2`, and then refreshes with `T1` again
+- **THEN** both refreshes answer 200 with a new access token, and the refresh tokens differ
+
+#### Scenario: Changed refresh token refused
+- **GIVEN** the Keycloak profile and a refresh token for `alice`
+- **WHEN** `web` refreshes with the token with one payload character changed
+- **THEN** the response is 400 `invalid_grant` with `error_description` `Invalid refresh token`
+
+### Requirement: Keycloak client authentication errors
+At the Keycloak token path the server SHALL refuse an unknown client with 401 `invalid_client` and a wrong client secret with 401 `unauthorized_client`, both with `error_description` `Invalid client or Invalid client credentials`.
+
+#### Scenario: Wrong client secret at the realm
+- **GIVEN** the Keycloak profile and client `web`
+- **WHEN** `web` sends a code with a wrong secret to `…/protocol/openid-connect/token`
+- **THEN** the response is 401 with `error` `unauthorized_client` and `error_description` `Invalid client or Invalid client credentials`, and the code can still be redeemed
+
+### Requirement: Keycloak grant errors
+At the Keycloak token path the server SHALL refuse a grant with `invalid_grant` and Keycloak's description: `Invalid user credentials`, `Code not valid`, `Incorrect redirect_uri`, `PKCE verification failed: Code mismatch`, `PKCE code verifier not specified` and `Invalid refresh token`. IdPify's other token paths keep IdPify's wording.
+
+#### Scenario: Code used twice at the realm
+- **GIVEN** the Keycloak profile and a code redeemed once by `web`
+- **WHEN** `web` sends it again
+- **THEN** the response is 400 `invalid_grant` with `error_description` `Code not valid`
+
+#### Scenario: Wrong password at the realm
+- **GIVEN** the Keycloak profile with the test-mode password grant on
+- **WHEN** `web` sends the password grant for `alice` with a wrong password
+- **THEN** the response is 400 `invalid_grant` with `error_description` `Invalid user credentials`
+
+#### Scenario: PKCE refused at the realm
+- **GIVEN** the Keycloak profile and a code `web` asked for with an S256 `code_challenge`
+- **WHEN** `web` redeems it with a wrong `code_verifier`, and another such code without one
+- **THEN** the answers are 400 `invalid_grant` with `error_description` `PKCE verification failed: Code mismatch` and `PKCE code verifier not specified`
+
+#### Scenario: Root token path keeps IdPify's errors
+- **GIVEN** the Keycloak profile and client `web`
+- **WHEN** `web` sends a code with a wrong secret to `/token`
+- **THEN** the response is IdPify's 401 `invalid_client`, as without the profile
+
+### Requirement: Keycloak userinfo and introspection answers
+At the Keycloak userinfo path a missing token SHALL get 401 with `WWW-Authenticate: Bearer realm="{realm}"` and an invalid or expired one 401 with `error="invalid_token"` and `error_description="Token verification failed"` in that header, with an empty body. Introspection of an active access token SHALL add `username`, `client_id` and `token_type` `Bearer`.
+
+#### Scenario: Expired token at the realm's userinfo
+- **GIVEN** the Keycloak profile, realm `shop-test` and an expired access token for `alice`
+- **WHEN** it is sent to `…/protocol/openid-connect/userinfo`
+- **THEN** the response is 401 with an empty body and `WWW-Authenticate` `Bearer realm="shop-test", error="invalid_token", error_description="Token verification failed"`
+
+#### Scenario: Introspection at the realm
+- **GIVEN** the Keycloak profile and an access token for `alice` from `web`
+- **WHEN** `web` introspects it at `…/protocol/openid-connect/token/introspect`
+- **THEN** the answer has `active` `true`, `username` `alice`, `client_id` `web` and `token_type` `Bearer`
+
+### Requirement: Keycloak authorization response
+With the Keycloak profile, a successful authorization response SHALL carry `session_state`, the session's ID, next to `code` (or the tokens) and `iss`. An error response SHALL carry no `session_state`.
+
+#### Scenario: Session state in the response
+- **GIVEN** the Keycloak profile
+- **WHEN** `alice` completes the authorization step for `web`
+- **THEN** the redirect has `code`, `iss` `{issuer}/realms/{realm}` and `session_state` equal to the `sid` of the ID token the code gives
+
+#### Scenario: Denied request without session state
+- **GIVEN** the Keycloak profile and a client `web` asking for consent
+- **WHEN** `alice` declines
+- **THEN** the redirect has `error` `access_denied` and no `session_state`
+
+### Requirement: Keycloak logout hints
+At the Keycloak logout path, a `post_logout_redirect_uri` without `id_token_hint` or `client_id` SHALL be refused with 400; an `id_token_hint` that is not an ID token of this realm, or a `client_id` that differs from its `azp`, SHALL be refused with 400; an unregistered redirect URI SHALL be refused with 400. A refusal MUST keep the session. With a valid hint, the session ends without asking and the browser goes to the redirect URI with `state`.
+
+#### Scenario: Logout with a hint
+- **GIVEN** the Keycloak profile and `alice` signed in to `web` with ID token `I`
+- **WHEN** the browser opens `…/logout?id_token_hint=I&post_logout_redirect_uri=https://app.test/bye&state=s1`
+- **THEN** the session ends and the response redirects to `https://app.test/bye?state=s1`
+
+#### Scenario: Redirect without hint or client
+- **GIVEN** the Keycloak profile and `alice` signed in
+- **WHEN** the browser opens `…/logout?post_logout_redirect_uri=https://app.test/bye`
+- **THEN** the response is 400 naming `id_token_hint` and `alice` is still signed in
+
+#### Scenario: Client differs from the hint
+- **GIVEN** the Keycloak profile and an ID token `I` for `web`
+- **WHEN** the browser opens `…/logout?id_token_hint=I&client_id=other`
+- **THEN** the response is 400 naming `id_token_hint` and the session stays
+
+### Requirement: Keycloak logout confirmation
+At the Keycloak logout path, a request without a valid `id_token_hint`, or whose hint's `sid` is not the browser's session, SHALL show a confirmation page instead of ending the session; signing out there is a POST with the session's CSRF token, after which a `post_logout_redirect_uri` registered for the `client_id` is followed with `state`. A POST without a valid CSRF token MUST keep the session.
+
+#### Scenario: Confirmation with only a client ID
+- **GIVEN** the Keycloak profile and `alice` signed in to `web`
+- **WHEN** the browser opens `…/logout?client_id=web&post_logout_redirect_uri=https://app.test/bye`, then submits the page's form
+- **THEN** the first response is 200 with the confirmation page and `alice` still signed in, and the second ends the session and redirects to `https://app.test/bye`
+
+#### Scenario: Confirmation without a CSRF token
+- **GIVEN** the Keycloak profile, `alice` signed in, and the confirmation page shown
+- **WHEN** the form is posted without its CSRF token
+- **THEN** the response is 400 and `alice` is still signed in
+
+### Requirement: Keycloak back-channel logout by refresh token
+A POST to the Keycloak logout path with a `refresh_token` and client authentication SHALL end the session the refresh token belongs to, notify its other apps as any logout does, and answer 204. A refresh token of another client, an unknown one or failed client authentication MUST end nothing and answer 400 `invalid_grant` or 401 `unauthorized_client`.
+
+#### Scenario: Server-side logout
+- **GIVEN** the Keycloak profile and a refresh token `T` of `web` for `alice`'s session `S`
+- **WHEN** `web` POSTs `refresh_token=T` with its secret to `…/protocol/openid-connect/logout`
+- **THEN** the response is 204, session `S` is gone and refreshing with `T` is refused
+
+#### Scenario: Refresh token of another client
+- **GIVEN** the Keycloak profile and a refresh token `T` of `web` for `alice`
+- **WHEN** client `other` POSTs `refresh_token=T` with its own secret to the logout path
+- **THEN** the response is 400 `invalid_grant` and the session stays
+
+### Requirement: Keycloak refresh tokens end with the session
+With the Keycloak profile, ending a session on purpose (a sign-out in the browser, a SAML logout, the server-side sign-out, an administrator's revocation) SHALL make the refresh tokens issued in that session stop working, except offline tokens (those granted with `offline_access`), which MUST keep working as in Keycloak. The server-side sign-out with an offline token SHALL end that session's offline tokens instead, and MUST leave the browser session.
+
+#### Scenario: Browser sign-out ends refresh tokens
+- **GIVEN** the Keycloak profile and `alice` signed in to `web` with a refresh token `T`
+- **WHEN** she signs out at the realm's logout path with an `id_token_hint`
+- **THEN** refreshing with `T` is refused with `invalid_grant`
+
+#### Scenario: Offline token survives sign-out
+- **GIVEN** the Keycloak profile and `alice` signed in to `web` with an offline token `O` (scope `openid offline_access`)
+- **WHEN** her session ends by a browser sign-out
+- **THEN** refreshing with `O` still succeeds
+
+#### Scenario: Server-side sign-out with an offline token
+- **GIVEN** the Keycloak profile, `alice` signed in to `web` in a browser, and offline tokens `O1` of that session and `O2` of another
+- **WHEN** `web` POSTs `refresh_token=O1` with its secret to the logout path
+- **THEN** the answer is 204, refreshing with `O1` is refused, refreshing with `O2` still succeeds, and the browser is still signed in
+
+### Requirement: SAML at the Keycloak realm
+With the Keycloak profile and realm `R`, every SAML message and the metadata at `/saml/metadata` SHALL use `{issuer}/realms/R` as the IdP entity ID. `/realms/R/protocol/saml` SHALL take AuthnRequests and LogoutRequests and LogoutResponses over HTTP-Redirect and HTTP-POST, and SOAP logout; `/realms/R/protocol/saml/descriptor` SHALL serve metadata listing those URLs. Signature checks MUST be as at IdPify's own SAML paths.
+
+#### Scenario: Assertion issued by the realm
+- **GIVEN** the Keycloak profile with realm `shop-test` and a service provider
+- **WHEN** it sends an AuthnRequest to `/realms/shop-test/protocol/saml` and `alice` signs in
+- **THEN** the Response's and the Assertion's `Issuer` are `{issuer}/realms/shop-test` and the signature verifies with the metadata's certificate
+
+#### Scenario: Realm descriptor
+- **GIVEN** the Keycloak profile with realm `shop-test`
+- **WHEN** `/realms/shop-test/protocol/saml/descriptor` is requested
+- **THEN** the `EntityDescriptor`'s `entityID` is `{issuer}/realms/shop-test` and its SSO and SLO locations are `{issuer}/realms/shop-test/protocol/saml`
+
+#### Scenario: Unsigned request when signatures are required
+- **GIVEN** the Keycloak profile and a service provider that requires signed requests
+- **WHEN** it sends an unsigned AuthnRequest to `/realms/{realm}/protocol/saml`
+- **THEN** the request is refused as at `/saml/sso`
+
+#### Scenario: SAML unchanged without the profile
+- **GIVEN** no profile
+- **WHEN** a service provider signs in through `/saml/sso`
+- **THEN** the `Issuer` is the configured issuer, and `/realms/master/protocol/saml` is 404
+
+### Requirement: Keycloak SAML role attribute
+With the Keycloak profile, an assertion SHALL carry the attribute `Role` with one value per realm role of the user, next to IdPify's attributes. Without the profile no `Role` attribute is added.
+
+#### Scenario: Roles in the assertion
+- **GIVEN** the Keycloak profile and `alice` in group `staff`
+- **WHEN** `alice` signs in to a service provider
+- **THEN** the assertion's `Role` attribute has the values `default-roles-{realm}`, `offline_access`, `uma_authorization` and `staff`
+
+#### Scenario: No role attribute without the profile
+- **GIVEN** no profile and `alice` in group `staff`
+- **WHEN** `alice` signs in to a service provider
+- **THEN** the assertion has no `Role` attribute
+
+### Requirement: Keycloak profile faults
+With the Keycloak profile, a client SHALL accept the faults `keycloak_no_audience` (access tokens without `aud`) and `keycloak_missing_roles` (access tokens without `realm_access` and `resource_access`). Loading or saving one without the profile MUST be refused naming the fault and the profile.
+
+#### Scenario: Access token without audience
+- **GIVEN** the Keycloak profile and client `web` with fault `keycloak_no_audience`
+- **WHEN** `alice` gets tokens for `web`
+- **THEN** the access token has no `aud`, and the ID token's `aud` is `web`
+
+#### Scenario: Access token without roles
+- **GIVEN** the Keycloak profile and client `web` with fault `keycloak_missing_roles`
+- **WHEN** `alice` gets tokens for `web`
+- **THEN** the access token has no `realm_access` or `resource_access`, and introspection still answers `active` `true`
+
+#### Scenario: Keycloak fault without the profile
+- **WHEN** the config file has no profile and client `web` with fault `keycloak_no_audience`
+- **THEN** loading fails naming `keycloak_no_audience` and `keycloak`
+
+### Requirement: The Keycloak profile on the admin overview
+With the Keycloak profile, the admin overview's "Emulation profile" row SHALL read "Keycloak" in plain text, and the OpenID Connect card SHALL list the realm issuer and realm discovery URL, with no logos, colours or other branding. The startup log line SHALL carry `profile=keycloak`. Non-administrators MUST NOT see the overview.
+
+#### Scenario: Keycloak on the overview
+- **GIVEN** the Keycloak profile with realm `shop-test`
+- **WHEN** an administrator opens `/admin`
+- **THEN** the Instance card has "Emulation profile" with "Keycloak", and the page lists `{issuer}/realms/shop-test` and `{issuer}/realms/shop-test/.well-known/openid-configuration`
+
+#### Scenario: Keycloak in the startup log
+- **GIVEN** the Keycloak profile
+- **WHEN** the binary starts
+- **THEN** the "idpify listening" log line has `profile=keycloak`
+
+#### Scenario: Keycloak overview for a non-administrator
+- **GIVEN** the Keycloak profile and a signed-in user who is not an administrator
+- **WHEN** they request `/admin`
+- **THEN** the response is 403 and does not name the profile

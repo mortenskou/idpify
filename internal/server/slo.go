@@ -424,7 +424,7 @@ func (s *Server) continueLogout(w http.ResponseWriter, r *http.Request, st *logo
 			if len(st.Failed) > 0 {
 				second = saml.StatusPartialLogout
 			}
-			msg := saml.BuildLogoutResponse(s.cfg.Issuer, sp.SLOURL, in.RequestID, saml.StatusSuccess, second, s.now())
+			msg := saml.BuildLogoutResponse(s.samlIssuer, sp.SLOURL, in.RequestID, saml.StatusSuccess, second, s.now())
 			if err := s.sendSAMLMessage(w, r, sp, "SAMLResponse", msg, in.RelayState); err != nil {
 				s.renderError(w, r, 500, "Logout failed", err.Error())
 			}

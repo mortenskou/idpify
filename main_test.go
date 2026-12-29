@@ -448,6 +448,8 @@ func TestProfileInStartupLog(t *testing.T) {
 		{"okta", `, "emulate": {"profile": "okta"}`, " profile=okta"},
 		// Spec: emulation-profiles / Startup log
 		{"auth0", `, "emulate": {"profile": "auth0"}`, " profile=auth0"},
+		// Spec: emulation-profiles / Keycloak in the startup log
+		{"keycloak", `, "emulate": {"profile": "keycloak"}`, " profile=keycloak"},
 	} {
 		addr := freeAddr(t)
 		stop := make(chan os.Signal, 1)

@@ -17,44 +17,45 @@ func TestRedirectMatchesLoopback(t *testing.T) {
 	cases := []struct {
 		uri               string
 		rfc, entra, exact bool
+		keycloak          bool // only a registered URI without a port, localhost included
 	}{
 		// Exact matches work under every rule.
-		{"http://127.0.0.1/callback", true, true, true},
-		{"http://app.test/cb", true, true, true},
-		{"http://localhost/cb", true, true, true},
+		{"http://127.0.0.1/callback", true, true, true, true},
+		{"http://app.test/cb", true, true, true, true},
+		{"http://localhost/cb", true, true, true, true},
 		// Another port, or none, on a loopback IP address.
-		{"http://127.0.0.1:53817/callback", true, true, false},
-		{"http://[::1]:61000/callback", true, true, false},
-		{"http://[::1]/callback", true, true, false},
-		{"http://127.0.0.1:9001/q?x=1", true, true, false},
-		// localhost: only Entra ignores its port.
-		{"http://localhost:53817/cb", false, true, false},
+		{"http://127.0.0.1:53817/callback", true, true, false, true},
+		{"http://[::1]:61000/callback", true, true, false, false},
+		{"http://[::1]/callback", true, true, false, false},
+		{"http://127.0.0.1:9001/q?x=1", true, true, false, false},
+		// localhost: Entra ignores its port, Keycloak for a URI registered without one.
+		{"http://localhost:53817/cb", false, true, false, true},
 		// Never a host that is not loopback.
-		{"http://app.test:8080/cb", false, false, false},
+		{"http://app.test:8080/cb", false, false, false, false},
 		// Anything but the port must match.
-		{"http://127.0.0.1:53817/other", false, false, false},
-		{"http://127.0.0.1:53817/callback?x=1", false, false, false},
-		{"http://127.0.0.1:53817/callback?", false, false, false},
-		{"http://127.0.0.1:9001/q?x=2", false, false, false},
-		{"http://127.0.0.1:9001/q", false, false, false},
-		{"https://127.0.0.1:53817/callback", false, false, false},
-		{"HTTP://127.0.0.1:53817/callback", false, false, false},
-		{"http://127.0.0.2:53817/callback", false, false, false},
-		{"http://localhost:53817/callback", false, false, false},
-		{"http://evil@127.0.0.1:53817/callback", false, false, false},
-		{"http://127.0.0.1:53817/callback#f", false, false, false},
-		{"http://127.0.0.1:53817/callback#", false, false, false},
-		{"http://127.0.0.1:x/callback", false, false, false},
-		{"http://127.0.0.1:/callback", false, false, false},
-		{"http://127.0.0.1:53817/%63allback", false, false, false},
-		{"http://127.0.0.1:53817/callback/", false, false, false},
-		{"", false, false, false},
+		{"http://127.0.0.1:53817/other", false, false, false, false},
+		{"http://127.0.0.1:53817/callback?x=1", false, false, false, false},
+		{"http://127.0.0.1:53817/callback?", false, false, false, false},
+		{"http://127.0.0.1:9001/q?x=2", false, false, false, false},
+		{"http://127.0.0.1:9001/q", false, false, false, false},
+		{"https://127.0.0.1:53817/callback", false, false, false, false},
+		{"HTTP://127.0.0.1:53817/callback", false, false, false, false},
+		{"http://127.0.0.2:53817/callback", false, false, false, false},
+		{"http://localhost:53817/callback", false, false, false, false},
+		{"http://evil@127.0.0.1:53817/callback", false, false, false, false},
+		{"http://127.0.0.1:53817/callback#f", false, false, false, false},
+		{"http://127.0.0.1:53817/callback#", false, false, false, false},
+		{"http://127.0.0.1:x/callback", false, false, false, false},
+		{"http://127.0.0.1:/callback", false, false, false, false},
+		{"http://127.0.0.1:53817/%63allback", false, false, false, false},
+		{"http://127.0.0.1:53817/callback/", false, false, false, false},
+		{"", false, false, false, false},
 	}
 	for _, c := range cases {
 		for _, r := range []struct {
 			rule loopbackRule
 			want bool
-		}{{loopbackRFC, c.rfc}, {loopbackWithLocalhost, c.entra}, {loopbackExact, c.exact}} {
+		}{{loopbackRFC, c.rfc}, {loopbackWithLocalhost, c.entra}, {loopbackExact, c.exact}, {loopbackPortless, c.keycloak}} {
 			if got := redirectMatches(reg, c.uri, r.rule); got != r.want {
 				t.Errorf("redirectMatches(%q, rule %d) = %v, want %v", c.uri, r.rule, got, r.want)
 			}
@@ -213,6 +214,13 @@ func TestLoopbackRedirectProfiles(t *testing.T) {
 			t.Fatalf("%s, registered port: %d", p.name, res.StatusCode)
 		}
 	}
+
+	kc := loopbackProfile(t, keycloakBlock, nil, "http://localhost/callback", "http://127.0.0.1:8080/callback")
+	res, _ = kc.loopbackSignIn(kcOIDC+"/auth", "cli", "http://localhost:53817/callback")
+	// Spec: emulation-profiles / Keycloak ignores the port of a loopback URI registered without one
+	wantLoopbackCode(t, res, "http://localhost:53817/callback")
+	res, body = kc.browser().get(kcOIDC + "/auth?" + cliQuery("http://127.0.0.1:53817/callback").Encode())
+	wantStatus(t, "Keycloak, a URI registered with a port", res, body, 400, "Invalid redirect_uri")
 
 	okta := loopbackProfile(t, oktaBlock, nil, "http://127.0.0.1/callback")
 	res, body = okta.browser().follow(okta.browser().get("/authorize?" + cliQuery("http://127.0.0.1:53817/callback").Encode()))

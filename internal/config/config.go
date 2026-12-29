@@ -1265,7 +1265,7 @@ func (c *Config) hs256Profile() bool {
 
 // profileNames are the providers' names for messages.
 var profileNames = map[string]string{ProfileEntra: "Entra", ProfileCognito: "Cognito", ProfileOkta: "Okta",
-	ProfileAuth0: "Auth0", ProfileGoogle: "Google", ProfileFirebase: "Firebase"}
+	ProfileAuth0: "Auth0", ProfileGoogle: "Google", ProfileFirebase: "Firebase", ProfileKeycloak: "Keycloak"}
 
 // FaultHS256Secret is the client fault that signs with HS256 keyed with
 // the client's secret.

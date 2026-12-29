@@ -138,7 +138,7 @@ func (s *Server) handleBCAuthorize(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	req := &cibaRequest{
 		pollState: pollState{ClientID: client.ID, ExpiresAt: now.Add(lifetime), Interval: s.cfg.CIBA.Interval.Duration, Status: cibaPending},
-		ID:        store.RandomToken(24), UserID: u.ID, Scope: f.Get("scope"),
+		ID:        store.RandomToken(24), UserID: u.ID, Scope: s.withDefaultScopes(f.Get("scope")),
 		BindingMessage: f.Get("binding_message"), NotificationToken: f.Get("client_notification_token"),
 		RequireMFA: strings.Contains(f.Get("acr_values"), "mfa"), CreatedAt: now,
 	}
@@ -449,7 +449,7 @@ func (s *Server) handleCIBAAnswer(w http.ResponseWriter, r *http.Request, sess *
 	// for consent (Allow with nothing granted denies), else the request's.
 	granted := req.Scope
 	if needsConsent(c, u, req.Scope, false) {
-		if granted, ok = grantedScope(req.Scope, r.PostForm, fixedScopes(c)); !ok {
+		if granted, ok = grantedScope(req.Scope, r.PostForm, s.fixedScopes(c)); !ok {
 			s.denyCIBA(w, r, authReqID, sess, u)
 			return
 		}

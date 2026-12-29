@@ -98,6 +98,9 @@ func (s *Server) handleDeviceAuthorization(w http.ResponseWriter, r *http.Reques
 	}
 	s.corsClient(r, client)
 	f := r.PostForm
+	if len(s.prof.defaultScopes) > 0 {
+		f.Set("scope", s.withDefaultScopes(f.Get("scope")))
+	}
 	style := s.deviceStyleFor(r)
 	if sc := style.deviceScopeRefused(f.Get("scope")); sc != "" {
 		tokenError(w, oauthError{400, "invalid_scope", "scope " + sc + " is not allowed for the device flow; use openid, email or profile"})
@@ -374,7 +377,7 @@ func (s *Server) handleDeviceConfirm(w http.ResponseWriter, r *http.Request) {
 	granted := p.Scope
 	if needsConsent(client, u, p.Scope, false) {
 		var ok bool
-		if granted, ok = grantedScope(p.Scope, r.PostForm, fixedScopes(client)); !ok {
+		if granted, ok = grantedScope(p.Scope, r.PostForm, s.fixedScopes(client)); !ok {
 			deny()
 			return
 		}

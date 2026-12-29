@@ -12,6 +12,9 @@ Verifies output produced by the Go tests with independent implementations:
                          the server's tokens and its alg_none, alg_hs256 (HMAC keyed with a PEM
                          built here from n and e) and wrong_alg fault tokens; HS256 ID and logout
                          tokens and the alg_hs256_secret fault, HMAC keyed with the client secret
+  * Keycloak profile  -> a realm-issued SAML Response checked as above, with the realm URL as
+                         Issuer; its access and ID tokens with the JWKS; its HS512 refresh token
+                         with Python's hmac and the key the test wrote out
   * QR codes          -> OpenCV QRCodeDetector
 
 Usage (from the repo root):  sh tools/crosscheck/run.sh
@@ -515,6 +518,34 @@ def check_jwt_server(sdir):
     print("     rs256 PEM used as HMAC key: " + rs_pem.decode().splitlines()[1][:24] + "...")
 
 
+def check_keycloak(kdir):
+    """The Keycloak profile's artifacts: SAML from the realm, the realm's
+    tokens with its JWKS, and the HS512 refresh token with its key."""
+    meta = json.load(open(os.path.join(kdir, "tokens.json")))
+    realm = meta["realm"]
+    path = os.path.join(kdir, "response.xml")
+    check_signed_response(path, "keycloak response")
+    root = etree.fromstring(open(path, "rb").read())
+    issuers = [e.text for e in root.iter(f"{{{SAML}}}Issuer")]
+    report("keycloak response: Response and Assertion issued by the realm", issuers == [realm, realm], str(issuers))
+    keys = {k["kid"]: k for k in json.load(open(os.path.join(kdir, "jwks.json")))["keys"]}
+    for name in ("access_token", "id_token"):
+        tok = meta[name]
+        h = jws_header(tok)
+        k = keys.get(h.get("kid"))
+        claims = json.loads(b64u(tok.split(".")[1]))
+        report(f"keycloak {name}: verifies with the realm's JWKS", k is not None and jws_verifies(tok, h["alg"], jwk_public_key(k)))
+        report(f"keycloak {name}: iss is the realm", claims.get("iss") == realm)
+    rt = meta["refresh_token"]
+    hb, pb, sb = rt.split(".")
+    mac = hmac.new(b64u(meta["refresh_key"]), (hb + "." + pb).encode(), hashlib.sha512).digest()
+    report("keycloak refresh token: HS512 header", jws_header(rt) == {"alg": "HS512", "typ": "JWT"})
+    report("keycloak refresh token: HMAC-SHA512 with the key matches", hmac.compare_digest(mac, b64u(sb)))
+    claims = json.loads(b64u(pb))
+    report("keycloak refresh token: typ Refresh, issued by the realm", claims.get("typ") == "Refresh" and claims.get("iss") == realm and claims.get("aud") == realm)
+    report("keycloak refresh token: verifies with no published key", not any(jws_verifies(rt, a, jwk_public_key(x)) for x in keys.values() for a in ALL_ALGS))
+
+
 def check_qr(qrdir):
     import cv2
     det = cv2.QRCodeDetector()
@@ -539,6 +570,7 @@ if __name__ == "__main__":
     check_jwt_server(os.path.join(out, "jwt", "server"))
     check_jarm(os.path.join(out, "jwt", "server"))
     check_jwe(os.path.join(out, "jwt", "jwe"))
+    check_keycloak(os.path.join(out, "jwt", "keycloak"))
     check_qr(os.path.join(out, "qr"))
     print(f"\n{'all checks passed' if failures == 0 else f'{failures} check(s) FAILED'}")
     sys.exit(1 if failures else 0)

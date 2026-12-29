@@ -58,6 +58,7 @@ Small, complete examples of running IdPify by hand and in pipelines. Each folder
 | [`emulate-google-auth-python`](emulate-google-auth-python/) | `google-auth` (Python) against the Google profile | syntax |
 | [`emulate-google-auth-node`](emulate-google-auth-node/) | `google-auth-library` (Node) against the Google profile | syntax |
 | [`emulate-firebase-admin-python`](emulate-firebase-admin-python/) | The Firebase Admin SDK for Python against the Firebase profile | syntax |
+| [`emulate-keycloak`](emulate-keycloak/) | An app built for a Keycloak realm, in Python's standard library: code flow, roles, refresh, server-side sign-out, SAML descriptor | run |
 
 ## What you need
 

@@ -28,7 +28,7 @@ var firebaseProfile = profile{
 	routes: firebaseRoutes,
 	// Every ID token is addressed to the project, whichever client asked
 	// for it; access tokens keep the client.
-	audience: func(s *Server, kind claimKind, c *store.Client, api *apiTarget, def string) (string, bool) {
+	audience: func(s *Server, kind claimKind, c *store.Client, _ *store.User, api *apiTarget, def string) (string, bool) {
 		if kind == claimsIDToken {
 			return s.cfg.Firebase().ProjectID, true
 		}

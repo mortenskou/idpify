@@ -1,0 +1,30 @@
+{
+ "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-Pw",
+ "vectors": [
+  {
+   "claims": {
+    "aud": "https://idp.test/realms/r",
+    "azp": "web",
+    "exp": 1700001800,
+    "iat": 1700000000,
+    "iss": "https://idp.test/realms/r",
+    "jti": "j1",
+    "scope": "openid profile email",
+    "sid": "s1",
+    "sub": "0b3f6a4e-2c1d-5e7f-8a9b-0c1d2e3f4a5b",
+    "typ": "Refresh"
+   },
+   "typ": "JWT",
+   "token": "eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJodHRwczovL2lkcC50ZXN0L3JlYWxtcy9yIiwiYXpwIjoid2ViIiwiZXhwIjoxNzAwMDAxODAwLCJpYXQiOjE3MDAwMDAwMDAsImlzcyI6Imh0dHBzOi8vaWRwLnRlc3QvcmVhbG1zL3IiLCJqdGkiOiJqMSIsInNjb3BlIjoib3BlbmlkIHByb2ZpbGUgZW1haWwiLCJzaWQiOiJzMSIsInN1YiI6IjBiM2Y2YTRlLTJjMWQtNWU3Zi04YTliLTBjMWQyZTNmNGE1YiIsInR5cCI6IlJlZnJlc2gifQ.AgeZReAPhOT7RfksvLp6aDJXUeSlT3C2x3UsWY1PihAujatIzCcwnbnB8wsWY5rkL7JIkiG_wipOEwHtkgVYVQ"
+  },
+  {
+   "claims": {
+    "exp": 1700001800,
+    "iat": 1700000000,
+    "typ": "Offline"
+   },
+   "typ": "JWT",
+   "token": "eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJleHAiOjE3MDAwMDE4MDAsImlhdCI6MTcwMDAwMDAwMCwidHlwIjoiT2ZmbGluZSJ9.7zMwKkgfY5cFuZyNniLOOwFUljbXx7TByIswpDQTzkMqtphhUFtzWWX7xJj_GcoGtkhbFTutp3Uztg5sjG8fpw"
+  }
+ ]
+}

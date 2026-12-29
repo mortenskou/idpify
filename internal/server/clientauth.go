@@ -39,7 +39,8 @@ func (s *Server) authenticateClient(r *http.Request) (*store.Client, *oauthError
 	}
 	c, err := s.store.Client(id)
 	if err != nil {
-		return nil, &oauthError{401, "invalid_client", "unknown client"}
+		e := errUnknownClient
+		return nil, &e
 	}
 	switch c.AuthMethod {
 	case config.AuthPrivateKeyJWT:
@@ -54,10 +55,19 @@ func (s *Server) authenticateClient(r *http.Request) (*store.Client, *oauthError
 		return c, nil
 	}
 	if secret == "" || subtle.ConstantTimeCompare([]byte(secret), []byte(c.Secret)) != 1 {
-		return nil, &oauthError{401, "invalid_client", "client authentication failed"}
+		e := errClientSecret
+		return nil, &e
 	}
 	return c, nil
 }
+
+// errUnknownClient and errClientSecret are the two refusals of a client
+// secret a provider may word its own way (refusalUnknownClient,
+// refusalClientSecret); compared by value.
+var (
+	errUnknownClient = oauthError{401, "invalid_client", "unknown client"}
+	errClientSecret  = oauthError{401, "invalid_client", "client authentication failed"}
+)
 
 // authenticateAssertion authenticates a private_key_jwt client by its
 // client_assertion.

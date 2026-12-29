@@ -1,6 +1,6 @@
 # Emulation profiles
 
-How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In or Firebase Authentication against IdPify.
+How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In, Firebase Authentication or a Keycloak realm against IdPify.
 
 - [Loopback redirect URIs](#loopback-redirect-uris)
 - [Account picker (Entra and Google)](#account-picker-entra-and-google)
@@ -10,6 +10,7 @@ How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-
 - [Replacing Auth0](#replacing-auth0)
 - [Replacing Google Sign-In](#replacing-google-sign-in)
 - [Replacing Firebase Authentication](#replacing-firebase-authentication)
+- [Replacing Keycloak](#replacing-keycloak)
 
 An emulation profile makes IdPify present the protocol surface of a hosted identity provider: its issuer, endpoint paths, discovery documents, claims and SAML attribute names. An app built against that provider can then be tested without changing its configuration beyond the host. This is compatibility with the provider's protocols for testing; IdPify is not affiliated with any provider, and shows no provider branding. Provider and product names are trademarks of their owners and are used only to say what is emulated.
 
@@ -20,7 +21,7 @@ An emulation profile makes IdPify present the protocol surface of a hosted ident
 }
 ```
 
-- **The profiles:** `none` (the default, also when `profile` is empty or the block is left out), `entra` ([Replacing Entra ID](#replacing-entra-id)), `cognito` ([Replacing Amazon Cognito](#replacing-amazon-cognito)), `okta` ([Replacing Okta](#replacing-okta)), `auth0` ([Replacing Auth0](#replacing-auth0)), `google` ([Replacing Google Sign-In](#replacing-google-sign-in)) and `firebase` ([Replacing Firebase Authentication](#replacing-firebase-authentication)). Each profile's settings are an object under `emulate` named after it. They are checked when the file is loaded, even for a profile that is not chosen, and a chosen profile without its required settings stops the server with a message naming the setting.
+- **The profiles:** `none` (the default, also when `profile` is empty or the block is left out), `entra` ([Replacing Entra ID](#replacing-entra-id)), `cognito` ([Replacing Amazon Cognito](#replacing-amazon-cognito)), `okta` ([Replacing Okta](#replacing-okta)), `auth0` ([Replacing Auth0](#replacing-auth0)), `google` ([Replacing Google Sign-In](#replacing-google-sign-in)), `firebase` ([Replacing Firebase Authentication](#replacing-firebase-authentication)) and `keycloak` ([Replacing Keycloak](#replacing-keycloak)). Each profile's settings are an object under `emulate` named after it. They are checked when the file is loaded, even for a profile that is not chosen, and a chosen profile without its required settings stops the server with a message naming the setting.
 - **IdPify's own endpoints stay:** the web UI, `/static/`, the test API, SAML and the root OIDC endpoints work as without a profile, except the root paths a profile presents as its provider's (Google's `/token`, `/revoke` and discovery; root discovery under the Auth0 profile and Okta's `org` server). A profile's endpoints are extra paths next to them, and tokens from either are the same.
 - **The provider's paths offer only what the provider offers:** there, a grant the provider lacks is refused with the provider's error, discovery leaves out what it lacks, and a DPoP proof is ignored (tokens stay `Bearer`) where it has no DPoP, so an app set up to use something its provider doesn't have fails in tests as it would in production. IdPify's other root paths and the test API keep every feature on purpose: to use the password grant, CIBA or token exchange under any profile, send it to `/token` (its tokens carry the profile's issuer and claims) or use `/test/token`. Faults work everywhere. Where a provider doesn't document its error text, the error code follows RFC 6749 and the description is IdPify's; don't test for it.
 
@@ -32,6 +33,7 @@ An emulation profile makes IdPify present the protocol surface of a hosted ident
 | `auth0` | at `/oauth/token`, on-behalf-of and RFC 8693 with a `urn:ietf:` `subject_token_type` (Auth0 reserves them): 400 `invalid_request` | both exchange grant types, introspection, registration | as at `/token` |
 | `google` | at `/token`, client credentials, the password grant, CIBA, RFC 8693 and on-behalf-of: 400 `unsupported_grant_type` | the other grant types, introspection, registration, PAR, CIBA, DPoP | ignored |
 | `firebase` | nothing: Firebase has no OAuth server of its own, so IdPify's flows issue its tokens | nothing | as at `/token` |
+| `keycloak` | on-behalf-of and any other grant Keycloak lacks: 400 `unsupported_grant_type` `Unsupported grant_type` | the `jwt-bearer` grant type | as at `/token` |
 
 - **Upgrading:** earlier versions accepted every grant at a profile's token path and listed every feature in its discovery. A test that used a grant from the table there now gets the provider's error: send it to `/token` instead, or, under the Google profile, where `/token` is Google's, get its tokens from `/test/token`.
 - **One profile per server.** A server has one OIDC issuer, and the profile decides it. To test an app that signs in through two providers, run two instances, each with its own small config file:
@@ -59,6 +61,7 @@ At IdPify's own paths a registered `http` redirect URI on `127.0.0.1` or `[::1]`
 | `entra` | matches for `http://localhost`, `http://127.0.0.1` and `http://[::1]`, as Entra ignores the port of loopback redirect URIs |
 | `google` | matches for `http://127.0.0.1` and `http://[::1]`, as for Google's desktop clients |
 | `okta`, `auth0`, `cognito` | is refused: register the port the app uses. Under the Auth0 profile this applies at `/authorize`, which is Auth0's path |
+| `keycloak` | matches for `http://localhost`, `http://127.0.0.1` and `http://[::1]` registered without a port, as in Keycloak; a URI registered with a port matches only that port |
 
 Scheme, host, path and query always match exactly. Under every profile but Auth0, IdPify's own `/authorize` keeps the RFC 8252 rule.
 
@@ -351,3 +354,38 @@ The shapes follow the Firebase JS SDK's auth sources (`packages/auth/src/api/ind
 Not emulated: other Identity Toolkit methods (`accounts:update`, `accounts:delete`, `sendOobCode`, `createAuthUri`, `signInWithIdp`), so account changes, password reset, email links, phone, anonymous and provider sign-in; SMS and email second factors and enrolling factors through the toolkit; custom tokens, session cookies, multi-tenancy (`firebase.tenant`); the emulator's own `/emulator/v1` endpoints; and Admin SDK user management (`verify_id_token(check_revoked=True)` and `get_user` need it).
 
 Example: [`examples/emulate-firebase-admin-python`](../examples/emulate-firebase-admin-python/) (the Firebase Admin SDK for Python).
+
+## Replacing Keycloak
+
+Choose the Keycloak profile, and an app or API configured for a Keycloak realm can use IdPify with IdPify's address in place of the Keycloak server's. This is compatibility with Keycloak's OIDC, OAuth 2.0 and SAML protocol surface for testing; IdPify is not affiliated with the Keycloak project and reuses none of its code.
+
+```json
+"emulate": {"profile": "keycloak", "keycloak": {"realm": "shop", "client_roles": {"orders": {"staff": ["reader"]}}}}
+```
+
+- **Settings:** `realm` (default `master`; letters, digits, `.`, `_` and `-`, at most 64) and `client_roles`, which gives the members of an IdPify group roles of a client: `{client ID: {group: [roles]}}`. Both are optional.
+- **Issuer:** `{issuer}/realms/{realm}` in every OIDC token, such as `https://idp.test/realms/shop`. One realm per server: another realm's paths are 404.
+- **Endpoints**, under `{issuer}/realms/{realm}/protocol/openid-connect/`: `auth`, `token`, `userinfo`, `certs`, `logout`, `token/introspect`, `revoke` and `ext/par/request`, `auth/device` with the [device flow](oidc.md#device-flow) on and `ext/ciba/auth` with [CIBA](oidc.md#ciba) on. Discovery at `/realms/{realm}/.well-known/openid-configuration`. [Registration](oidc.md#dynamic-client-registration) stays at its root endpoint. The root endpoints keep working, and the admin overview shows the realm issuer, discovery URL and SAML descriptor. Browser apps get [CORS](oidc.md#browser-apps-cors) on these paths as on the root ones.
+- **Users:** `sub` is the user's ID when it is a UUID, otherwise a UUID derived from it and the realm issuer, the same on every start. `preferred_username` is the username in every token and in userinfo.
+- **Scopes:** `profile` and `email` are granted with every request, as Keycloak's default client scopes are, and the consent page shows them without a checkbox. `microprofile-jwt` adds `upn` and `groups` (the realm roles). Without it there is no `groups` claim, also not with `groups` or `profile`.
+- **Access tokens:** `typ` `Bearer`, `azp` the client, `sid` the session (the ID token's), `scope`, the `profile` and `email` claims, `allowed-origins` (the origins of the client's redirect URIs and its allowed origins, or `*`), and the roles: `realm_access.roles` (`default-roles-{realm}`, `offline_access`, `uma_authorization` and the user's groups) and `resource_access`, with the `account` client's roles (`manage-account`, `manage-account-links`, `view-profile`) and those `client_roles` gives the user. `aud` is the clients the user has roles of other than the requester, then `account` (one value is a string, several an array), or the [API](oidc.md#apis-and-token-exchange) a scope names. App-only tokens (`client_credentials`) have `preferred_username` `service-account-{client}`, the default realm roles and no `aud`. The JWT `typ` header stays `at+jwt`.
+- **ID tokens and userinfo:** `typ` `ID` and `azp` in ID tokens, `acr` `1`, or `2` after two factors; no roles.
+- **Refresh tokens:** with every user grant, `offline_access` or not; a JWT signed HS512 with a key made at start and never published, with `typ` `Refresh` (`Offline` with `offline_access`), so apps that decode it, as keycloak-js does, read its expiry. A refresh gives a new one and the old one keeps working until it expires, as Keycloak's default is. Set `tokens.refresh_token_ttl` to `"30m"` for Keycloak's default session lifetime. The token response adds `refresh_expires_in`, `not-before-policy` and `session_state` (the `sid`), and the authorization response `session_state`.
+- **Errors at the realm's paths:** the token path answers as Keycloak does: `invalid_client` (unknown client) and `unauthorized_client` (wrong secret), both `Invalid client or Invalid client credentials`; `invalid_grant` with `Invalid user credentials`, `Code not valid`, `Incorrect redirect_uri`, `PKCE verification failed: Code mismatch`, `PKCE code verifier not specified` or `Invalid refresh token`. Userinfo answers in the `WWW-Authenticate` header with an empty body (`error_description="Token verification failed"`), and 403 `insufficient_scope` for a token without `openid`. Introspection adds `username`, `client_id` and `token_type`. The root paths keep IdPify's answers.
+- **Sign-out:** `…/protocol/openid-connect/logout` needs `id_token_hint` or `client_id` with `post_logout_redirect_uri`, refuses a hint that is not this realm's ID token or whose `azp` is not the `client_id` given, and an unregistered redirect URI, with a 400 page that ends nothing. With a hint for the browser's session it signs out at once; otherwise it asks on a confirmation page first. A POST with `refresh_token` and the client's credentials is the server-side sign-out: it ends that refresh token's session, tells the session's other apps, and answers 204; with an offline token it ends that session's offline tokens and leaves the browser signed in. Whenever a session ends (any sign-out, a SAML logout, an administrator's revocation), its refresh tokens stop working, except offline tokens, as in Keycloak.
+- **SAML:** the IdP's entity ID is the realm URL (`{issuer}/realms/{realm}`), in every SAML message and in the metadata. `/realms/{realm}/protocol/saml` takes AuthnRequests, LogoutRequests and LogoutResponses (Redirect and POST) and SOAP logout, and `/realms/{realm}/protocol/saml/descriptor` is the metadata with that address. IdPify's `/saml/...` paths keep working with the realm's entity ID. Assertions carry `Role` with the realm roles.
+- **Faults:** `keycloak_no_audience` leaves `aud` out of access tokens, and `keycloak_missing_roles` leaves out `realm_access` and `resource_access`. The Keycloak faults are accepted in the config file and the admin form only with the profile.
+
+Settings (the code flow, refresh, userinfo, introspection and sign-out are checked against IdPify with plain HTTP calls; the libraries follow their documentation):
+
+| Library | Settings |
+|---|---|
+| keycloak-js | `new Keycloak({url: "https://idp.test", realm: "shop", clientId: "web"})`, and `checkLoginIframe: false` in `init`: IdPify has no login-status iframe. |
+| Spring Security | `spring.security.oauth2.client.provider.keycloak.issuer-uri=https://idp.test/realms/shop`, and for a resource server `spring.security.oauth2.resourceserver.jwt.issuer-uri` with the same value. |
+| Quarkus OIDC | `quarkus.oidc.auth-server-url=https://idp.test/realms/shop`. |
+| Auth.js (NextAuth) Keycloak provider | `issuer: "https://idp.test/realms/shop"`. |
+| Generic OIDC libraries | Issuer `https://idp.test/realms/shop`. |
+
+Not emulated: the Admin REST API and the Account Console, the login-status iframe and third-party-cookie check pages, wildcards in redirect URIs, composite roles, client scopes beyond those above, identity brokering and user federation, UMA and the authorization services, token exchange's Keycloak-specific parameters, and Keycloak's login, error and account pages.
+
+Example: [`examples/emulate-keycloak`](../examples/emulate-keycloak/).
