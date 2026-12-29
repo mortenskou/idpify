@@ -2,7 +2,9 @@
 
 What changed in each IdPify release, newest first. IdPify follows semantic versioning from 1.0.0: what counts as a breaking change is in [Versions and upgrades](https://idpify.net/docs/versioning). Each release's files, checksums and container images are on the [releases page](https://github.com/mortenskou/idpify/releases).
 
-## [Unreleased]
+## [1.4.0] - 2026-12-29
+
+IdPify 1.4.0 adds more signing algorithms and HS256 ID tokens, encrypted ID tokens, signed userinfo and signed authorization responses (JARM), request objects by reference, software statements, token exchange with actor tokens and resource indicators, CIBA user codes and signed requests, Firebase sign-up, and each provider's device flow, so apps can be tested against more of what real providers send and expect.
 
 ### Added
 
