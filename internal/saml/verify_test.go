@@ -25,7 +25,7 @@ func selfCert(t *testing.T) (*rsa.PrivateKey, []byte, *x509.Certificate) {
 // the canonical bytes the builder emits.
 func TestVerifyRoundTrip(t *testing.T) {
 	k, der, cert := selfCert(t)
-	msg := BuildLogoutRequest("http://sp", "http://idp/slo", "alice", NameIDEmail, "_s1")
+	msg := BuildLogoutRequest("http://sp", "http://idp/slo", "alice", NameIDEmail, "_s1", time.Now())
 	if err := Sign(msg, k, der); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestVerifyRoundTrip(t *testing.T) {
 		t.Fatal("wrong key accepted")
 	}
 	// Unsigned.
-	if err := VerifyXMLSignature([]byte(BuildLogoutRequest("a", "b", "c", "d", "e").Canonical()), cert); !errors.Is(err, ErrNotSigned) {
+	if err := VerifyXMLSignature([]byte(BuildLogoutRequest("a", "b", "c", "d", "e", time.Now()).Canonical()), cert); !errors.Is(err, ErrNotSigned) {
 		t.Fatalf("want ErrNotSigned, got %v", err)
 	}
 }

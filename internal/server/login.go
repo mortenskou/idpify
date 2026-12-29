@@ -237,7 +237,7 @@ func (s *Server) handleLoginPassword(w http.ResponseWriter, r *http.Request) {
 			other = true
 			return
 		}
-		x.UserID, x.AuthTime = u.ID, time.Now()
+		x.UserID, x.AuthTime = u.ID, s.now()
 		x.AMR = withMFA(append(x.AMR, "pwd"))
 	})
 	if other {
@@ -335,7 +335,7 @@ func needsSecondFactor(u *store.User, policy string, requireMFA bool, amr []stri
 
 func (s *Server) complete(w http.ResponseWriter, r *http.Request, f *Flow, u *store.User) string {
 	sess := s.createSession(w, r, u.ID, f.AuthTime, f.AMR)
-	_, _ = s.store.UpdateUser(u.ID, func(x *store.User) error { x.LastLogin = time.Now().UTC(); return nil })
+	_, _ = s.store.UpdateUser(u.ID, func(x *store.User) error { x.LastLogin = s.now().UTC(); return nil })
 	if f.PendingID != "" {
 		s.pending.update(f.PendingID, func(p *Pending) { p.FreshSession = sess.ID })
 	}
@@ -366,7 +366,7 @@ func (s *Server) renderMFA(w http.ResponseWriter, status int, f *Flow, u *store.
 	d := loginData{FlowID: f.ID, AppName: f.AppName, User: u, TOTP: t, Passkey: p,
 		Required: f.RequireMFA || u.MFA == store.MFARequired, StepUp: slices.Contains(f.AMR, "pwd") || slices.Contains(f.AMR, "hwk")}
 	if t && s.cfg.TestMode.ShowTOTPCodes {
-		d.TestCode, _ = totp.Code(u.TOTPSecret, time.Now())
+		d.TestCode, _ = totp.Code(u.TOTPSecret, s.now())
 	}
 	s.render(w, status, "mfa", page{Title: "Verify it's you", Error: errMsg, D: d})
 }
@@ -375,7 +375,7 @@ func (s *Server) checkTOTP(u *store.User, secret, code string) (int64, bool) {
 	if s.cfg.TestMode.MagicOTP != "" && code == s.cfg.TestMode.MagicOTP {
 		return u.TOTPLastStep, true
 	}
-	return totp.Validate(secret, code, time.Now(), 1, u.TOTPLastStep)
+	return totp.Validate(secret, code, s.now(), 1, u.TOTPLastStep)
 }
 
 // errTOTPReplay is recordTOTPStep's refusal: the step was used already.
@@ -494,7 +494,7 @@ func (s *Server) handleLoginPasskeyFinish(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if x.UserID == "" {
-			x.UserID, x.AuthTime = u.ID, time.Now()
+			x.UserID, x.AuthTime = u.ID, s.now()
 		}
 		amr := append(x.AMR, "hwk")
 		if pk.uv {
@@ -556,7 +556,7 @@ func (s *Server) verifyAssertion(chal []byte, a *webauthn.AssertionResponse) (*s
 		for i := range x.Passkeys {
 			if x.Passkeys[i].ID == credID {
 				x.Passkeys[i].SignCount = res.SignCount
-				x.Passkeys[i].LastUsed = time.Now().UTC()
+				x.Passkeys[i].LastUsed = s.now().UTC()
 			}
 		}
 		return nil
@@ -647,7 +647,7 @@ func (s *Server) renderEnroll(w http.ResponseWriter, status int, f *Flow, u *sto
 	d := loginData{FlowID: f.ID, AppName: f.AppName, User: u, TOTP: !u.TOTPEnabled, Secret: f.EnrollTOTP,
 		OTPAuthURI: otpURL(s.cfg.WebAuthn.RPName, u.Username, f.EnrollTOTP)}
 	if s.cfg.TestMode.ShowTOTPCodes {
-		d.TestCode, _ = totp.Code(f.EnrollTOTP, time.Now())
+		d.TestCode, _ = totp.Code(f.EnrollTOTP, s.now())
 	}
 	s.render(w, status, "enroll", page{Title: "Set up two-step verification", Error: errMsg, D: d})
 }
@@ -669,7 +669,7 @@ func (s *Server) handleEnrollTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	secret := f.EnrollTOTP
 	_, err := s.store.UpdateUser(u.ID, func(x *store.User) error {
-		x.TOTPSecret, x.TOTPEnabled, x.TOTPLastStep, x.TOTPEnrolledAt = secret, true, step, time.Now().UTC()
+		x.TOTPSecret, x.TOTPEnabled, x.TOTPLastStep, x.TOTPEnrolledAt = secret, true, step, s.now().UTC()
 		return nil
 	})
 	if err != nil {
@@ -763,12 +763,12 @@ func (s *Server) registerPasskey(chal []byte, u *store.User, reg *webauthn.Regis
 	}
 	name := reg.Name
 	if name == "" {
-		name = "Passkey " + time.Now().Format("2006-01-02 15:04")
+		name = "Passkey " + s.now().Format("2006-01-02 15:04")
 	}
 	_, err = s.store.UpdateUser(u.ID, func(x *store.User) error {
 		x.Passkeys = append(x.Passkeys, store.Passkey{ID: id, Name: name, PublicKey: cred.PublicKey, Alg: cred.Alg,
 			SignCount: cred.SignCount, AAGUID: formatAAGUID(cred.AAGUID), UserVerified: cred.UserVerified,
-			Backup: cred.BackupEligible, CreatedAt: time.Now().UTC()})
+			Backup: cred.BackupEligible, CreatedAt: s.now().UTC()})
 		return nil
 	})
 	if err != nil {

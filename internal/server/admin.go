@@ -230,7 +230,7 @@ func (s *Server) handleAdminUserSave(w http.ResponseWriter, r *http.Request, ses
 			x.PasswordHash = h
 		}
 		if totpSecret != "" {
-			x.TOTPSecret, x.TOTPEnabled, x.TOTPLastStep, x.TOTPEnrolledAt = totpSecret, true, 0, time.Now().UTC()
+			x.TOTPSecret, x.TOTPEnabled, x.TOTPLastStep, x.TOTPEnrolledAt = totpSecret, true, 0, s.now().UTC()
 		}
 		switch {
 		case removeCIBACode:

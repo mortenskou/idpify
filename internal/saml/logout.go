@@ -159,9 +159,9 @@ func firstText(n *xnode, ns, local string) string {
 	return ""
 }
 
-// BuildLogoutRequest creates an (unsigned) LogoutRequest from the IdP.
-func BuildLogoutRequest(issuer, destination, nameID, format, sessionIndex string) *Node {
-	now := time.Now()
+// BuildLogoutRequest creates an (unsigned) LogoutRequest from the IdP,
+// issued at now.
+func BuildLogoutRequest(issuer, destination, nameID, format, sessionIndex string, now time.Time) *Node {
 	n := El("samlp:LogoutRequest", "ID", NewID(), "Version", "2.0", "IssueInstant", Instant(now),
 		"Destination", destination, "NotOnOrAfter", Instant(now.Add(5*time.Minute))).Add(
 		El("saml:Issuer").T(issuer),
@@ -189,13 +189,14 @@ func EncryptNameID(msg *Node, enc Encryption) error {
 	return errors.New("saml: message has no NameID to encrypt")
 }
 
-// BuildLogoutResponse creates an (unsigned) LogoutResponse from the IdP.
-func BuildLogoutResponse(issuer, destination, inResponseTo, top, second string) *Node {
+// BuildLogoutResponse creates an (unsigned) LogoutResponse from the IdP,
+// issued at now.
+func BuildLogoutResponse(issuer, destination, inResponseTo, top, second string, now time.Time) *Node {
 	code := El("samlp:StatusCode", "Value", top)
 	if second != "" {
 		code.Add(El("samlp:StatusCode", "Value", second))
 	}
-	n := El("samlp:LogoutResponse", "ID", NewID(), "Version", "2.0", "IssueInstant", Instant(time.Now()))
+	n := El("samlp:LogoutResponse", "ID", NewID(), "Version", "2.0", "IssueInstant", Instant(now))
 	if destination != "" { // none over SOAP: the answer is the HTTP response
 		n.Attrs = append(n.Attrs, Attr{"Destination", destination})
 	}

@@ -109,7 +109,7 @@ func (s *Server) authenticateAssertion(r *http.Request) (*store.Client, *oauthEr
 	if !audienceHas(claims["aud"], auds) {
 		return fail("the client assertion's aud must be the issuer " + s.oidcIssuer + " or this endpoint's URL " + s.cfg.Issuer + r.URL.Path)
 	}
-	now := time.Now()
+	now := s.realNow() // the app's clock, not the test clock
 	exp, ok := jose.NumericClaim(claims, "exp")
 	switch {
 	case !ok:
@@ -129,7 +129,7 @@ func (s *Server) authenticateAssertion(r *http.Request) (*store.Client, *oauthEr
 		return fail("the client assertion needs a jti")
 	}
 	// Recorded only now, so a forged assertion cannot use up a jti.
-	if !s.assertions.putNew(c.ID+"\x00"+jti, struct{}{}, time.Until(time.Unix(exp, 0))+jwtLeeway) {
+	if !s.assertions.putNew(c.ID+"\x00"+jti, struct{}{}, time.Unix(exp, 0).Sub(now)+jwtLeeway) {
 		return fail("this client assertion (jti " + jti + ") was already used; make a new one for each request")
 	}
 	return c, nil

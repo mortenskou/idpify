@@ -39,7 +39,7 @@ type opaqueGrant struct {
 // refused as expired rather than unknown.
 func (s *Server) issueOpaque(g *opaqueGrant) string {
 	tok := store.RandomToken(32)
-	ttl := time.Until(g.Expiry)
+	ttl := g.Expiry.Sub(s.now())
 	if ttl < time.Minute {
 		ttl = time.Minute
 	}
@@ -57,7 +57,7 @@ func (s *Server) opaqueClaims(tok string) (claims map[string]any, found bool, er
 	if !ok {
 		return nil, false, nil
 	}
-	if !time.Now().Before(g.Expiry) {
+	if !s.now().Before(g.Expiry) {
 		return nil, true, errOpaqueExpired
 	}
 	claims = map[string]any{

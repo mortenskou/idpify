@@ -51,7 +51,12 @@ func TestScheduledRotation(t *testing.T) {
 // Spec: signing-keys / Previous key retired after the grace period
 func TestScheduledRetirement(t *testing.T) {
 	t.Parallel()
-	e := newEnvCfg(t, withRotation(24*time.Hour, 2*time.Hour))
+	// The access token lives longer than the 26 hours the clock moves, so
+	// only its key decides (expiry follows the server's clock).
+	e := newEnvCfg(t, func(c *config.Config) {
+		withRotation(24*time.Hour, 2*time.Hour)(c)
+		c.Tokens.AccessTokenTTL.Duration = 48 * time.Hour
+	})
 	clk := e.clock()
 	_, tok := e.webTokens(webQuery)
 	at := tok["access_token"].(string)

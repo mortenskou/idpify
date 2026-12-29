@@ -257,6 +257,7 @@ func (s *Server) sendSAMLResponse(w http.ResponseWriter, r *http.Request, p *Pen
 		Issuer: s.cfg.Issuer, Destination: p.ACSURL, Audience: sp.EntityID, InResponseTo: p.RequestID,
 		NameID: nameID, NameIDFormat: p.NameIDFormat, SessionIndex: sess.SAMLIndex, AuthnInstant: sess.AuthTime,
 		AuthnContext: ctx, Attributes: attrs, SignAssertion: true, SignResponse: sp.SignResponse, Fault: sp.Fault,
+		Now:      s.now(),
 		Lifetime: 5 * time.Minute,
 	}
 	if sp.EncryptAssertions {

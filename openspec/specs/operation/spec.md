@@ -875,3 +875,93 @@ With the key, `PATCH /test/clients/{client_id}` SHALL change the settings given 
 #### Scenario: Without the key
 - **WHEN** `PATCH /test/clients/app` is called without the test API key
 - **THEN** the answer is 401 and the client is unchanged
+
+### Requirement: The test clock moves IdPify's time
+`GET /test/clock` SHALL answer 200 with IdPify's time (`now`) and its move (`offset`, `offset_seconds`). `POST /test/clock` with `{"advance": "<duration>"}` SHALL move it forward, adding to earlier moves, and answer like `GET`. `DELETE /test/clock`, `/test/reset` and a restart SHALL return it to real time. An `advance` that is missing, not positive, unreadable or over 87600 hours, or another member, MUST be 400 and change nothing.
+
+#### Scenario: Clock moved forward
+- **GIVEN** the test API is on
+- **WHEN** the test API posts `{"advance": "1h"}` and then `{"advance": "30m"}` to `/test/clock`
+- **THEN** both answers are 200, the second has `offset_seconds` `5400` and a `now` at least 90 minutes after the real time, and `GET /test/clock` gives the same offset
+
+#### Scenario: Refused moves
+- **WHEN** the test API posts `{}`, `{"advance": "0s"}`, `{"advance": "-1h"}`, `{"advance": "soon"}`, `{"advance": "87601h"}` and `{"advance": "1h", "to": "x"}` to `/test/clock`
+- **THEN** each answer is 400 and `GET /test/clock` has `offset_seconds` `0`
+
+#### Scenario: Back to real time
+- **GIVEN** the clock was moved by `1h`
+- **WHEN** the test API deletes `/test/clock`, moves it again, and then resets
+- **THEN** after the delete and after the reset `GET /test/clock` has `offset_seconds` `0`
+
+#### Scenario: Clock needs the key
+- **WHEN** a client posts `{"advance": "1h"}` to `/test/clock` without the key
+- **THEN** the response is 401 and the clock is not moved
+
+### Requirement: What IdPify holds expires by the test clock
+Everything IdPify keeps with a lifetime SHALL expire by the moved clock: sessions, sign-ins in progress, authorization codes, refresh tokens, device codes, CIBA requests, pushed requests and opaque access tokens; its own JWTs at userinfo, introspection and wherever it reads them back; account lockouts and rate-limit windows; and the key rotation schedule.
+
+#### Scenario: Code expired by the clock
+- **GIVEN** a code issued to `web` for `alice`
+- **WHEN** the clock is moved by `10m` and `web` redeems the code
+- **THEN** the response is 400 `invalid_grant`
+
+#### Scenario: Session expired by the clock
+- **GIVEN** a browser signed in as `alice`, with the default session lifetime of 8 hours
+- **WHEN** the clock is moved by `9h` and the browser opens `/account`
+- **THEN** the browser is sent to sign in
+
+#### Scenario: Access token expired by the clock
+- **GIVEN** an access token for `alice` from `web`, with the default lifetime of 1 hour
+- **WHEN** the clock is moved by `2h` and the token is sent to userinfo and to introspection
+- **THEN** userinfo answers 401 and introspection `{"active": false}`, while the same calls before the move succeed
+
+#### Scenario: Refresh token expired by the clock
+- **GIVEN** a refresh token for `alice` from `web`, with the default lifetime of 24 hours
+- **WHEN** the clock is moved by `25h` and `web` uses the refresh token
+- **THEN** the response is 400 `invalid_grant`
+
+#### Scenario: Lockout ended by the clock
+- **GIVEN** lockout after 2 wrong passwords for `1m`, and `alice` locked
+- **WHEN** the clock is moved by `2m` and `alice` signs in with her password
+- **THEN** the sign-in succeeds
+
+#### Scenario: Scheduled rotation by the clock
+- **GIVEN** `signing.rotation` every `24h`
+- **WHEN** the clock is moved by `25h` and the rotation runs
+- **THEN** the key set has a new current key and the old one as previous
+
+### Requirement: New tokens and messages carry the test clock's time
+The times IdPify writes SHALL be the moved clock's: `iat`, `exp`, `nbf` and `auth_time` of ID, access, logout and authorization-response tokens, the instants of SAML responses and logout messages, and the times stored with users. TOTP codes SHALL be checked against the moved clock.
+
+#### Scenario: ID token issued at the moved time
+- **GIVEN** the clock moved by `2h`
+- **WHEN** `alice` signs in to `web` and the code is redeemed
+- **THEN** the ID token's `iat` and `auth_time` are at least 2 hours after the real time
+
+#### Scenario: SAML response at the moved time
+- **GIVEN** the clock moved by `2h`
+- **WHEN** `alice` signs in to a SAML service provider
+- **THEN** the Response's `IssueInstant` and the assertion's `NotOnOrAfter` are at least 2 hours after the real time
+
+#### Scenario: TOTP by the moved clock
+- **GIVEN** `alice` with TOTP and the clock moved by `1h`
+- **WHEN** `alice` enters the code for the real time, and then the code for the moved time
+- **THEN** the first is refused and the second accepted
+
+### Requirement: Apps' own JWTs are checked against real time
+JWTs and messages an app makes with its own clock SHALL be checked against real time whatever the test clock says: client assertions, request objects, signed CIBA requests, software statements, DPoP proofs and the `NotOnOrAfter` of a service provider's LogoutRequest.
+
+#### Scenario: Client assertion with a moved clock
+- **GIVEN** a `private_key_jwt` client and the clock moved by `1h`
+- **WHEN** the client authenticates with an assertion whose `iat` is the real time and `exp` 5 minutes later
+- **THEN** the token endpoint accepts it
+
+#### Scenario: DPoP proof with a moved clock
+- **GIVEN** the clock moved by `1h`
+- **WHEN** a client sends a DPoP proof whose `iat` is the real time
+- **THEN** the token endpoint accepts the proof
+
+#### Scenario: Expired client assertion with a moved clock
+- **GIVEN** the clock moved by `1h`
+- **WHEN** the client authenticates with an assertion whose `exp` is 1 minute before the real time
+- **THEN** the response is 401 `invalid_client`

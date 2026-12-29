@@ -442,11 +442,11 @@ func (s *Server) handleTokenInfo(w http.ResponseWriter, r *http.Request) {
 // access token of an active user (or an app), or nil.
 func (s *Server) accessTokenInfo(tok string) map[string]any {
 	g, ok := s.opaque.get(tok)
-	if !ok || !time.Now().Before(g.Expiry) {
+	if !ok || !s.now().Before(g.Expiry) {
 		return nil
 	}
 	out := map[string]any{"azp": g.ClientID, "aud": g.Aud, "scope": g.Scope,
-		"exp": strconv.FormatInt(g.Expiry.Unix(), 10), "expires_in": strconv.Itoa(int(time.Until(g.Expiry).Seconds()))}
+		"exp": strconv.FormatInt(g.Expiry.Unix(), 10), "expires_in": strconv.Itoa(int(g.Expiry.Sub(s.now()).Seconds()))}
 	if g.Aud == "" {
 		delete(out, "aud")
 	}
@@ -474,7 +474,7 @@ func (s *Server) accessTokenInfo(tok string) map[string]any {
 // too), or nil.
 func (s *Server) idTokenInfo(tok string) map[string]any {
 	h, claims, err := s.keys().set.Verify(tok)
-	if err != nil || h.Typ == "at+jwt" || jose.CheckTimes(claims, time.Now(), 30*time.Second) != nil {
+	if err != nil || h.Typ == "at+jwt" || jose.CheckTimes(claims, s.now(), 30*time.Second) != nil {
 		return nil
 	}
 	if iss := claims["iss"]; iss != s.oidcIssuer && (s.oidcIssuer != googleIssuer || iss != strings.TrimPrefix(googleIssuer, "https://")) {

@@ -104,11 +104,13 @@ type Server struct {
 	toolkitMFA *cache[*toolkitPending]
 	// jwks holds the key sets fetched from clients' jwks_uri (jwksuri.go).
 	jwks jwksCache
-	// clock is the clock of the device flow's expiry and polling interval
-	// and of a refresh token's own expiry (refreshGrant.Expires) and of the
-	// key rotation schedule, replaced in tests (setClock). Background work
-	// reads it too, hence atomic.
+	// clock is the base of the server's clock (now, realNow), replaced in
+	// tests (setClock); nil is time.Now. Background work reads it too,
+	// hence atomic.
 	clock atomic.Pointer[func() time.Time]
+	// clockOffset is the test clock's move (nanoseconds), added by now
+	// (testclock.go).
+	clockOffset atomic.Int64
 
 	// bclTimeout bounds each back-channel logout delivery (nanoseconds;
 	// tests shorten it), bclTransport is the transport of those requests.
@@ -272,6 +274,10 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 		devices: newCache[*deviceGrant](), userCodes: newCache[string](), ciba: newCache[*cibaRequest](), cibaIDs: newCache[string](), assertions: newCache[struct{}](), pushed: newCache[*pushedRequest](), dpopJTIs: newCache[struct{}](), dpopNonces: newCache[struct{}](), opaque: newCache[*opaqueGrant](), toolkitMFA: newCache[*toolkitPending](),
 		scimLog: newSCIMLog(), done: make(chan struct{}), stopping: make(chan struct{}),
 	}
+	s.sessions.clock, s.flows.clock, s.pending.clock, s.codes.clock, s.refresh.clock = s.now, s.now, s.now, s.now, s.now
+	s.logouts.clock, s.signOuts.clock, s.devices.clock, s.userCodes.clock, s.ciba.clock = s.now, s.now, s.now, s.now, s.now
+	s.cibaIDs.clock, s.assertions.clock, s.pushed.clock, s.dpopJTIs.clock, s.dpopNonces.clock = s.now, s.now, s.now, s.now, s.now
+	s.opaque.clock, s.toolkitMFA.clock = s.now, s.now
 	if prof.crossSiteSession && !cfg.Secure() {
 		log.Info("the session cookie is SameSite=Lax because the issuer is http: " + crossSiteNote + ", as SameSite=None cookies must be Secure")
 	}
@@ -336,12 +342,10 @@ func (s *Server) Stopping() { s.stoppingOnce.Do(func() { close(s.stopping) }) }
 // Handler returns the root HTTP handler.
 func (s *Server) Handler() http.Handler { return s.handler }
 
-// now is the server's clock: time.Now, or the one setClock gave.
+// now is the server's clock: time.Now, or the one setClock gave, moved by
+// the test clock.
 func (s *Server) now() time.Time {
-	if f := s.clock.Load(); f != nil {
-		return (*f)()
-	}
-	return time.Now()
+	return s.realNow().Add(time.Duration(s.clockOffset.Load()))
 }
 
 // setClock replaces the server's clock (tests).
@@ -643,7 +647,7 @@ func (s *Server) currentSession(r *http.Request) (*Session, *store.User) {
 		s.sessions.del(sess.ID)
 		return nil, nil
 	}
-	s.sessions.touch(sess.ID, func(x *Session) { x.LastSeen = time.Now() })
+	s.sessions.touch(sess.ID, func(x *Session) { x.LastSeen = s.now() })
 	return sess, u
 }
 
@@ -665,7 +669,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request, userID st
 	case old != nil:
 		s.sessions.del(old.ID)
 	}
-	now := time.Now()
+	now := s.now()
 	sess := &Session{
 		ID: store.RandomToken(32), Handle: store.RandomToken(9), UserID: userID, AuthTime: authTime,
 		AMR: dedupe(amr), CSRF: store.RandomToken(24), Created: now, LastSeen: now,
@@ -934,6 +938,17 @@ type cache[T any] struct {
 	// onChange, when set, is called after every change except touch and
 	// sweep, outside the lock. Persisted caches save through it.
 	onChange func()
+	// clock decides expiry: the server's clock (with the test clock's
+	// move), set by New; nil is time.Now.
+	clock func() time.Time
+}
+
+// now is the cache's clock.
+func (c *cache[T]) now() time.Time {
+	if c.clock != nil {
+		return c.clock()
+	}
+	return time.Now()
 }
 
 func newCache[T any]() *cache[T] { return &cache[T]{m: map[string]cacheItem[T]{}} }
@@ -946,7 +961,7 @@ func (c *cache[T]) changed() {
 
 func (c *cache[T]) put(k string, v T, ttl time.Duration) {
 	c.mu.Lock()
-	c.m[k] = cacheItem[T]{v, time.Now().Add(ttl)}
+	c.m[k] = cacheItem[T]{v, c.now().Add(ttl)}
 	c.mu.Unlock()
 	c.changed()
 }
@@ -955,11 +970,11 @@ func (c *cache[T]) put(k string, v T, ttl time.Duration) {
 // whether it did.
 func (c *cache[T]) putNew(k string, v T, ttl time.Duration) bool {
 	c.mu.Lock()
-	if it, ok := c.m[k]; ok && !time.Now().After(it.exp) {
+	if it, ok := c.m[k]; ok && !c.now().After(it.exp) {
 		c.mu.Unlock()
 		return false
 	}
-	c.m[k] = cacheItem[T]{v, time.Now().Add(ttl)}
+	c.m[k] = cacheItem[T]{v, c.now().Add(ttl)}
 	c.mu.Unlock()
 	c.changed()
 	return true
@@ -969,7 +984,7 @@ func (c *cache[T]) get(k string) (T, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	it, ok := c.m[k]
-	if !ok || time.Now().After(it.exp) {
+	if !ok || c.now().After(it.exp) {
 		var zero T
 		return zero, false
 	}
@@ -985,7 +1000,7 @@ func (c *cache[T]) take(k string) (T, bool) {
 	if ok {
 		c.changed()
 	}
-	if !ok || time.Now().After(it.exp) {
+	if !ok || c.now().After(it.exp) {
 		var zero T
 		return zero, false
 	}
@@ -998,7 +1013,7 @@ func (c *cache[T]) take(k string) (T, bool) {
 func (c *cache[T]) takeIf(k string, ok func(T) bool) (T, bool) {
 	c.mu.Lock()
 	it, found := c.m[k]
-	if !found || time.Now().After(it.exp) || !ok(it.v) {
+	if !found || c.now().After(it.exp) || !ok(it.v) {
 		c.mu.Unlock()
 		var zero T
 		return zero, false
@@ -1025,7 +1040,7 @@ func (c *cache[T]) modify(k string, fn func(T)) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	it, ok := c.m[k]
-	if !ok || time.Now().After(it.exp) {
+	if !ok || c.now().After(it.exp) {
 		return false
 	}
 	fn(it.v)
@@ -1052,7 +1067,7 @@ func (c *cache[T]) clear() {
 
 func (c *cache[T]) sweep() {
 	c.mu.Lock()
-	now := time.Now()
+	now := c.now()
 	for k, it := range c.m {
 		if now.After(it.exp) {
 			delete(c.m, k)
@@ -1064,7 +1079,7 @@ func (c *cache[T]) sweep() {
 func (c *cache[T]) each(fn func(k string, v T)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now := time.Now()
+	now := c.now()
 	for k, it := range c.m {
 		if !now.After(it.exp) {
 			fn(k, it.v)
@@ -1083,7 +1098,7 @@ type persistedItem[T any] struct {
 func (c *cache[T]) marshal() ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now := time.Now()
+	now := c.now()
 	out := make(map[string]persistedItem[T], len(c.m))
 	for k, it := range c.m {
 		if !now.After(it.exp) {
@@ -1101,7 +1116,7 @@ func (c *cache[T]) load(raw []byte) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now := time.Now()
+	now := c.now()
 	for k, it := range in {
 		if !now.After(it.Expires) {
 			c.m[k] = cacheItem[T]{it.Value, it.Expires}

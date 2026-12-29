@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mortenskou/idpify/internal/saml"
 	"github.com/mortenskou/idpify/internal/store"
@@ -72,7 +73,7 @@ func TestSAMLRedirectForgedLogoutRequestBesideSignedOne(t *testing.T) {
 		t.Fatalf("sign-in at the SP: %d", res.StatusCode)
 	}
 	logoutReq := func(nameID string) string {
-		return saml.BuildLogoutRequest(spEntity, e.ts.URL+"/saml/slo", nameID, saml.NameIDEmail, "").Canonical()
+		return saml.BuildLogoutRequest(spEntity, e.ts.URL+"/saml/slo", nameID, saml.NameIDEmail, "", time.Now()).Canonical()
 	}
 	// A signed LogoutRequest from the SP that names nobody who is signed in.
 	genuine := signedQuery(t, "SAMLRequest", logoutReq("nobody@x.test"), "", spKey)

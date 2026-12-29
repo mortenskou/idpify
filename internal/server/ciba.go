@@ -635,7 +635,7 @@ func (s *Server) handleTestCIBAAnswer(allow bool) http.HandlerFunc {
 				tokenError(w, oauthError{400, "invalid_request", "this request needs a second factor: send amr with two methods, such as [\"pwd\", \"otp\"]"})
 				return
 			}
-			now := time.Now()
+			now := s.now()
 			change = func(x *cibaRequest) { x.Status, x.AuthTime, x.AMR = cibaApproved, now, amr }
 		}
 		answered, ok := s.answerCIBA(body.AuthReqID, change)

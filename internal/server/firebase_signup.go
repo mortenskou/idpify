@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/mail"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/mortenskou/idpify/internal/store"
@@ -64,7 +63,7 @@ func (s *Server) handleToolkitSignUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.provisionUser(trigUserCreated, u.ID)
-	now := time.Now()
+	now := s.now()
 	resp, terr := s.toolkitTokens(c, u, now, withMFA([]string{"pwd"}))
 	if terr != nil {
 		writeToolkitError(w, terr)

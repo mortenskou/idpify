@@ -39,6 +39,9 @@ It follows the sign-in rules: a disabled user, and any sign-in that would ask fo
 | `DELETE /test/rate-limits/{id}` | Removes a rate limit. Answers 204; an unknown `id`: 404. |
 | `DELETE /test/rate-limits` | Removes every rate limit. Answers 204. |
 | `POST /test/token` | Tokens for a configured client and user without signing in. JSON body: `client_id` and `username` (required), `scope` (default `openid`), `amr` (default `["pwd"]`; any of `pwd`, `otp`, `hwk`, `user`), `nonce`, `dpop_jkt` (a [DPoP](oidc.md#dpop) key's thumbprint: the access token is bound to that key, with `token_type` `DPoP`), `audience` (only with the [Auth0 profile](profiles.md#replacing-auth0): the API, as Auth0's `audience` parameter). The response is the token endpoint's, with a refresh token when `scope` includes `offline_access` (the default `openid` gives none); two factors in `amr` give `acr: "mfa"`. The client's `fault` applies. Unknown client or user: 404; disabled user, unknown `amr`, a `dpop_jkt` that is not 43 base64url characters, `audience` without the Auth0 profile or bad JSON: 400. |
+| `GET /test/clock` | IdPify's time and how far the [test clock](#test-clock) is moved: `{"now": "<RFC 3339>", "offset": "1h30m0s", "offset_seconds": 5400}`. |
+| `POST /test/clock` | Moves the [test clock](#test-clock) forward. JSON body: `advance`, a duration such as `"1h"`, `"90m"` or `"25h"` (more than zero; at most 87600 hours in all). Moves add up. Answers 200 like `GET`; a missing, zero, negative or unreadable `advance`, too much in all, or another member: 400 naming the problem, and the clock does not move. |
+| `DELETE /test/clock` | Returns the [test clock](#test-clock) to real time. Answers 204. `/test/reset` and a restart do the same. |
 
 Creating, changing and deleting users through the test API is described under [Provisioning](provisioning.md). Setting `disabled` to `true` with `PATCH /test/users/{username}`, or `DELETE /test/users/{username}`, ends the user's sessions as the admin pages do: each client with a back-channel logout URI gets a logout token and each SAML provider with a SOAP logout URL a LogoutRequest, before the answer.
 
@@ -60,3 +63,21 @@ curl -s -X PUT -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: ap
   -d '{"attempts": 3, "duration": "1m"}' http://localhost:8080/test/lockout
 curl -s -X POST -H "Authorization: Bearer $IDP_TEST_API_KEY" http://localhost:8080/test/users/alice/lock
 ```
+
+## Test clock
+
+`POST /test/clock` moves IdPify's clock forward, so a test sees at once what happens when time passes on the identity provider's side, without waiting or configuring short lifetimes:
+
+```sh
+# alice signs in; then two hours pass for IdPify
+curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: application/json" \
+  -d '{"advance": "2h"}' http://localhost:8080/test/clock
+# the app's access token is now expired at userinfo and introspection; its refresh token (24 hours) still works
+curl -s -X DELETE -H "Authorization: Bearer $IDP_TEST_API_KEY" http://localhost:8080/test/clock
+```
+
+- **What follows the moved clock:** everything IdPify decides and writes. Sessions, sign-ins in progress, codes, refresh tokens, device codes, CIBA requests, pushed requests and opaque access tokens expire by it; userinfo, introspection and the other places that read IdPify's own tokens check their expiry by it; account lockouts end, rate-limit windows turn and scheduled key rotations happen by it; TOTP codes are checked against it (compute them from `now` in `GET /test/clock`); and new tokens, SAML responses and logout messages carry its times, as do the times stored with users (last sign-in, passkey use, consent).
+- **What keeps real time:** JWTs and messages that apps make with their own clock: client assertions, request objects, signed CIBA requests, software statements, DPoP proofs, and the `NotOnOrAfter` of a service provider's LogoutRequest. An app's signed requests keep working while the clock is moved. Records' creation times and generated certificates also keep real time.
+- **Tokens issued while the clock is moved** carry `iat`, `nbf` and `auth_time` in the app's future, which many libraries refuse beyond a small skew. Move the clock after the test has the tokens it needs, and return it to real time (`DELETE /test/clock` or `/test/reset`) before signing in again.
+- **Only forward:** the clock moves forward or back to real time, never backwards. The move is kept in memory, so a restart returns to real time; sessions kept in the sessions file keep the moved times they were written with.
+

@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/mortenskou/idpify/internal/store"
 )
@@ -210,7 +209,7 @@ func (s *Server) storeConsent(userID, clientID, requested, granted string) error
 			x.Consents = map[string]store.Consent{}
 		}
 		scopes := consentAfterAnswer(slices.Clone(x.Consents[clientID].Scopes), requested, granted)
-		x.Consents[clientID] = store.Consent{Scopes: scopes, GrantedAt: time.Now().UTC()}
+		x.Consents[clientID] = store.Consent{Scopes: scopes, GrantedAt: s.now().UTC()}
 		return nil
 	})
 	return err

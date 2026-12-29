@@ -247,7 +247,7 @@ func (s *Server) handleAccountTOTPPage(w http.ResponseWriter, r *http.Request, s
 func (s *Server) renderTOTPSetup(w http.ResponseWriter, status int, sess *Session, u *store.User, secret, errMsg string) {
 	d := accountData{Secret: secret, OTPAuthURI: otpURL(s.cfg.WebAuthn.RPName, u.Username, secret)}
 	if s.cfg.TestMode.ShowTOTPCodes {
-		d.TestCode, _ = totp.Code(secret, time.Now())
+		d.TestCode, _ = totp.Code(secret, s.now())
 	}
 	s.render(w, status, "totp_setup", page{Title: "Set up authenticator app", Section: "account", User: u, Session: sess, Error: errMsg, D: d})
 }
@@ -267,7 +267,7 @@ func (s *Server) handleAccountTOTPConfirm(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if _, err := s.store.UpdateUser(u.ID, func(x *store.User) error {
-		x.TOTPSecret, x.TOTPEnabled, x.TOTPLastStep, x.TOTPEnrolledAt = secret, true, step, time.Now().UTC()
+		x.TOTPSecret, x.TOTPEnabled, x.TOTPLastStep, x.TOTPEnrolledAt = secret, true, step, s.now().UTC()
 		return nil
 	}); err != nil {
 		s.renderTOTPSetup(w, 500, sess, u, secret, err.Error())

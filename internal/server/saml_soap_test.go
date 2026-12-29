@@ -207,7 +207,7 @@ func (p *soapSP) received() []soapCall {
 // answer is a SOAP envelope with a LogoutResponse, signed with key unless
 // key is nil.
 func (p *soapSP) answer(inResponseTo, issuer, status string, key *rsa.PrivateKey) string {
-	n := saml.BuildLogoutResponse(issuer, "", inResponseTo, status, "")
+	n := saml.BuildLogoutResponse(issuer, "", inResponseTo, status, "", time.Now())
 	if key != nil {
 		if err := saml.Sign(n, key, p.certDER); err != nil {
 			p.t.Error(err)
@@ -342,7 +342,7 @@ func TestSOAPAndFrontChannelInOneLogout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	answer := saml.BuildLogoutResponse(c, e.ts.URL+"/saml/slo", creq.ID, saml.StatusSuccess, "").Canonical()
+	answer := saml.BuildLogoutResponse(c, e.ts.URL+"/saml/slo", creq.ID, saml.StatusSuccess, "", time.Now()).Canonical()
 	res, _ = b.get("/saml/slo?" + url.Values{"SAMLResponse": {deflateB64(answer)}, "RelayState": {loc.Query().Get("RelayState")}}.Encode())
 	loc, _ = url.Parse(res.Header.Get("Location"))
 	data, _ = saml.DecodeRedirect(loc.Query().Get("SAMLResponse"))
@@ -473,7 +473,7 @@ func TestSOAPAnswersBroken(t *testing.T) {
 			p.write(w, p.answer(req.ID, p.entity, saml.StatusSuccess, p.key))
 		},
 		"not an envelope": func(p *soapSP, req *saml.LogoutRequest, w http.ResponseWriter) {
-			n := saml.BuildLogoutResponse(p.entity, "", req.ID, saml.StatusSuccess, "")
+			n := saml.BuildLogoutResponse(p.entity, "", req.ID, saml.StatusSuccess, "", time.Now())
 			saml.Sign(n, p.key, p.certDER)
 			p.write(w, n.Canonical())
 		},
@@ -613,7 +613,7 @@ func (e *env) soapKey() (*rsa.PrivateKey, []byte) {
 // with key unless key is nil (certDER is put in KeyInfo).
 func spSOAPRequest(t *testing.T, issuer, nameID, sessionIndex string, key *rsa.PrivateKey, certDER []byte) (envelope, id string) {
 	t.Helper()
-	n := saml.BuildLogoutRequest(issuer, "", nameID, saml.NameIDEmail, sessionIndex)
+	n := saml.BuildLogoutRequest(issuer, "", nameID, saml.NameIDEmail, sessionIndex, time.Now())
 	if key != nil {
 		if err := saml.Sign(n, key, certDER); err != nil {
 			t.Fatal(err)
@@ -869,11 +869,11 @@ func TestSOAPSignatureWrappingEndToEnd(t *testing.T) {
 	t.Parallel()
 	e, alice, key, der, idx := signedSOAPEnv(t)
 	bob := e.bobSignIn()
-	signed := saml.BuildLogoutRequest(spEntity, "", "alice@x.test", saml.NameIDEmail, idx)
+	signed := saml.BuildLogoutRequest(spEntity, "", "alice@x.test", saml.NameIDEmail, idx, time.Now())
 	if err := saml.Sign(signed, key, der); err != nil {
 		t.Fatal(err)
 	}
-	forged := saml.BuildLogoutRequest(spEntity, "", "bob@x.test", saml.NameIDEmail, "")
+	forged := saml.BuildLogoutRequest(spEntity, "", "bob@x.test", saml.NameIDEmail, "", time.Now())
 	for i, a := range forged.Attrs {
 		if a.Name == "ID" {
 			forged.Attrs[i].Value = signed.Attr("ID")
@@ -898,7 +898,7 @@ func TestSOAPFaults(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	b, idx := e.samlSignIn(spEntity)
-	lr := saml.BuildLogoutRequest(spEntity, "", "alice@x.test", saml.NameIDEmail, idx).Canonical()
+	lr := saml.BuildLogoutRequest(spEntity, "", "alice@x.test", saml.NameIDEmail, idx, time.Now()).Canonical()
 	wrap := func(header, body string) string {
 		h := ""
 		if header != "" {
@@ -911,7 +911,7 @@ func TestSOAPFaults(t *testing.T) {
 		{"AuthnRequest in the Body", wrap("", authnRequest("_a", "", "")), "Client", "LogoutRequest"},
 		{"not XML", "hello", "Client", "Send a SOAP 1.1 Envelope"},
 		{"empty Body", wrap("", ""), "Client", "exactly one element"},
-		{"two elements in the Body", wrap("", lr+saml.BuildLogoutRequest(spEntity, "", "alice@x.test", saml.NameIDEmail, idx).Canonical()), "Client", "exactly one element"},
+		{"two elements in the Body", wrap("", lr+saml.BuildLogoutRequest(spEntity, "", "alice@x.test", saml.NameIDEmail, idx, time.Now()).Canonical()), "Client", "exactly one element"},
 		{"DTD", `<!DOCTYPE x [<!ENTITY e "alice@x.test">]>` + wrap("", lr), "Client", "DTD"},
 		{"unknown issuer", wrap("", strings.Replace(lr, spEntity, "http://unknown.test", 1)), "Client", "Unknown service provider"},
 		{"mustUnderstand", wrap(`<x:Sec xmlns:x="urn:x" soap-env:mustUnderstand="1"/>`, lr), "MustUnderstand", "mustUnderstand"},
@@ -959,7 +959,7 @@ func TestSOAPEncryptedNameIDAccepted(t *testing.T) {
 	b, idx := e.samlSignIn(spEntity)
 	// A signed request whose NameID is encrypted to cert.
 	signedTo := func(cert *x509.Certificate) (string, string) {
-		n := saml.BuildLogoutRequest(spEntity, "", "alice@x.test", saml.NameIDEmail, idx)
+		n := saml.BuildLogoutRequest(spEntity, "", "alice@x.test", saml.NameIDEmail, idx, time.Now())
 		if err := saml.EncryptNameID(n, saml.Encryption{Cert: cert, Method: saml.EncAES128CBC, KeyTransport: saml.KeyRSAOAEPMGF1P}); err != nil {
 			t.Fatal(err)
 		}

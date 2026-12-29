@@ -419,7 +419,7 @@ func TestSAMLSLOEncryptedNameIDAccepted(t *testing.T) {
 		var subject string
 		if transport == "own" {
 			// What another IdP-style encryptor writes: our own builder.
-			n := saml.BuildLogoutRequest(spEntity, "", "alice@x.test", saml.NameIDEmail, "")
+			n := saml.BuildLogoutRequest(spEntity, "", "alice@x.test", saml.NameIDEmail, "", time.Now())
 			if err := saml.EncryptNameID(n, saml.Encryption{Cert: e.idpCert(), Method: saml.EncAES128CBC, KeyTransport: saml.KeyRSAOAEP11}); err != nil {
 				t.Fatal(err)
 			}
@@ -514,7 +514,7 @@ func TestSAMLSLOEncryptedNameIDRefused(t *testing.T) {
 func TestSAMLSLOEncryptedNameIDAlteredAfterSigning(t *testing.T) {
 	t.Parallel()
 	e, b, spKey, spCertPEM, idx := sloEnv(t)
-	n := saml.BuildLogoutRequest(spEntity, e.ts.URL+"/saml/slo", "alice@x.test", saml.NameIDEmail, idx)
+	n := saml.BuildLogoutRequest(spEntity, e.ts.URL+"/saml/slo", "alice@x.test", saml.NameIDEmail, idx, time.Now())
 	if err := saml.EncryptNameID(n, saml.Encryption{Cert: e.idpCert()}); err != nil {
 		t.Fatal(err)
 	}

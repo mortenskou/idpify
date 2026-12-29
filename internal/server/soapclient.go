@@ -31,7 +31,7 @@ const (
 // at sp, addressed to destination, with the NameID encrypted when the
 // provider asks for it. It is not signed yet.
 func (s *Server) logoutRequestTo(sp *store.ServiceProvider, p SAMLParticipant, sessionIndex, destination string) (*saml.Node, error) {
-	msg := saml.BuildLogoutRequest(s.cfg.Issuer, destination, p.NameID, p.Format, sessionIndex)
+	msg := saml.BuildLogoutRequest(s.cfg.Issuer, destination, p.NameID, p.Format, sessionIndex, s.now())
 	if sp.EncryptNameID {
 		// Read at send time, so the provider's current setting applies.
 		enc, err := spEncryption(sp)

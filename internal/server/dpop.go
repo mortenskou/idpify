@@ -68,9 +68,9 @@ func (s *Server) checkDPoP(w http.ResponseWriter, r *http.Request, client *store
 	if !ok {
 		return "", dpopError("the proof needs iat, the time it was made")
 	}
-	if d := time.Since(time.Unix(iat, 0)); d > dpopWindow || d < -dpopWindow {
+	if d := s.realNow().Sub(time.Unix(iat, 0)); d > dpopWindow || d < -dpopWindow {
 		return "", dpopError(fmt.Sprintf("iat must be within %d seconds of the server's time (%d); make a new proof for each request",
-			int(dpopWindow/time.Second), time.Now().Unix()))
+			int(dpopWindow/time.Second), s.realNow().Unix()))
 	}
 	jti, _ := p.Claims["jti"].(string)
 	if jti == "" {
