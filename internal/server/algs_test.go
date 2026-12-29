@@ -1076,8 +1076,9 @@ func TestAlgFaultsOfferedAndKeyFaultsPerAlgorithm(t *testing.T) {
 }
 
 // TestWriteServerAlgCrossCheck writes the JWKS and tokens the server issues
-// with PS256 and ES256 enabled, and the three algorithm fault tokens, to
-// $JWT_ALG_OUT/server for tools/crosscheck.
+// with PS256, ES256 and HS256 enabled (an HS256 client's ID and logout
+// tokens), and the four algorithm fault tokens, to $JWT_ALG_OUT/server for
+// tools/crosscheck.
 func TestWriteServerAlgCrossCheck(t *testing.T) {
 	t.Parallel()
 	dir := os.Getenv("JWT_ALG_OUT")
@@ -1088,13 +1089,16 @@ func TestWriteServerAlgCrossCheck(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	e := newEnvCfg(t, chain(withAlgs("PS256", "ES256"), func(c *config.Config) {
+	e := newEnvCfg(t, chain(withAlgs("PS256", "ES256", "HS256"), func(c *config.Config) {
 		c.Clients = append(c.Clients,
-			config.ClientSeed{ClientID: "ec", ClientSecret: "ec-secret", RedirectURIs: []string{"http://app.test/cb"}, IDTokenAlg: "ES256", AccessTokenAlg: "PS256"})
+			config.ClientSeed{ClientID: "ec", ClientSecret: "ec-secret", RedirectURIs: []string{"http://app.test/cb"}, IDTokenAlg: "ES256", AccessTokenAlg: "PS256"},
+			config.ClientSeed{ClientID: "hs", ClientSecret: hsSecret, RedirectURIs: []string{"http://app.test/cb"}, IDTokenAlg: "HS256"})
 	}))
 	type entry struct {
 		Name, Client, Fault, Token string
 		ClientAlg                  string `json:"client_alg"`
+		// Secret is the client's secret, for HS256 tokens keyed with it.
+		Secret string `json:"secret,omitempty"`
 	}
 	var out []entry
 	add := func(client, fault string, tok map[string]any, idAlg, atAlg string) {
@@ -1111,6 +1115,21 @@ func TestWriteServerAlgCrossCheck(t *testing.T) {
 	plain, faulty = e.faultTokens("ec", "ec-secret", "wrong_alg")
 	add("ec", "", plain, "ES256", "PS256")
 	add("ec", "wrong_alg", faulty, "ES256", "PS256")
+	// HS256: a client set to it, its logout token, and the
+	// alg_hs256_secret fault on an RS256 client.
+	plain, _ = e.faultTokens("hs", hsSecret, "")
+	add("hs", "", plain, "HS256", "RS256")
+	_, faulty = e.faultTokens("web", "web-secret", "alg_hs256_secret")
+	add("web", "alg_hs256_secret", faulty, "RS256", "RS256")
+	for i := len(out) - 4; i < len(out); i++ {
+		out[i].Secret = map[string]string{"hs": hsSecret, "web": "web-secret"}[out[i].Client]
+	}
+	hs, _ := e.srv.store.Client("hs")
+	lt, err := e.srv.logoutToken(e.srv.keys(), hs, &Session{UserID: e.user("alice").ID, Handle: "sid-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = append(out, entry{Name: "logout_token", Client: "hs", Token: lt, ClientAlg: "HS256", Secret: hsSecret})
 	b, _ := json.MarshalIndent(map[string]any{"keys": e.jwksKeys()}, "", "  ")
 	os.WriteFile(filepath.Join(dir, "jwks.json"), b, 0o644)
 	b, _ = json.MarshalIndent(out, "", "  ")

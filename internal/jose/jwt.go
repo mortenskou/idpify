@@ -30,7 +30,12 @@ const (
 	ES256 = "ES256"
 )
 
-// Algs are the algorithms the IdP can sign with, in publishing order.
+// HS256 is HMAC-SHA256. It has no key of its own: a client's HS256 ID
+// tokens are keyed with its secret, so it is not in Algs.
+const HS256 = "HS256"
+
+// Algs are the algorithms the IdP signs with its own keys, in publishing
+// order.
 var Algs = []string{RS256, PS256, ES256}
 
 // Signer signs and verifies JWTs with one key: an RSA key for RS256 or
@@ -335,9 +340,27 @@ func SignNone(claims map[string]any, typ string) (string, error) {
 
 // SignHMAC makes an HS256 token keyed with key under kid. It exists only
 // for the alg_hs256 fault, whose key is the PEM of the published RSA public
-// key (the key-confusion attack); nothing in this package accepts HMAC.
+// key (the key-confusion attack); KeySet never accepts HMAC.
 func SignHMAC(claims map[string]any, typ, kid string, key []byte) (string, error) {
-	in, err := signingInput(map[string]any{"alg": "HS256", "kid": kid, "typ": typ}, claims)
+	return signHS256(map[string]any{"alg": HS256, "kid": kid, "typ": typ}, claims, key)
+}
+
+// SignSecret makes an HS256 token keyed with a client's secret: the ID and
+// logout tokens of a client set to HS256, and the alg_hs256_secret fault.
+// It has no kid unless one is given (the unknown_kid fault).
+func SignSecret(claims map[string]any, typ, kid string, secret []byte) (string, error) {
+	if len(secret) == 0 {
+		return "", errors.New("HS256 needs the client's secret, and the client has none")
+	}
+	h := map[string]any{"alg": HS256, "typ": typ}
+	if kid != "" {
+		h["kid"] = kid
+	}
+	return signHS256(h, claims, secret)
+}
+
+func signHS256(header, claims map[string]any, key []byte) (string, error) {
+	in, err := signingInput(header, claims)
 	if err != nil {
 		return "", err
 	}

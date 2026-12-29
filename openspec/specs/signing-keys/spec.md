@@ -1,11 +1,11 @@
 # signing-keys Specification
 
 ## Purpose
-The keys IdPify signs with: the RS256, PS256 and ES256 algorithms, their published key set, and rotating and retiring keys.
+The keys IdPify signs with: the RS256, PS256 and ES256 algorithms, HS256 ID tokens keyed with a client's secret, their published key set, and rotating and retiring keys.
 
 ## Requirements
 ### Requirement: Signing algorithms are enabled in the configuration
-The system SHALL sign with RS256 always and with each of PS256 and ES256 listed in `signing.algorithms`, each algorithm with its own key: a generated key (an RSA key of 2048 bits or more for PS256, a P-256 key for ES256) or one configured in `signing.keys`. Any other algorithm name, or a configured key of the wrong type, MUST stop startup naming the setting.
+The system SHALL sign with RS256 always and with each of PS256, ES256 and HS256 listed in `signing.algorithms`. PS256 and ES256 each have their own key: a generated key (an RSA key of 2048 bits or more for PS256, a P-256 key for ES256) or one configured in `signing.keys`. Any other algorithm name, or a configured key of the wrong type, MUST stop startup naming the setting.
 
 #### Scenario: Extra algorithms enabled
 - **GIVEN** `signing.algorithms` `["RS256","ES256","PS256"]`
@@ -18,8 +18,8 @@ The system SHALL sign with RS256 always and with each of PS256 and ES256 listed 
 - **THEN** `keys` holds exactly one key, with `alg` `RS256`
 
 #### Scenario: Unknown algorithm
-- **WHEN** `signing.algorithms` is `["RS256","HS256"]` or `["ES384"]`
-- **THEN** startup fails naming `signing.algorithms` and the accepted values `RS256`, `PS256`, `ES256`
+- **WHEN** `signing.algorithms` is `["RS256","HS512"]` or `["ES384"]`
+- **THEN** startup fails naming `signing.algorithms` and the accepted values `RS256`, `PS256`, `ES256`, `HS256`
 
 #### Scenario: Configured keys
 - **GIVEN** `signing.algorithms` `["ES256"]` and `signing.keys` `{"ES256": "<path to a P-256 PKCS#8 PEM>"}`
@@ -113,7 +113,7 @@ Rotating SHALL give every enabled algorithm a new current key and keep its repla
 - **THEN** the response is 500 and the JWKS and the signing keys of both algorithms are unchanged
 
 ### Requirement: The identity provider verifies the algorithm with the key
-Userinfo, introspection, ID token hints and subject tokens SHALL be accepted only when the published key named by `kid` has the token's `alg` and verifies it. Tokens with `alg` `none` or an HMAC algorithm, or whose `alg` differs from that key's, MUST be refused like any invalid token.
+Userinfo, introspection, ID token hints and subject tokens SHALL be accepted only when the published key named by `kid` has the token's `alg` and verifies it. Tokens with `alg` `none` or an HMAC algorithm, or whose `alg` differs from that key's, MUST be refused like any invalid token. The one exception is an HS256 ID token hint, as "HS256 ID token hints are verified with the client's secret" allows.
 
 #### Scenario: Every algorithm accepted
 - **GIVEN** three clients whose access tokens are signed with RS256, PS256 and ES256
@@ -124,6 +124,11 @@ Userinfo, introspection, ID token hints and subject tokens SHALL be accepted onl
 - **GIVEN** the RS256 key published with its `kid`
 - **WHEN** userinfo receives a token with that `kid`, `alg` `PS256` and a valid RSA-PSS signature by that key
 - **THEN** the response is 401 `invalid_token`
+
+#### Scenario: HMAC access token refused
+- **GIVEN** HS256 enabled and client `web` with ID token algorithm `HS256`
+- **WHEN** userinfo or introspection receives `web`'s ID token, or a token with `web`'s claims signed HS256 with `web`'s secret
+- **THEN** userinfo answers 401 `invalid_token` and introspection `active` `false`
 
 ### Requirement: Tokens with wrong algorithms can be issued on purpose
 A client with fault `alg_none` SHALL receive ID and access tokens with `alg` `none` and an empty signature; with `alg_hs256`, HS256 tokens whose HMAC key is the PEM of the current RS256 public key; with `wrong_alg`, tokens validly signed by a published key with an `alg` other than the client's. Their claims MUST be correct, and userinfo MUST refuse them.
@@ -333,3 +338,170 @@ The admin overview's signing keys card and the test API's key answers SHALL show
 - **GIVEN** generated keys on disk in a data directory that cannot be written, and `every` `24h`
 - **WHEN** the rotation is due
 - **THEN** the keys are unchanged, an error is logged, and the rotation is tried again a minute later
+
+### Requirement: HS256 is enabled without a key
+HS256 SHALL have no key of its own: it is keyed per client with the client's secret, adds nothing to the JWKS, writes no key file, and MUST NOT appear in `signing.keys`.
+
+#### Scenario: HS256 enabled publishes no key
+- **GIVEN** `signing.algorithms` `["RS256","HS256"]` and on-disk storage
+- **WHEN** the server starts and a client reads `/jwks`
+- **THEN** `keys` holds exactly the RS256 key, and no key file for HS256 is written to the data directory
+
+#### Scenario: HS256 in signing.keys
+- **WHEN** `signing.keys` has an entry for `HS256`
+- **THEN** startup fails naming `signing.keys` and saying that HS256 is keyed with each client's secret
+
+### Requirement: Clients may receive HS256 ID tokens keyed with their secret
+With HS256 enabled, a client's `id_token_signed_response_alg` SHALL accept `HS256` wherever it is set (configuration file, admin form, test API, registration). The client's ID tokens from every grant and from the implicit and hybrid responses SHALL then be HMAC-SHA256 keyed with the bytes of its `client_secret`, with `alg` `HS256`, `typ` `JWT` and no `kid`. Its back-channel logout tokens SHALL be signed the same way. Its access tokens MUST keep their asymmetric algorithm.
+
+#### Scenario: HS256 ID token in the code flow
+- **GIVEN** `signing.algorithms` `["RS256","HS256"]` and confidential client `web` with a 40-character secret and ID token algorithm `HS256`
+- **WHEN** `web` completes the code flow
+- **THEN** the ID token's header is `alg` `HS256`, `typ` `JWT` without `kid`, its HMAC-SHA256 keyed with the secret matches, its claims (`iss`, `aud`, `nonce`, `at_hash`) are those of an RS256 ID token, and the access token has `alg` `RS256`
+
+#### Scenario: HS256 ID token from the implicit flow
+- **GIVEN** HS256 enabled and client `web` with ID token algorithm `HS256` and the implicit flow allowed
+- **WHEN** `web` sends an authorization request with `response_type` `id_token`
+- **THEN** the returned ID token has `alg` `HS256` and its HMAC keyed with the secret matches
+
+#### Scenario: HS256 logout token
+- **GIVEN** HS256 enabled and client `web` with ID token algorithm `HS256` and a back-channel logout URI
+- **WHEN** a browser signed in to `web` logs out
+- **THEN** the logout token received has `alg` `HS256`, `typ` `logout+jwt`, no `kid`, and its HMAC keyed with `web`'s secret matches
+
+#### Scenario: HS256 registered client
+- **GIVEN** registration on and HS256 enabled
+- **WHEN** an app registers with `id_token_signed_response_alg` `HS256`
+- **THEN** the answer is 201 carrying `HS256` and a `client_secret` of at least 32 characters, and the app's ID tokens verify with that secret
+
+#### Scenario: HS256 not enabled
+- **GIVEN** only RS256 enabled
+- **WHEN** a configured client has `id_token_signed_response_alg` `HS256`, an app registers with it, or an administrator saves a client with it
+- **THEN** loading fails naming the client and the setting, registration answers 400 `invalid_client_metadata`, and the form answers 400 naming the enabled algorithms and saves nothing
+
+### Requirement: HS256 needs a client secret of 32 characters
+HS256 MUST be refused as an ID token algorithm for a public client, a `private_key_jwt` client, and a configured client whose `client_secret` is shorter than 32 characters. Where IdPify keeps or generates the secret (admin form, registration), a shorter secret SHALL be replaced by a new one, shown as for `client_secret_jwt`. A stored HS256 client without such a secret MUST stop startup naming the client.
+
+#### Scenario: Public client
+- **GIVEN** HS256 enabled
+- **WHEN** a configured public client, or a `private_key_jwt` client, has ID token algorithm `HS256`
+- **THEN** loading fails naming the client and saying that HS256 needs a client secret
+
+#### Scenario: Public client in the admin form
+- **GIVEN** HS256 enabled
+- **WHEN** an administrator saves a public client with ID token algorithm `HS256`, or a test sends `PATCH /test/clients/{id}` setting it on a public client
+- **THEN** the form and the test API answer 400 saying that HS256 needs a client secret, and nothing is saved
+
+#### Scenario: Short secret in the configuration
+- **GIVEN** HS256 enabled
+- **WHEN** a configured client has a 20-character secret and ID token algorithm `HS256`
+- **THEN** loading fails naming the client and the 32-character minimum
+
+#### Scenario: Short secret in the admin form
+- **GIVEN** HS256 enabled and a stored confidential client with a 20-character secret
+- **WHEN** an administrator saves it with ID token algorithm `HS256`
+- **THEN** the client is saved with a new secret of at least 32 characters, which the page shows
+
+#### Scenario: Stored client loses its secret
+- **GIVEN** a store holding client `web` with ID token algorithm `HS256` and no secret
+- **WHEN** the server starts with HS256 enabled
+- **THEN** startup fails naming `web` and saying it needs a client secret of at least 32 characters
+
+### Requirement: HS256 is for ID tokens under providers that offer it
+HS256 MUST be refused as an access token algorithm for every client, and as an ID token algorithm under the Entra, Cognito, Okta, Google and Firebase profiles, whose providers do not sign ID tokens with HS256. It SHALL be allowed without a profile and under Auth0. Refusals fail loading, or answer 400 in the form, the test API and registration (`invalid_client_metadata`), naming the reason.
+
+#### Scenario: Access token algorithm
+- **GIVEN** HS256 enabled
+- **WHEN** a configured client, the admin form or the test API sets `access_token_signed_response_alg` `HS256`
+- **THEN** loading fails, and the form and the test API answer 400, each saying that access tokens cannot be HS256, and the form's access token select does not offer it
+
+#### Scenario: Profile without HS256
+- **GIVEN** HS256 enabled and the Entra profile
+- **WHEN** a configured client has ID token algorithm `HS256`, or an administrator saves one with it
+- **THEN** loading fails, or the form answers 400, saying that Entra does not sign ID tokens with HS256
+
+#### Scenario: HS256 under Auth0
+- **GIVEN** HS256 enabled and the Auth0 profile
+- **WHEN** a confidential client with ID token algorithm `HS256` completes the code flow at `/authorize` and `/oauth/token`
+- **THEN** the ID token has `alg` `HS256` and verifies with the client secret
+
+### Requirement: Discovery lists HS256 only when clients can use it
+`id_token_signing_alg_values_supported` SHALL include `HS256` exactly when HS256 is enabled and the profile allows it. No other discovery list about the provider's own tokens SHALL include it.
+
+#### Scenario: HS256 in discovery
+- **GIVEN** `signing.algorithms` `["RS256","HS256"]`
+- **WHEN** a client reads the discovery document
+- **THEN** `id_token_signing_alg_values_supported` is `["RS256","HS256"]`
+
+#### Scenario: HS256 not in discovery
+- **GIVEN** HS256 not enabled, or enabled under the Okta profile
+- **WHEN** a client reads the root discovery document
+- **THEN** `id_token_signing_alg_values_supported` does not contain `HS256`
+
+### Requirement: HS256 ID token hints are verified with the client's secret
+An ID token hint with `alg` `HS256` SHALL be accepted only when the client it is addressed to (its `aud`, or its `azp` when `aud` is a list) has ID token algorithm `HS256` while HS256 is enabled, and the HMAC verifies with that client's current secret. The token's header MUST NOT decide whether HMAC is tried or with which key.
+
+#### Scenario: HS256 ID token hint at sign-out
+- **GIVEN** HS256 enabled, client `web` with ID token algorithm `HS256` and post-logout redirect URI `https://app/out`, and a browser signed in to `web` holding its ID token
+- **WHEN** the browser visits `/logout` with that ID token as `id_token_hint`, `post_logout_redirect_uri` `https://app/out` and no `client_id`
+- **THEN** the session ends and the browser is redirected to `https://app/out`
+
+#### Scenario: HS256 ID token hint keyed with the public key
+- **GIVEN** HS256 enabled and client `web` with ID token algorithm `HS256` and post-logout redirect URI `https://app/out`
+- **WHEN** `/logout` receives, without `client_id`, an `id_token_hint` addressed to `web` with `alg` `HS256` whose HMAC is keyed with the PEM of the RS256 public key, or with another client's secret
+- **THEN** the session ends, the browser is not redirected to `https://app/out`, and the page says the post-logout redirect URI is not registered
+
+#### Scenario: HS256 ID token hint at CIBA
+- **GIVEN** HS256 and CIBA enabled, client `web` with ID token algorithm `HS256`, and an ID token `web` received for `alice`, now expired
+- **WHEN** `web` sends it to `/bc-authorize` as `id_token_hint`
+- **THEN** the response is 200 with an `auth_req_id`, and the request names `alice`
+
+#### Scenario: HS256 ID token hint for a client set to RS256
+- **GIVEN** HS256 enabled and client `web` with the default RS256 and the fault `alg_hs256_secret`
+- **WHEN** an ID token `web` received is sent to `/bc-authorize` by `web` as `id_token_hint`
+- **THEN** the response is 400 and no request is created
+
+#### Scenario: HS256 ID token hint after the client changes
+- **GIVEN** an ID token issued to client `web` while its ID token algorithm was `HS256`
+- **WHEN** `web` is changed to RS256 and the token is sent to `/bc-authorize` by `web` as `id_token_hint`
+- **THEN** the response is 400 and no request is created
+
+### Requirement: HS256 keyed with the client secret can be issued on purpose
+A client with fault `alg_hs256_secret` SHALL receive ID and access tokens with `alg` `HS256` and no `kid`, HMAC-SHA256 keyed with its `client_secret`, while its configured algorithms stay asymmetric. Their claims MUST be correct; userinfo MUST refuse the access token and IdPify the ID token as a hint. The fault MUST be refused for a client without a secret and for a client whose ID token algorithm is `HS256`.
+
+#### Scenario: Tokens keyed with the client secret
+- **GIVEN** confidential client `web` with the default RS256 and the fault `alg_hs256_secret`
+- **WHEN** tokens are issued to it
+- **THEN** each token's header has `alg` `HS256` and no `kid`, the HMAC keyed with `web`'s secret matches, the claims equal those of a token without the fault, and userinfo answers 401 `invalid_token` to the access token
+
+#### Scenario: Fault set through the test API
+- **GIVEN** the test API on and confidential client `web`
+- **WHEN** a test sends `PATCH /test/clients/web` with `fault` `alg_hs256_secret` and then completes the code flow
+- **THEN** the call answers 204 and the ID token has `alg` `HS256` keyed with `web`'s secret
+
+#### Scenario: Fault without a secret
+- **WHEN** the configuration, the admin form or the test API sets `alg_hs256_secret` on a public client or a `private_key_jwt` client
+- **THEN** loading fails naming the client and the fault, and the form and the test API answer 400 saying that the fault needs a client secret
+
+#### Scenario: Fault on an HS256 client
+- **GIVEN** HS256 enabled
+- **WHEN** a client with ID token algorithm `HS256` is given the fault `alg_hs256_secret`
+- **THEN** loading fails, or the form and the test API answer 400, saying that the client's ID tokens are already HS256 and to use `wrong_alg` or `alg_hs256` instead
+
+### Requirement: Faults apply to HS256 ID tokens
+For a client with ID token algorithm `HS256`, the signature and algorithm faults SHALL break its ID tokens as follows: `bad_signature` gives an HMAC that does not verify; `unknown_kid` an HS256 token with a `kid` that names no key; `wrong_alg` a valid RS256 token by the published RS256 key; `alg_none` and `alg_hs256` as for any client.
+
+#### Scenario: Wrong algorithm for an HS256 client
+- **GIVEN** HS256 enabled and client `web` with ID token algorithm `HS256` and the fault `wrong_alg`
+- **WHEN** tokens are issued to it
+- **THEN** the ID token has `alg` `RS256` with the RS256 key's `kid` and verifies with that key
+
+#### Scenario: Bad signature on an HS256 ID token
+- **GIVEN** HS256 enabled and client `web` with ID token algorithm `HS256` and the fault `bad_signature`
+- **WHEN** tokens are issued to it
+- **THEN** the ID token has `alg` `HS256` and its HMAC keyed with the secret does not match
+
+#### Scenario: Unknown key ID on an HS256 ID token
+- **GIVEN** HS256 enabled and client `web` with ID token algorithm `HS256` and the fault `unknown_kid`
+- **WHEN** tokens are issued to it
+- **THEN** the ID token has `alg` `HS256`, a `kid` that is not in the JWKS, and an HMAC keyed with the secret that matches

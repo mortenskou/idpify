@@ -2,6 +2,13 @@
 
 What changed in each IdPify release, newest first. IdPify follows semantic versioning from 1.0.0: what counts as a breaking change is in [Versions and upgrades](https://idpify.net/docs/versioning). Each release's files, checksums and container images are on the [releases page](https://github.com/mortenskou/idpify/releases).
 
+## [Unreleased]
+
+### Added
+
+- **HS256 ID tokens:** with `HS256` in `signing.algorithms`, a client with `id_token_signed_response_alg` `HS256` gets ID tokens and back-channel logout tokens signed with HMAC-SHA256 keyed with its client secret (at least 32 characters), as OpenID Connect allows and Auth0 offers. Its tokens come back as `id_token_hint` only when the client is set to HS256, checked with its secret. Profiles whose provider has no HS256 ID tokens refuse it. See [HS256 ID tokens](https://idpify.net/docs/signing-keys#hs256-id-tokens).
+- **`alg_hs256_secret` fault:** ID and access tokens signed HS256 with the client's own secret while the client is set to RS256, PS256 or ES256, to test that an app does not accept an HMAC token keyed with its secret. See [Algorithm faults](https://idpify.net/docs/signing-keys#algorithm-faults).
+
 ## [1.3.0] - 2026-12-18
 
 IdPify 1.3.0 adds scheduled key rotation, client keys from a URL, rate limits and account lockout, Entra's and Google's account picker, and test API calls that change clients and lockout between tests, so a pipeline can test how an app copes with each of these.

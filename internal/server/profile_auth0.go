@@ -440,7 +440,7 @@ func (s *Server) auth0OIDCLogout(w http.ResponseWriter, r *http.Request) {
 	f := r.Form
 	hintAud := ""
 	if hint := f.Get("id_token_hint"); hint != "" {
-		if _, claims, err := s.keys().set.Verify(hint); err == nil && claims["iss"] == s.oidcIssuer {
+		if _, claims, err := s.verifyIDTokenHint(hint); err == nil && claims["iss"] == s.oidcIssuer {
 			hintAud, _ = claims["aud"].(string)
 		}
 	}

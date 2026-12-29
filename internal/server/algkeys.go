@@ -15,6 +15,7 @@ import (
 
 	"github.com/mortenskou/idpify/internal/config"
 	"github.com/mortenskou/idpify/internal/jose"
+	"github.com/mortenskou/idpify/internal/store"
 )
 
 // Keys of the signing algorithms besides RS256 (PS256, ES256, enabled in
@@ -208,6 +209,9 @@ func (s *Server) checkStoredClientAlgs() error {
 				return fmt.Errorf("client %q: %w (in the admin UI under another profile, or in store.json)", c.ID, err)
 			}
 		}
+		if err := config.CheckClientSecretAlgs(c.Public, c.AuthMethod, c.Secret, c.IDTokenAlg, c.Fault); err != nil {
+			return fmt.Errorf("client %q: %w (change it in store.json)", c.ID, err)
+		}
 	}
 	return nil
 }
@@ -221,8 +225,18 @@ func rsaPublicPEM(key *rsa.PrivateKey) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
 }
 
+// signAs signs claims for client c with alg: with the snapshot's current
+// key of alg, or for HS256 keyed with the client's secret (no kid).
+func signAs(keys *keySnapshot, c *store.Client, alg string, claims map[string]any, typ string) (string, error) {
+	if alg == jose.HS256 {
+		return jose.SignSecret(claims, typ, "", []byte(c.Secret))
+	}
+	return keys.set.SignAlg(alg, claims, typ)
+}
+
 // signWrongAlg signs for the wrong_alg fault: validly, with a published
-// key, but with an algorithm other than alg (the client's). RS256 becomes
+// key, but with an algorithm other than alg (the client's). HS256 becomes a
+// valid RS256 token by the published RS256 key (the default). RS256 becomes
 // a PSS signature by the RS256 key under its kid; PS256 a PKCS#1 v1.5
 // signature by the PS256 key under its kid; ES256 a normal RS256 token,
 // except for an access token, which the identity provider's own endpoints

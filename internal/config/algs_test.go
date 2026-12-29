@@ -44,7 +44,7 @@ func TestSigningAlgorithmsLoad(t *testing.T) {
 
 // Spec: signing-keys / Unknown algorithm
 func TestSigningAlgorithmsUnknown(t *testing.T) {
-	for _, list := range []string{`["RS256","HS256"]`, `["ES384"]`, `["none"]`, `["es256"]`} {
+	for _, list := range []string{`["RS256","HS512"]`, `["ES384"]`, `["none"]`, `["es256"]`} {
 		wantLoadErr(t, list, `{`+minimalAdmin+`, "signing": {"algorithms": `+list+`}}`, "signing.algorithms", "RS256", "PS256", "ES256")
 	}
 }
