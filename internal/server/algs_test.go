@@ -17,7 +17,6 @@ import (
 	"encoding/pem"
 	"maps"
 	"math/big"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -50,7 +49,7 @@ func chain(fs ...func(*config.Config)) func(*config.Config) {
 // jwksKeys fetches /jwks and returns its keys as JSON objects.
 func (e *env) jwksKeys() []map[string]any {
 	e.t.Helper()
-	res, err := http.Get(e.ts.URL + "/jwks")
+	res, err := e.ts.Client().Get(e.ts.URL + "/jwks") // trusts a TLS test server too
 	if err != nil {
 		e.t.Fatal(err)
 	}

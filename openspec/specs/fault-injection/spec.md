@@ -4,6 +4,7 @@
 Deliberately broken responses, set per client or service provider, so apps can be tested for refusing bad tokens and assertions.
 
 ## Requirements
+
 ### Requirement: OIDC faults per client
 When a client has a fault set, the system SHALL still complete the flow and issue tokens, broken in exactly the chosen way: `expired` (lifetime already over, negative `expires_in`), `wrong_audience` (`aud` is not the client, `azp` is), `wrong_issuer` (`iss` is not the issuer), `bad_signature` (signature does not verify), `missing_nonce` (no `nonce`), `wrong_nonce` (a different `nonce`). Everything else about the tokens MUST stay correct, and an unknown fault name MUST change nothing.
 
@@ -319,3 +320,30 @@ A client SHALL be able to receive, on purpose, an ID token that is not encrypted
 - **GIVEN** client `web` with `userinfo_signed_response_alg` `RS256`, and the fault `userinfo_unsigned`, then `userinfo_bad_signature`
 - **WHEN** userinfo receives its access token
 - **THEN** the first answer is JSON with the right claims, and the second a JWT whose signature does not verify with the published key
+
+### Requirement: The authorization response's issuer can be broken on purpose
+A client with fault `authz_no_iss` SHALL receive authorization responses without `iss` (RFC 9207), and with `authz_wrong_iss` an `iss` that is not the issuer, for successful and error responses in the query, fragment and form post modes. Codes and tokens MUST stay correct, JARM responses MUST NOT change, the faults MUST be accepted for every client, FAPI clients included, and unknown fault names MUST be refused.
+
+#### Scenario: Missing issuer
+- **GIVEN** client `web` with the fault `authz_no_iss`
+- **WHEN** a signed-in browser completes an authorization request
+- **THEN** the redirect carries a `code` and no `iss`, and the code can be redeemed for correct tokens
+
+#### Scenario: Wrong issuer
+- **GIVEN** client `web` with the fault `authz_wrong_iss`
+- **WHEN** a signed-in browser completes an authorization request, and another request is refused with `invalid_scope`
+- **THEN** both redirects carry an `iss` that differs from the issuer, and the first one's code can be redeemed for correct tokens
+
+#### Scenario: Form post carries the fault
+- **GIVEN** client `web` with the fault `authz_no_iss`
+- **WHEN** a signed-in browser completes a request with `response_mode=form_post`
+- **THEN** the posted form has `code` and `state` and no `iss`
+
+#### Scenario: JARM responses unchanged
+- **GIVEN** client `web` with the fault `authz_wrong_iss`
+- **WHEN** a signed-in browser completes a request with `response_mode=jwt`
+- **THEN** the `response` JWT's `iss` is the issuer, and it verifies
+
+#### Scenario: Issuer fault names checked
+- **WHEN** the configuration sets a client's fault to `authz_missing_iss`
+- **THEN** loading fails naming the fault and the accepted values

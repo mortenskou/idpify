@@ -416,6 +416,9 @@ type ClientSeed struct {
 	// authenticates with a signed assertion; empty means a secret (or none
 	// for a public client).
 	TokenEndpointAuthMethod string `json:"token_endpoint_auth_method"`
+	// FAPI makes the client a FAPI 2.0 client: FAPI2 (the Security
+	// Profile) or FAPI2MessageSigning; empty for none (CheckFAPI).
+	FAPI string `json:"fapi,omitempty"`
 	// RequireSignedRequestObject refuses authorization requests without a
 	// signed request object.
 	RequireSignedRequestObject bool `json:"require_signed_request_object"`
@@ -875,6 +878,9 @@ func (c *Config) applyDefaults() error {
 			return fmt.Errorf("client %q: %w", cl.ClientID, err)
 		}
 		if err := CheckClientSecretAlgs(cl.Public, cl.TokenEndpointAuthMethod, cl.ClientSecret, cl.IDTokenAlg, cl.Fault); err != nil {
+			return fmt.Errorf("client %q: %w", cl.ClientID, err)
+		}
+		if err := CheckFAPI(cl.FAPISettings(c.Issuer)); err != nil {
 			return fmt.Errorf("client %q: %w", cl.ClientID, err)
 		}
 	}

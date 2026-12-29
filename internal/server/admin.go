@@ -58,6 +58,8 @@ var (
 		{faultJARMWrongIssuer, "JARM response with wrong issuer (iss)"},
 		{faultJARMBadSignature, "JARM response with invalid signature"},
 		{faultJARMAlgNone, "JARM response unsigned (alg none)"},
+		{faultAuthzNoIss, "Authorization response without iss"},
+		{faultAuthzWrongIss, "Authorization response with wrong iss"},
 		{faultIDTokenUnencrypted, "ID token not encrypted"},
 		{faultIDTokenWrongKey, "ID token encrypted to another key"},
 		{faultUserinfoUnsigned, "Userinfo as JSON, not signed"},
@@ -440,6 +442,8 @@ type clientForm struct {
 	DeliveryModes, CIBASigningAlgs []option
 	// KeysFetch is the last fetch from the client's jwks_uri, nil for none.
 	KeysFetch *jwksStatus
+	// FAPIOptions are the FAPI 2.0 select's choices.
+	FAPIOptions []option
 }
 
 // deliveryModes are the CIBA token delivery modes on the client form; ""
@@ -554,7 +558,7 @@ func (s *Server) newClientForm(c *store.Client, isNew bool) clientForm {
 		UserinfoAlgs:  append([]option{{"", "JSON (not signed)"}}, s.algOptions()...),
 		EncAlgs:       encAlgOptions,
 		EncEncs:       encEncOptions,
-		DeliveryModes: deliveryModes, CIBASigningAlgs: cibaSigningAlgs}
+		DeliveryModes: deliveryModes, CIBASigningAlgs: cibaSigningAlgs, FAPIOptions: fapiOptions}
 	// A stored fault of another profile (saved before a profile switch)
 	// stays selected, with a warning that it does nothing here.
 	if p := config.FaultProfile(c.Fault); p != "" && p != s.prof.name {
@@ -627,6 +631,7 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		ImplicitAccessToken:                   form.Get("implicit_access_token") == "on",
 		RequireSignedRequestObject:            form.Get("require_signed_request_object") == "on",
 		RequirePushedAuthorizationRequests:    form.Get("require_pushed_authorization_requests") == "on",
+		FAPI:                                  form.Get("fapi"),
 		DPoPBoundAccessTokens:                 form.Get("dpop_bound_access_tokens") == "on",
 		DPoPNonce:                             form.Get("dpop_nonce") == "on",
 		CertBoundTokens:                       form.Get("tls_client_certificate_bound_access_tokens") == "on",
@@ -832,6 +837,11 @@ func (s *Server) checkClient(c *store.Client, typ, jwksText, mode, storedFault s
 			if strings.Contains(err.Error(), "encryption key") {
 				errMsg = `ID token encryption needs the client's encryption key. Add an RSA key with "use": "enc" to Public keys, or enter the URL its keys are fetched from.`
 			}
+		}
+	}
+	if errMsg == "" {
+		if err := s.checkFAPI(c); err != nil {
+			errMsg = "FAPI " + strings.TrimPrefix(err.Error(), "fapi ") + "."
 		}
 	}
 	if len(c.RedirectURIs) == 0 {

@@ -44,6 +44,10 @@ func (s *Server) handlePAR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.corsClient(r, client)
+	if client.IsFAPI() && s.onProviderSurface(r) {
+		tokenError(w, oauthError{400, "unauthorized_client", s.errFAPIProvider()})
+		return
+	}
 	// A DPoP proof on the push binds the code to its key (RFC 9449
 	// section 10.1), as dpop_jkt does.
 	jkt, oerr := s.checkDPoP(w, r, nil, "")
@@ -54,6 +58,10 @@ func (s *Server) handlePAR(w http.ResponseWriter, r *http.Request) {
 	q := maps.Clone(r.PostForm)
 	if id := q.Get("client_id"); id != "" && id != client.ID {
 		tokenError(w, oauthError{400, "invalid_request", "client_id does not match the authenticated client " + client.ID})
+		return
+	}
+	if client.FAPIMessageSigning() && !q.Has("request") {
+		tokenError(w, oauthError{400, "invalid_request_object", "FAPI 2.0 Message Signing: push the authorization request as a signed request object in request"})
 		return
 	}
 	// RFC 9126 section 2.1: a pushed request cannot point at another.

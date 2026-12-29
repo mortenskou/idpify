@@ -30,6 +30,7 @@ Everything IdPify does at a glance, its endpoints, and the specifications it imp
 - [Device flow](oidc.md#device-flow) (RFC 8628) for command-line tools and devices, when enabled
 - [CIBA](oidc.md#ciba) (Client-Initiated Backchannel Authentication) in poll and ping mode, approved on the user's account page or through the test API, when enabled
 - [DPoP](oidc.md#dpop) (RFC 9449): access tokens, and public clients' refresh tokens, bound to a key the client holds, at every grant and at userinfo, with optional server nonces
+- [FAPI 2.0](oidc.md#fapi-20) per client: the Security Profile (pushed requests with PKCE, key- or certificate-based client authentication, sender-constrained tokens, refresh tokens not rotated) and Message Signing (signed pushed requests and JARM responses)
 - [Mutual TLS](oidc.md#mutual-tls) (RFC 8705): `tls_client_auth` and `self_signed_tls_client_auth` client authentication, and access tokens (and public clients' refresh tokens) bound to the client's certificate
 - [APIs and token exchange](oidc.md#apis-and-token-exchange): access tokens for another client acting as an API (`api://…` scopes, `.default`, `resource` indicators), and RFC 8693 token exchange (with actor tokens) and Entra's on-behalf-of for clients that are allowed
 - `userinfo`, `introspect`, `revoke`, RP-initiated logout (`end_session_endpoint`)
@@ -157,6 +158,7 @@ IdPify implements these specifications, or the parts listed. It is not certified
 - [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html)
 - [OpenID Connect Front-Channel Logout 1.0](https://openid.net/specs/openid-connect-frontchannel-1_0.html)
 - [OpenID Connect Client-Initiated Backchannel Authentication Flow - Core 1.0](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html), poll and ping modes
+- [FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) and [FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html), per client; no signed introspection responses
 - [OAuth 2.0 Multiple Response Type Encoding Practices](https://openid.net/specs/oauth-v2-multiple-response-types-1_0.html) and [Form Post Response Mode](https://openid.net/specs/oauth-v2-form-post-response-mode-1_0.html)
 - [SAML 2.0](https://docs.oasis-open.org/security/saml/v2.0/) (OASIS): Web Browser SSO with the HTTP-Redirect and HTTP-POST bindings, IdP-initiated SSO, metadata, and Single Logout with the HTTP-Redirect, HTTP-POST and SOAP bindings
 - [SOAP 1.1](https://www.w3.org/TR/2000/NOTE-SOAP-20000508/) (W3C note), for the SAML SOAP binding of Single Logout

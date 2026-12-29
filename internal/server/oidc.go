@@ -159,6 +159,10 @@ const (
 	faultJARMWrongIssuer   = "jarm_wrong_issuer"
 	faultJARMBadSignature  = "jarm_bad_signature"
 	faultJARMAlgNone       = "jarm_alg_none"
+	// Faults of the authorization response's iss parameter (RFC 9207),
+	// outside JARM.
+	faultAuthzNoIss    = "authz_no_iss"
+	faultAuthzWrongIss = "authz_wrong_iss"
 	// Faults of encrypted ID tokens and signed userinfo (encryption.go).
 	faultIDTokenUnencrypted = "id_token_unencrypted"
 	faultIDTokenWrongKey    = "id_token_wrong_key"
@@ -414,6 +418,9 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	fail := func(code, desc string) (*Pending, url.Values, *authzError) {
 		return p, nil, &authzError{code: code, desc: desc}
 	}
+	if client.IsFAPI() && src.provider {
+		return fail("unauthorized_client", s.errFAPIProvider())
+	}
 	rt, rtOK := parseResponseType(q.Get("response_type"))
 	p.ResponseType = rt
 	// The mode is settled first, so every later error goes where the
@@ -487,8 +494,12 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 		return fail("invalid_request_uri", "request_uri must be one that the pushed authorization request endpoint "+s.cfg.Issuer+
 			"/par issued to this client, used once and within 60 seconds"+other)
 	}
-	if !src.pushed && !src.par && client.RequirePushedAuthorizationRequests {
-		return fail("invalid_request", "this client must push its authorization request to "+s.cfg.Issuer+"/par first and send only client_id and the request_uri it gets")
+	if !src.pushed && !src.par && (client.RequirePushedAuthorizationRequests || client.IsFAPI()) {
+		who := "this client"
+		if client.IsFAPI() {
+			who = "a FAPI 2.0 client"
+		}
+		return fail("invalid_request", who+" must push its authorization request to "+s.cfg.Issuer+"/par first and send only client_id and the request_uri it gets")
 	}
 	if !src.object && client.RequireSignedRequestObject && !q.Has("request") {
 		return fail("invalid_request", "this client must send its authorization request as a signed request object in request")
@@ -505,6 +516,14 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	if !rtOK {
 		return fail("unsupported_response_type",
 			"supported: code, id_token, id_token token, code id_token, code token, code id_token token")
+	}
+	if client.IsFAPI() {
+		if desc := fapiAuthorization(rt, provided, p); desc != "" {
+			return fail("invalid_request", desc)
+		}
+		if client.FAPIMessageSigning() && !p.JARM {
+			return fail("invalid_request", "FAPI 2.0 Message Signing requires a JARM response_mode: jwt, query.jwt, fragment.jwt or form_post.jwt")
+		}
 	}
 	if rt.idToken && !client.ImplicitIDToken || rt.token && !client.ImplicitAccessToken {
 		return fail("unauthorized_client",
@@ -539,6 +558,9 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	}
 	if target != nil && target.ByAudience {
 		p.Audience = target.Client.ID
+	}
+	if oerr := fapiAPI(client, target); oerr != nil {
+		return fail(oerr.code, oerr.desc)
 	}
 	org, refusal := s.profileOrganization(q.Get("organization"))
 	if refusal != "" {
@@ -739,6 +761,13 @@ func (s *Server) oidcRespond(w http.ResponseWriter, r *http.Request, p *Pending,
 			return
 		}
 		params = map[string]string{"response": tok}
+	} else if c, err := s.store.Client(p.ClientID); err == nil {
+		switch c.Fault {
+		case faultAuthzNoIss:
+			delete(params, "iss")
+		case faultAuthzWrongIss:
+			params["iss"] = s.oidcIssuer + "/wrong-issuer"
+		}
 	}
 	if p.ResponseMode == "form_post" {
 		s.render(w, 200, "form_post", page{Title: "Continuing…", D: map[string]any{"Action": p.RedirectURI, "Fields": params}})
@@ -802,6 +831,10 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		s.refuseClient(w, r, *oerr)
 		return
 	}
+	if client.IsFAPI() && s.onProviderSurface(r) {
+		tokenError(w, oauthError{400, "unauthorized_client", s.errFAPIProvider()})
+		return
+	}
 	// A browser origin the client does not allow is refused before
 	// anything is used up, for every grant (cors.go).
 	if o := s.corsClient(r, client); o != "" {
@@ -834,6 +867,11 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// A FAPI client's tokens are always sender-constrained.
+	if x5t, oerr = fapiBinding(r, client, jkt, x5t); oerr != nil {
+		tokenError(w, *oerr)
+		return
+	}
 	f := r.PostForm
 	// A resource indicator becomes API scopes for the grants that take a
 	// scope (resource.go); the provider surface does not read it.
@@ -852,6 +890,12 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	}
 	// A revocation waits for this request, and this request for a
 	// revocation that has begun (issuing).
+	if client.IsFAPI() {
+		if oerr := s.fapiGrant(client, f); oerr != nil {
+			tokenError(w, *oerr)
+			return
+		}
+	}
 	s.issuing.RLock()
 	defer s.issuing.RUnlock()
 	switch f.Get("grant_type") {
@@ -904,13 +948,14 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		s.issueTokens(w, client, u, g.Scope, g.Nonce, g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: true, jkt: jkt, x5t: x5t, provider: prov, lineage: g.Lineage,
 			grant: "authorization_code", audience: g.Audience, org: g.Org, offline: g.Offline, spaExpires: spaExp})
 	case "refresh_token":
-		// A profile that keeps or reuses refresh tokens reads the grant;
+		// A profile that keeps or reuses refresh tokens, and a FAPI client
+		// (keepsRefresh), reads the grant;
 		// otherwise it is used up and a new refresh token replaces it.
 		// A Firebase Identity Toolkit refresh token is refused without
 		// being used up: it belongs to the Secure Token path.
 		notToolkit := func(g *refreshGrant) bool { return !g.Toolkit }
 		use := func(k string) (*refreshGrant, bool) { return s.refresh.takeIf(k, notToolkit) }
-		if s.prof.keepRefresh || s.prof.reuseRefresh {
+		if s.keepsRefresh(client) || s.prof.reuseRefresh {
 			use = func(k string) (*refreshGrant, bool) {
 				g, ok := s.refresh.get(k)
 				return g, ok && notToolkit(g)
@@ -1000,7 +1045,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		s.issueTokens(w, client, u, scope, "", g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: !s.prof.keepRefresh, jkt: jkt, x5t: x5t, provider: prov, lineage: g.Lineage,
+		s.issueTokens(w, client, u, scope, "", g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: !s.keepsRefresh(client), jkt: jkt, x5t: x5t, provider: prov, lineage: g.Lineage,
 			grant: "refresh_token", audience: g.Audience, org: g.Org, grantID: g.Grant, exchange: g.Exchange, keepScope: keep, spaExpires: g.SPAExpires})
 	case "client_credentials":
 		if client.Public {

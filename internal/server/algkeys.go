@@ -249,6 +249,9 @@ func (s *Server) checkStoredClientAlgs() error {
 		if err := config.CheckClientSecretAlgs(c.Public, c.AuthMethod, c.Secret, c.IDTokenAlg, c.Fault); err != nil {
 			return fmt.Errorf("client %q: %w (change it in store.json)", c.ID, err)
 		}
+		if err := s.checkFAPI(c); err != nil {
+			return fmt.Errorf("client %q: %w (or turn FAPI off for it in the admin UI or store.json)", c.ID, err)
+		}
 	}
 	return nil
 }

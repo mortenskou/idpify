@@ -147,6 +147,9 @@ type Client struct {
 	// RequirePushedAuthorizationRequests refuses authorization requests
 	// that were not pushed to /par first.
 	RequirePushedAuthorizationRequests bool `json:"require_pushed_authorization_requests,omitempty"`
+	// FAPI makes the client a FAPI 2.0 client: "2.0" (the Security
+	// Profile) or "2.0-message-signing" (with Message Signing).
+	FAPI string `json:"fapi,omitempty"`
 	// DPoPBoundAccessTokens refuses token requests without a DPoP proof;
 	// DPoPNonce makes proofs carry a nonce the server issued.
 	DPoPBoundAccessTokens bool `json:"dpop_bound_access_tokens,omitempty"`
@@ -772,3 +775,10 @@ var dummyHash, _ = HashPassword("not-a-real-password")
 
 // DummyCheck burns roughly the same time as a real password check.
 func DummyCheck() { CheckPassword(dummyHash, "x") }
+
+// IsFAPI reports whether the client follows FAPI 2.0.
+func (c *Client) IsFAPI() bool { return c.FAPI != "" }
+
+// FAPIMessageSigning reports whether the client also follows FAPI 2.0
+// Message Signing.
+func (c *Client) FAPIMessageSigning() bool { return c.FAPI == "2.0-message-signing" }

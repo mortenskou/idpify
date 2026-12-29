@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mortenskou/idpify/internal/config"
 	"github.com/mortenskou/idpify/internal/jose"
 	"github.com/mortenskou/idpify/internal/store"
 )
@@ -23,9 +24,17 @@ func (s *Server) requestObjectParams(c *store.Client, tok string) (url.Values, s
 	if len(c.JWKS) == 0 && c.JWKSURI == "" {
 		return nil, "this client has no public keys to verify a request object with; add them to the client first"
 	}
+	if alg := unverifiedAlg(tok); c.IsFAPI() && !slices.Contains(config.FAPIAlgs, alg) {
+		return nil, fmt.Sprintf("request object: a FAPI 2.0 client's request objects must be signed with PS256, ES256 or EdDSA, not %q", alg)
+	}
 	claims, msg := s.verifyClientJWT(c, tok)
 	if msg != "" {
 		return nil, "request object: " + msg
+	}
+	if c.FAPIMessageSigning() {
+		if msg := fapiObjectTimes(claims, s.realNow()); msg != "" {
+			return nil, "request object: " + msg
+		}
 	}
 	if !audienceHas(claims["aud"], []string{s.oidcIssuer, s.cfg.Issuer}) {
 		return nil, "request object: aud must be the issuer " + s.oidcIssuer

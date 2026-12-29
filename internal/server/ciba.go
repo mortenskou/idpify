@@ -98,6 +98,10 @@ func (s *Server) handleBCAuthorize(w http.ResponseWriter, r *http.Request) {
 		tokenError(w, oauthError{400, "unauthorized_client", "CIBA needs a confidential client; public clients can't start backchannel authentication"})
 		return
 	}
+	if client.IsFAPI() {
+		tokenError(w, oauthError{400, "unauthorized_client", errFAPIGrant})
+		return
+	}
 	f := r.PostForm
 	// A signed request's claims are the request's parameters (CIBA
 	// section 7.1.1); a client with a signing algorithm must sign.
