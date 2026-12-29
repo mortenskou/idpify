@@ -1257,3 +1257,34 @@ func TestUserByEmail(t *testing.T) {
 		}
 	}
 }
+
+// Spec: oauth-clients / FAPI client in the configuration
+func TestClientFAPIStored(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "store.json")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, mode := range map[string]string{"bank": "2.0-message-signing", "web": ""} {
+		if err := s.PutClient(&Client{ID: id, FAPI: mode}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bank, _ := s.Client("bank")
+	web, _ := s.Client("web")
+	if bank.FAPI != "2.0-message-signing" || !bank.IsFAPI() || !bank.FAPIMessageSigning() {
+		t.Errorf("bank: %q %v %v", bank.FAPI, bank.IsFAPI(), bank.FAPIMessageSigning())
+	}
+	if web.IsFAPI() || web.FAPIMessageSigning() {
+		t.Error("web is FAPI")
+	}
+	raw, _ := os.ReadFile(path)
+	if strings.Count(string(raw), `"fapi"`) != 1 {
+		t.Errorf("fapi written for a client without it: %s", raw)
+	}
+}

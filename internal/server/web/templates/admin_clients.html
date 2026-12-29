@@ -13,7 +13,7 @@
 {{range .D}}
 <tr>
   <td><div class="ma-cell-primary"><a href="/admin/clients/{{.ID}}">{{or .Name .ID}}</a></div><div class="ma-cell-mono">{{.ID}}</div></td>
-  <td><div class="app-inline">{{if .Public}}Public (PKCE){{else}}Confidential{{end}}{{if .Registration}}<span class="ma-badge">Registered</span>{{end}}</div></td>
+  <td><div class="app-inline">{{if .Public}}Public (PKCE){{else}}Confidential{{end}}{{if .Registration}}<span class="ma-badge">Registered</span>{{end}}{{if .IsFAPI}}<span class="ma-badge">FAPI 2.0</span>{{end}}</div></td>
   <td class="ma-cell-secondary">{{range .RedirectURIs}}<div>{{.}}</div>{{end}}</td>
   <td>{{.MFA}}</td>
   <td>{{if .Fault}}<span class="ma-badge ma-badge--warning"><span class="ma-badge-dot"></span>{{.Fault}}</span>{{else}}<span class="app-muted">—</span>{{end}}</td>

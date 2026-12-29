@@ -1,0 +1,17 @@
+{
+  "issuer": "https://localhost:${IDP_PORT:-8443}",
+  "listen": "127.0.0.1:${IDP_PORT:-8443}",
+  "data_dir": "./data",
+  "tls": {"self_signed": true},
+  "signing": {"algorithms": ["RS256", "ES256"]},
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "users": [
+    {"id": "alice-1", "username": "alice", "password": "alice-pass", "email": "alice@example.test"}
+  ],
+  "clients": [
+    {"client_id": "bank", "fapi": "2.0-message-signing", "token_endpoint_auth_method": "private_key_jwt",
+     "jwks_uri": "http://127.0.0.1:${CLIENT_PORT:-3001}/jwks", "redirect_uris": ["http://127.0.0.1:3000/callback"],
+     "id_token_signed_response_alg": "ES256", "access_token_signed_response_alg": "ES256",
+     "authorization_signed_response_alg": "ES256"}
+  ]
+}

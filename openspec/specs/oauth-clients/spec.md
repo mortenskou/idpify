@@ -1206,3 +1206,217 @@ A bound client with fault `mtls_wrong_x5t` SHALL receive access tokens whose `cn
 - **GIVEN** the test API on
 - **WHEN** a test asks for a token with `x5t_s256` `abc`
 - **THEN** the answer is 400
+
+### Requirement: A client can be a FAPI 2.0 client
+A client SHALL accept a `fapi` setting from the configuration, the admin form and the test API: empty (no FAPI rules), `2.0` (the FAPI 2.0 Security Profile) or `2.0-message-signing` (that profile and FAPI 2.0 Message Signing). Other values MUST be refused, naming `fapi` and the accepted values. Registration MUST NOT set it. The client list MUST mark FAPI clients, and other clients MUST behave as before.
+
+#### Scenario: FAPI client in the configuration
+- **GIVEN** client `bank` configured with `fapi` `2.0` and settings that fit the profile
+- **WHEN** an administrator opens the client list and the client's page
+- **THEN** the list shows a "FAPI 2.0" badge for `bank`, and the form shows "FAPI 2.0 Security Profile" selected
+
+#### Scenario: Unknown FAPI value
+- **WHEN** the configuration sets client `bank`'s `fapi` to `1.0`
+- **THEN** loading fails with a message naming client `bank`, `fapi` and the values `2.0` and `2.0-message-signing`
+
+#### Scenario: Registration cannot set FAPI
+- **GIVEN** registration is enabled
+- **WHEN** an app registers with `fapi` `2.0` in its metadata
+- **THEN** the registered client has no FAPI setting, and its plain authorization requests are not refused for FAPI reasons
+
+#### Scenario: Ordinary clients unchanged
+- **GIVEN** client `web` without `fapi`, on a server that also has a FAPI client
+- **WHEN** `web` sends a plain authorization request with `code_challenge_method=plain` and redeems the code with its secret and no DPoP proof
+- **THEN** it receives a code and unbound tokens as before
+
+### Requirement: A FAPI client is confidential and authenticates with a key or certificate
+A FAPI client MUST be confidential, MUST authenticate with `private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`, and MUST NOT allow implicit ID tokens or access tokens. The configuration, the admin form and the test API MUST refuse a FAPI client that breaks a FAPI settings rule, with a message that names the setting and says how to fix it, and a refused update MUST change nothing.
+
+#### Scenario: FAPI client that fits
+- **GIVEN** an https issuer with PS256 and ES256 enabled
+- **WHEN** the configuration has client `bank` with `fapi` `2.0`, `token_endpoint_auth_method` `private_key_jwt`, a key set, redirect URI `https://bank.test/cb`, and PS256 ID and access token algorithms
+- **THEN** the server starts and `bank` is stored with `fapi` `2.0`
+
+#### Scenario: Secret authentication refused
+- **WHEN** the configuration has FAPI client `bank` authenticating with a client secret, or with `client_secret_jwt`
+- **THEN** loading fails with a message naming `bank` and `token_endpoint_auth_method`, and saying that FAPI 2.0 clients use `private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`
+
+#### Scenario: Public client refused
+- **WHEN** the configuration has FAPI client `app` with `public` `true`
+- **THEN** loading fails with a message naming `app` and saying that FAPI 2.0 clients must be confidential
+
+#### Scenario: Implicit switches refused
+- **WHEN** the configuration has FAPI client `bank` with `implicit_id_token` or `implicit_access_token` on
+- **THEN** loading fails with a message naming the setting and saying that FAPI 2.0 allows only the code response type
+
+#### Scenario: Admin form refuses a FAPI client that does not fit
+- **GIVEN** client `web` that authenticates with a secret
+- **WHEN** an administrator sets "FAPI 2.0" to "FAPI 2.0 Security Profile" on `web`'s form and saves
+- **THEN** the page answers 400 with a message naming the client authentication setting, and `web` is stored unchanged
+
+#### Scenario: Test API refuses a FAPI client that does not fit
+- **WHEN** a test sends `PATCH /test/clients/web` with `{"fapi": "2.0"}` for client `web` that authenticates with a secret
+- **THEN** the answer is 400 naming `token_endpoint_auth_method`, and `web` is unchanged
+
+### Requirement: A FAPI client uses https
+Each redirect URI of a FAPI client MUST be https, or http on the loopback IP address 127.0.0.1 or [::1] (RFC 8252 section 7.3), and a FAPI client MUST be refused unless the server's issuer is https.
+
+#### Scenario: Plain http redirect URI refused
+- **WHEN** FAPI client `bank` has redirect URI `http://bank.test/cb`, and FAPI client `cli` has `http://127.0.0.1/cb`, and FAPI client `dev` has `http://localhost/cb`
+- **THEN** loading fails naming `bank`'s redirect URI and saying that it must use https, loading `dev` fails the same way, and with only `cli` the server starts
+
+#### Scenario: http issuer refused
+- **GIVEN** the issuer `http://localhost:8080`
+- **WHEN** the configuration has a FAPI client that otherwise fits
+- **THEN** loading fails with a message saying that FAPI 2.0 clients need an https issuer, and pointing to the TLS settings
+
+### Requirement: A FAPI client's tokens are signed with FAPI algorithms
+A FAPI client's ID token and access token signing algorithms MUST be set to PS256, ES256 or EdDSA, as the default RS256 is not allowed, and its authorization response and userinfo algorithms MUST be one of those three where set.
+
+#### Scenario: Algorithm outside FAPI refused
+- **WHEN** FAPI client `bank` has no `id_token_signed_response_alg`, or has `access_token_signed_response_alg` `RS256`
+- **THEN** loading fails with a message naming the setting and saying that FAPI 2.0 allows PS256, ES256 or EdDSA, enabled in `signing.algorithms`
+
+### Requirement: A FAPI client's authorization requests are pushed and protected by PKCE
+For a FAPI client, the authorization endpoint MUST accept only a `request_uri` that the client pushed (RFC 9126), and the pushed request MUST carry `redirect_uri`, `response_type=code` and a PKCE `code_challenge` with method `S256`. Otherwise `/par` MUST answer 400 `invalid_request`, and a plain authorization request MUST give the client `invalid_request` without a sign-in page. The successful authorization response MUST carry `iss`. The code MUST be valid for at most 60 seconds and only once.
+
+#### Scenario: FAPI authorization succeeds
+- **GIVEN** FAPI client `bank`
+- **WHEN** `bank` pushes a request with its assertion, `redirect_uri`, `response_type=code` and an S256 `code_challenge`, and a signed-in browser uses the `request_uri`
+- **THEN** the browser is redirected to the redirect URI with a `code` and `iss` equal to the issuer
+
+#### Scenario: Plain authorization request refused
+- **GIVEN** FAPI client `bank`
+- **WHEN** a browser sends a complete authorization request for `bank` that was not pushed
+- **THEN** the browser is redirected to the redirect URI with `error=invalid_request`, and no sign-in page is shown
+
+#### Scenario: Pushed request without PKCE or with plain PKCE refused
+- **GIVEN** FAPI client `bank`
+- **WHEN** it pushes a request without `code_challenge`, and another with `code_challenge_method=plain`
+- **THEN** both answers are 400 `invalid_request` naming PKCE with S256, and no `request_uri` is issued
+
+#### Scenario: Pushed request without redirect URI refused
+- **GIVEN** FAPI client `bank` with one registered redirect URI
+- **WHEN** it pushes an otherwise valid request without `redirect_uri`
+- **THEN** the answer is 400 `invalid_request` naming `redirect_uri`
+
+#### Scenario: Other response types refused
+- **GIVEN** FAPI client `bank`
+- **WHEN** it pushes a request with `response_type=code id_token`
+- **THEN** the answer is 400 and no `request_uri` is issued
+
+#### Scenario: Code lifetime
+- **GIVEN** a code issued to FAPI client `bank`
+- **WHEN** the test clock moves 61 seconds forward and `bank` redeems the code
+- **THEN** the answer is 400 `invalid_grant`
+
+### Requirement: A FAPI client authenticates with FAPI algorithms and the issuer as audience
+A FAPI client's client assertion MUST be signed with PS256, ES256 or EdDSA. Its `aud` MUST be exactly the issuer, as a string. An `aud` array or the token endpoint's URL MUST be refused with 401 `invalid_client`, at every endpoint that authenticates clients. A FAPI client using mutual TLS authenticates as other mutual TLS clients do.
+
+#### Scenario: Issuer as audience accepted
+- **GIVEN** FAPI client `bank` with a PS256 key
+- **WHEN** it redeems a code with a PS256 assertion whose `aud` is the issuer as a string, and a DPoP proof
+- **THEN** it receives tokens
+
+#### Scenario: Endpoint URL or array as audience refused
+- **GIVEN** FAPI client `bank`
+- **WHEN** it sends an assertion whose `aud` is the token endpoint's URL, and another whose `aud` is an array holding only the issuer
+- **THEN** both answers are 401 `invalid_client`, and the descriptions say the `aud` must be the issuer as a string
+
+#### Scenario: RS256 assertion refused
+- **GIVEN** FAPI client `bank` with an RSA key
+- **WHEN** it sends an RS256-signed assertion that is otherwise valid
+- **THEN** the answer is 401 `invalid_client`, saying that FAPI 2.0 allows PS256, ES256 or EdDSA, and the assertion's `jti` is not recorded
+
+### Requirement: A FAPI client gets only sender-constrained tokens
+Every token request from a FAPI client MUST bind the access token to a DPoP key (a valid proof) or to the connection's client certificate. A request with neither MUST get 400 `invalid_request` before any code or refresh token is used. A DPoP proof MUST be signed with PS256, ES256 or EdDSA, else 400 `invalid_dpop_proof`.
+
+#### Scenario: DPoP-bound tokens
+- **GIVEN** FAPI client `bank` and a code for it
+- **WHEN** `bank` redeems the code with an ES256 DPoP proof
+- **THEN** the answer has `token_type` `DPoP`, and the access token's `cnf.jkt` is the proof key's thumbprint
+
+#### Scenario: Certificate-bound tokens
+- **GIVEN** FAPI client `mtls-bank` with `tls_client_auth` and a code for it
+- **WHEN** it redeems the code over a connection with its certificate and without a DPoP proof
+- **THEN** the access token's `cnf` carries `x5t#S256` of that certificate
+
+#### Scenario: Unbound token refused
+- **GIVEN** FAPI client `bank` with `private_key_jwt` and a code for it
+- **WHEN** it redeems the code without a DPoP proof and without a client certificate
+- **THEN** the answer is 400 `invalid_request`, saying that FAPI 2.0 needs a DPoP proof or a client certificate, and redeeming the code with a proof then succeeds
+
+#### Scenario: Client credentials are bound too
+- **GIVEN** FAPI client `bank`
+- **WHEN** it asks for client credentials tokens with a DPoP proof, and again without
+- **THEN** the first answer carries a DPoP-bound access token, and the second is 400 `invalid_request`
+
+#### Scenario: RS256 DPoP proof refused
+- **GIVEN** FAPI client `bank` and a code for it
+- **WHEN** it redeems the code with a valid RS256 DPoP proof
+- **THEN** the answer is 400 `invalid_dpop_proof`, and the code is not used up
+
+### Requirement: A FAPI client uses only FAPI grants and APIs
+A FAPI client MUST NOT use the password, device or CIBA grants: the token endpoint, device authorization and `/bc-authorize` MUST answer `unauthorized_client`. A request for an API whose access tokens are signed with an algorithm FAPI does not allow MUST be refused with `invalid_scope`.
+
+#### Scenario: Grants outside FAPI refused
+- **GIVEN** the password grant, the device flow and CIBA are enabled, and FAPI client `bank`
+- **WHEN** `bank` asks for a password grant, a device authorization and a CIBA request
+- **THEN** each answer is 400 `unauthorized_client`
+
+#### Scenario: API with a non-FAPI algorithm refused
+- **GIVEN** API client `ledger` whose access tokens are signed with RS256, and FAPI client `bank`
+- **WHEN** `bank` pushes a request for scope `api://ledger/read`
+- **THEN** the answer is 400 `invalid_scope` naming the API's algorithm
+
+### Requirement: A FAPI client's refresh tokens are not rotated
+A refresh with a FAPI client's refresh token MUST NOT replace it: the answer MUST NOT carry a new refresh token, and the same refresh token MUST keep working until it expires or is revoked. Each refresh MUST again bind the new access token as a FAPI client's tokens are bound.
+
+#### Scenario: Same refresh token keeps working
+- **GIVEN** FAPI client `bank` with a refresh token from a code grant with `offline_access`
+- **WHEN** `bank` refreshes twice with that token and DPoP proofs
+- **THEN** both answers carry a new DPoP-bound access token and no `refresh_token`
+
+#### Scenario: Refresh without binding refused
+- **GIVEN** FAPI client `bank` with a refresh token
+- **WHEN** `bank` refreshes without a DPoP proof or client certificate
+- **THEN** the answer is 400 `invalid_request`, and the refresh token still works with a proof
+
+### Requirement: Message Signing clients sign their pushed requests
+A client with `fapi` `2.0-message-signing` MUST follow every rule for `2.0`, and each pushed request MUST be a request object (`request`) signed with PS256, ES256 or EdDSA by one of its keys, with `aud` being or containing the issuer, `nbf` at most 60 minutes in the past and `exp` at most 60 minutes after `nbf`; `typ` `oauth-authz-req+jwt` MUST be accepted. Otherwise `/par` MUST answer 400 `invalid_request_object`.
+
+#### Scenario: Signed request and signed response
+- **GIVEN** client `bank` with `fapi` `2.0-message-signing`
+- **WHEN** `bank` pushes a PS256-signed request object with `aud` the issuer, `nbf` now, `exp` 10 minutes later, `typ` `oauth-authz-req+jwt` and `response_mode=jwt`, and a signed-in browser uses the `request_uri`
+- **THEN** the redirect carries only `response`, a JWT signed with the client's authorization response algorithm that holds `code`, `state` and `iss`
+
+#### Scenario: Unsigned pushed request refused
+- **GIVEN** Message Signing client `bank`
+- **WHEN** it pushes plain form parameters without `request`
+- **THEN** the answer is 400 `invalid_request_object`, and no `request_uri` is issued
+
+#### Scenario: Request object time and audience rules
+- **GIVEN** Message Signing client `bank`
+- **WHEN** it pushes request objects without `aud`, without `nbf`, with `nbf` 61 minutes in the past, and with `exp` 61 minutes after `nbf`
+- **THEN** each answer is 400 `invalid_request_object` naming the claim
+
+### Requirement: Message Signing clients get signed authorization responses
+A Message Signing client's pushed request MUST name `response_mode` `jwt` or one of its transports, else 400 `invalid_request`, so that every authorization response, errors included, is a signed JARM `response`.
+
+#### Scenario: Response mode without JARM refused
+- **GIVEN** Message Signing client `bank`
+- **WHEN** it pushes a valid signed request object with `response_mode=query`
+- **THEN** the answer is 400 `invalid_request` saying that a JARM response mode is required
+
+### Requirement: Emulated providers' paths refuse FAPI clients
+At an emulation profile's provider paths, the authorization endpoint, `/par` and the token endpoint MUST refuse a FAPI client with `unauthorized_client`. A FAPI client MUST keep working at IdPify's own paths under every profile.
+
+#### Scenario: FAPI client at a provider path
+- **GIVEN** the Keycloak profile and FAPI client `bank`
+- **WHEN** `bank` pushes a request to the realm's PAR endpoint
+- **THEN** the answer is 400 `unauthorized_client`
+
+#### Scenario: FAPI client at IdPify's own paths under a profile
+- **GIVEN** the Keycloak profile and FAPI client `bank`
+- **WHEN** `bank` pushes to `/par`, signs in and redeems the code at `/token` with a DPoP proof
+- **THEN** it receives DPoP-bound tokens

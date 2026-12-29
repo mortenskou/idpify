@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/mortenskou/idpify/internal/config"
 	"github.com/mortenskou/idpify/internal/jose"
 	"github.com/mortenskou/idpify/internal/store"
 )
@@ -56,6 +58,9 @@ func (s *Server) checkDPoP(w http.ResponseWriter, r *http.Request, client *store
 	p, err := jose.VerifyDPoPProof(proofs[0])
 	if err != nil {
 		return "", dpopError(err.Error())
+	}
+	if client != nil && client.IsFAPI() && !slices.Contains(config.FAPIAlgs, p.Alg) {
+		return "", dpopError("a FAPI 2.0 client's DPoP proofs must be signed with PS256, ES256 or EdDSA, not " + p.Alg)
 	}
 	if htm, _ := p.Claims["htm"].(string); htm != r.Method {
 		return "", dpopError(fmt.Sprintf("htm must be %s, the method of this request", r.Method))

@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -44,6 +45,11 @@ func (s *Server) authenticateClient(r *http.Request) (*store.Client, *oauthError
 	}
 	if config.IsMTLSMethod(c.AuthMethod) {
 		return s.authenticateCertificate(r, c, basic || r.PostForm.Has("client_secret"))
+	}
+	// Settings checks keep a FAPI client off secrets; this holds even for
+	// a store edited by hand.
+	if c.IsFAPI() && c.AuthMethod != config.AuthPrivateKeyJWT {
+		return nil, &oauthError{401, "invalid_client", errFAPIAuth}
 	}
 	switch c.AuthMethod {
 	case config.AuthPrivateKeyJWT:
@@ -97,6 +103,14 @@ func (s *Server) authenticateAssertion(r *http.Request) (*store.Client, *oauthEr
 		return fail("unknown client")
 	}
 	var claims map[string]any
+	if c.IsFAPI() {
+		if c.AuthMethod != config.AuthPrivateKeyJWT {
+			return fail(errFAPIAuth)
+		}
+		if alg := unverifiedAlg(tok); !slices.Contains(config.FAPIAlgs, alg) {
+			return fail(fmt.Sprintf("a FAPI 2.0 client assertion must be signed with PS256, ES256 or EdDSA, not %q", alg))
+		}
+	}
 	switch c.AuthMethod {
 	case config.AuthPrivateKeyJWT:
 		var msg string
@@ -119,6 +133,11 @@ func (s *Server) authenticateAssertion(r *http.Request) (*store.Client, *oauthEr
 	// The issuer, or the URL of the endpoint called (which covers the Entra
 	// tenant token path).
 	auds := []string{s.oidcIssuer, s.cfg.Issuer, s.cfg.Issuer + r.URL.Path}
+	if aud, _ := claims["aud"].(string); c.IsFAPI() && aud != s.oidcIssuer {
+		// FAPI 2.0 Security Profile 5.3.2.1 item 8: the issuer, as a
+		// string, and nothing else.
+		return fail("a FAPI 2.0 client assertion's aud must be the issuer as a string: " + s.oidcIssuer)
+	}
 	if !audienceHas(claims["aud"], auds) {
 		return fail("the client assertion's aud must be the issuer " + s.oidcIssuer + " or this endpoint's URL " + s.cfg.Issuer + r.URL.Path)
 	}

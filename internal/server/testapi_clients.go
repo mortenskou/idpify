@@ -47,6 +47,7 @@ type testClient struct {
 	RequestURIs                           *[]string        `json:"request_uris"`
 	RequireSignedRequestObject            *bool            `json:"require_signed_request_object"`
 	RequirePushedAuthorizationRequests    *bool            `json:"require_pushed_authorization_requests"`
+	FAPI                                  *string          `json:"fapi"`
 	DPoPBoundAccessTokens                 *bool            `json:"dpop_bound_access_tokens"`
 	DPoPNonce                             *bool            `json:"dpop_nonce"`
 	CertBoundTokens                       *bool            `json:"tls_client_certificate_bound_access_tokens"`
@@ -93,6 +94,7 @@ func (t testClient) apply(c *store.Client) (mode, jwksText string) {
 	set(&c.ImplicitAccessToken, t.ImplicitAccessToken)
 	set(&c.RequireSignedRequestObject, t.RequireSignedRequestObject)
 	set(&c.RequirePushedAuthorizationRequests, t.RequirePushedAuthorizationRequests)
+	set(&c.FAPI, t.FAPI)
 	set(&c.DPoPBoundAccessTokens, t.DPoPBoundAccessTokens)
 	set(&c.CertBoundTokens, t.CertBoundTokens)
 	set(&c.DPoPNonce, t.DPoPNonce)

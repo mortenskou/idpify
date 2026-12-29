@@ -97,6 +97,10 @@ func (s *Server) handleDeviceAuthorization(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.corsClient(r, client)
+	if client.IsFAPI() {
+		tokenError(w, oauthError{400, "unauthorized_client", errFAPIGrant})
+		return
+	}
 	f := r.PostForm
 	if len(s.prof.defaultScopes) > 0 {
 		f.Set("scope", s.withDefaultScopes(f.Get("scope")))

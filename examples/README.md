@@ -41,6 +41,7 @@ Small, complete examples of running IdPify by hand and in pipelines. Each folder
 | [`oidc-token-exchange`](oidc-token-exchange/) | An API calling another API as the user: RFC 8693 and Entra on-behalf-of | run |
 | [`oidc-dpop`](oidc-dpop/) | DPoP-bound tokens with a small Go client; a replayed proof refused | run |
 | [`oidc-mtls`](oidc-mtls/) | Mutual TLS with openssl and curl: a client certificate from a test CA, a certificate-bound token, a self-signed client | run |
+| [`oidc-fapi2`](oidc-fapi2/) | A FAPI 2.0 Message Signing client in Go: a signed pushed request, a signed response, DPoP-bound tokens, refusals | run |
 | [`oidc-backchannel-logout`](oidc-backchannel-logout/) | A receiver for back-channel logout tokens, called at sign-out and admin revocation | run |
 | [`oidc-key-rotation`](oidc-key-rotation/) | Rotating and retiring the signing key; what a cached JWKS sees | run |
 | [`saml-sp`](saml-sp/) | A SAML service provider: metadata, IdP-initiated SSO, and a signed AuthnRequest | run |
