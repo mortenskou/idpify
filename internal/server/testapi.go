@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 )
 
 // The test API (test_mode.api_key): endpoints under /test/ that let
@@ -24,6 +23,9 @@ func (s *Server) testAPIRoutes(mux *http.ServeMux) {
 	s.log.Warn("the test API is enabled: /test/ issues tokens for any user without a sign-in; use it only in test environments")
 	mux.HandleFunc("POST /test/reset", s.requireAPIKey(s.handleTestReset))
 	mux.HandleFunc("POST /test/token", s.requireAPIKey(s.handleTestToken))
+	mux.HandleFunc("GET /test/clock", s.requireAPIKey(s.handleTestClockGet))
+	mux.HandleFunc("POST /test/clock", s.requireAPIKey(s.handleTestClockAdvance))
+	mux.HandleFunc("DELETE /test/clock", s.requireAPIKey(s.handleTestClockReset))
 	mux.HandleFunc("POST /test/keys/rotate", s.requireAPIKey(s.handleTestKeys(s.rotateKeys)))
 	mux.HandleFunc("POST /test/keys/retire", s.requireAPIKey(s.handleTestKeys(s.retireKey)))
 	if s.cfg.CIBA.Enabled {
@@ -97,6 +99,7 @@ func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
 	s.resetRateLimits()
 	s.lockout.clear()
 	s.lockout.set(s.cfg.Lockout)
+	s.resetClock()
 	s.log.Info("test API reset")
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -160,5 +163,5 @@ func (s *Server) handleTestToken(w http.ResponseWriter, r *http.Request) {
 		tokenError(w, oauthError{400, "invalid_grant", "this account is disabled"})
 		return
 	}
-	s.issueTokens(w, client, u, req.Scope, req.Nonce, "", time.Now(), withMFA(req.AMR), tokenOpts{refresh: true, jkt: req.DPoPJKT, audience: req.Audience})
+	s.issueTokens(w, client, u, req.Scope, req.Nonce, "", s.now(), withMFA(req.AMR), tokenOpts{refresh: true, jkt: req.DPoPJKT, audience: req.Audience})
 }

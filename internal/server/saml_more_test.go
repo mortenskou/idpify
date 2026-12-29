@@ -661,7 +661,7 @@ func TestSLOMessageValidation(t *testing.T) {
 	wantStatus(t, "POST response: bad base64", res2, body, 400, "Invalid logout response")
 
 	// A LogoutResponse that belongs to no logout in progress.
-	lresp := saml.BuildLogoutResponse(spEntity, e.ts.URL+"/saml/slo", "_unknown", saml.StatusSuccess, "").Canonical()
+	lresp := saml.BuildLogoutResponse(spEntity, e.ts.URL+"/saml/slo", "_unknown", saml.StatusSuccess, "", time.Now()).Canonical()
 	res2, body = b.get("/saml/slo?" + url.Values{"SAMLResponse": {deflateB64(lresp)}, "RelayState": {"no-such-logout"}}.Encode())
 	// Spec: saml / Stray or replayed answer
 	wantStatus(t, "stray LogoutResponse", res2, body, 200, "Signed out")
@@ -822,7 +822,7 @@ func TestSLOResponseHandling(t *testing.T) {
 		return b, lr.ID, loc.Query().Get("RelayState")
 	}
 	answer := func(inResponseTo, issuer, status string) *saml.Node {
-		return saml.BuildLogoutResponse(issuer, e.ts.URL+"/saml/slo", inResponseTo, status, "")
+		return saml.BuildLogoutResponse(issuer, e.ts.URL+"/saml/slo", inResponseTo, status, "", time.Now())
 	}
 	// outcome reports whether the final page lists the SP as signed out.
 	outcome := func(what string, res *http.Response, body string) bool {
@@ -975,7 +975,7 @@ func TestSLOPartialLogoutAndFinalRedirect(t *testing.T) {
 		return lr.ID, loc.Query().Get("RelayState")
 	}
 	reply := func(b *browser, issuer, id, relay, status string) *http.Response {
-		xml := saml.BuildLogoutResponse(issuer, e.ts.URL+"/saml/slo", id, status, "").Canonical()
+		xml := saml.BuildLogoutResponse(issuer, e.ts.URL+"/saml/slo", id, status, "", time.Now()).Canonical()
 		res, _ := b.get("/saml/slo?" + url.Values{"SAMLResponse": {deflateB64(xml)}, "RelayState": {relay}}.Encode())
 		return res
 	}

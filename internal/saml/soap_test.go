@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 const soapEnvOpen = `<soap-env:Envelope xmlns:soap-env="http://schemas.xmlsoap.org/soap/envelope/">`
@@ -12,7 +13,7 @@ const soapEnvOpen = `<soap-env:Envelope xmlns:soap-env="http://schemas.xmlsoap.o
 // signedLogoutRequest builds a LogoutRequest signed with identity i.
 func signedLogoutRequest(t *testing.T, i int, nameID string) *Node {
 	t.Helper()
-	n := BuildLogoutRequest("http://sp.test/metadata", "http://idp.test/saml/slo/soap", nameID, NameIDEmail, "_idx1")
+	n := BuildLogoutRequest("http://sp.test/metadata", "http://idp.test/saml/slo/soap", nameID, NameIDEmail, "_idx1", time.Now())
 	if err := Sign(n, rsaID(t, i).key, rsaID(t, i).der); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ func TestSOAPEnvelopeAroundSignedRequest(t *testing.T) {
 
 	// The same for a LogoutResponse. Over SOAP it is answered in the HTTP
 	// response, so it has no Destination.
-	resp := BuildLogoutResponse("http://idp.test", "", "_req", StatusSuccess, StatusPartialLogout)
+	resp := BuildLogoutResponse("http://idp.test", "", "_req", StatusSuccess, StatusPartialLogout, time.Now())
 	if strings.Contains(resp.Canonical(), "Destination") {
 		t.Fatalf("empty Destination rendered: %s", resp.Canonical())
 	}
@@ -169,7 +170,7 @@ func TestSOAPSignatureOtherKey(t *testing.T) {
 		t.Fatalf("sanity: %v", err)
 	}
 	// Unsigned is reported as such, with or without a certificate.
-	unsigned := BuildLogoutRequest("http://sp.test/metadata", "", "alice@x.test", NameIDEmail, "")
+	unsigned := BuildLogoutRequest("http://sp.test/metadata", "", "alice@x.test", NameIDEmail, "", time.Now())
 	m, err = ParseSOAP([]byte(SOAPEnvelope(unsigned)))
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +188,7 @@ func TestSOAPSignatureWrapping(t *testing.T) {
 	cert := rsaID(t, 0).cert
 	signed := signedLogoutRequest(t, 0, "alice@x.test").Canonical()
 	// An unsigned request for bob with the signed one's ID.
-	bob := BuildLogoutRequest("http://sp.test/metadata", "", "bob@x.test", NameIDEmail, "").Canonical()
+	bob := BuildLogoutRequest("http://sp.test/metadata", "", "bob@x.test", NameIDEmail, "", time.Now()).Canonical()
 	bob = strings.Replace(bob, idOf(bob), idOf(signed), 1)
 
 	// The signed request in the Header, the forged one in the Body.
@@ -201,7 +202,7 @@ func TestSOAPSignatureWrapping(t *testing.T) {
 	}
 	// With a different ID, the forged Body element is simply unsigned: the
 	// Header copy's signature does not count for it.
-	bob2 := BuildLogoutRequest("http://sp.test/metadata", "", "bob@x.test", NameIDEmail, "").Canonical()
+	bob2 := BuildLogoutRequest("http://sp.test/metadata", "", "bob@x.test", NameIDEmail, "", time.Now()).Canonical()
 	m, err := ParseSOAP([]byte(soapWrap(signed, bob2)))
 	if err != nil {
 		t.Fatal(err)

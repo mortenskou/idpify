@@ -569,7 +569,7 @@ func (s *Server) resumeOIDC(w http.ResponseWriter, r *http.Request, p *Pending) 
 		}
 	}
 	prompts := strings.Fields(p.Prompt)
-	reauth := sess != nil && (slices.Contains(prompts, "login") || (p.HasMaxAge && time.Since(sess.AuthTime) > time.Duration(p.MaxAge)*time.Second))
+	reauth := sess != nil && (slices.Contains(prompts, "login") || (p.HasMaxAge && s.now().Sub(sess.AuthTime) > time.Duration(p.MaxAge)*time.Second))
 	needLogin, needStepUp := signInStep(p, sess, user, reauth)
 	if slices.Contains(prompts, "none") && (needLogin || needStepUp) {
 		s.pending.del(p.ID)
@@ -1039,7 +1039,7 @@ func (s *Server) passwordGrant(w http.ResponseWriter, r *http.Request, client *s
 		tokenError(w, oauthError{400, "invalid_grant", "consent is required for this app; sign in through the browser once to agree"})
 		return
 	}
-	now := time.Now()
+	now := s.now()
 	_, _ = s.store.UpdateUser(u.ID, func(x *store.User) error { x.LastLogin = now.UTC(); return nil })
 	s.issueTokens(w, client, u, f.Get("scope"), "", "", now, amr, tokenOpts{refresh: true, jkt: jkt, provider: s.onProviderSurface(r), grant: "password", audience: f.Get("audience")})
 }
@@ -1130,7 +1130,7 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 	if oerr != nil {
 		return nil, oerr
 	}
-	now := time.Now()
+	now := s.now()
 	keys := s.keys() // one snapshot for both tokens
 	lin := o.lineage.orNew()
 	iss, aud, atAud, atScope := s.oidcIssuer, c.ID, c.ID, scope
@@ -1283,7 +1283,7 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 	}
 	resp := map[string]any{
 		"access_token": accessToken, "token_type": tokenType,
-		"expires_in": int(time.Until(atExp).Seconds()),
+		"expires_in": int(atExp.Sub(s.now()).Seconds()),
 	}
 	if scope != "" {
 		resp["scope"] = scope
@@ -1347,7 +1347,7 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 			kept = o.keepScope
 		}
 		g := &refreshGrant{ClientID: c.ID, UserID: u.ID, Scope: kept, SID: sid, AuthTime: authTime, AMR: amr, JKT: bound, Lineage: lin, Org: o.org,
-			Grant: grantID, Exchange: o.exchange, Toolkit: o.toolkit, Issued: time.Now()}
+			Grant: grantID, Exchange: o.exchange, Toolkit: o.toolkit, Issued: s.now()}
 		if target != nil && target.ByAudience {
 			g.Audience = target.Client.ID
 		}
@@ -1438,7 +1438,7 @@ func (s *Server) verifyAccessToken(tok string) (map[string]any, error) {
 	if claims["iss"] != s.oidcIssuer {
 		return nil, fmt.Errorf("wrong issuer")
 	}
-	if err := jose.CheckTimes(claims, time.Now(), 30*time.Second); err != nil {
+	if err := jose.CheckTimes(claims, s.now(), 30*time.Second); err != nil {
 		return nil, err
 	}
 	return claims, nil

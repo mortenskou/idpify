@@ -339,7 +339,7 @@ func (s *Server) handleToolkitSignIn(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	now := time.Now()
+	now := s.now()
 	resp, terr := s.toolkitTokens(c, u, now, amr)
 	if terr != nil {
 		writeToolkitError(w, terr)
@@ -531,7 +531,7 @@ func (s *Server) handleToolkitLookup(w http.ResponseWriter, r *http.Request) {
 func (s *Server) toolkitIDTokenUser(tok string) (*store.User, *toolkitErr) {
 	_, claims, err := s.keys().set.Verify(tok)
 	if err == nil {
-		err = jose.CheckTimes(claims, time.Now(), 0)
+		err = jose.CheckTimes(claims, s.now(), 0)
 	}
 	if err != nil || claims["iss"] != s.oidcIssuer || claims["aud"] != s.cfg.Firebase().ProjectID {
 		return nil, toolkitFail("INVALID_ID_TOKEN", "")

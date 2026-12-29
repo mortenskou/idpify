@@ -321,7 +321,7 @@ func (s *Server) deleteTarget(id string) error {
 // decides whether the answer is a success (nil: any 2xx); a transport
 // error is always a failure and stops the run's further requests.
 func (r *scimRun) send(method, path string, q url.Values, body any, accept func(status int, body []byte) error) (int, []byte, bool) {
-	e := scimLogEntry{Time: time.Now().UTC(), Trigger: r.trigger, Method: method, Path: path}
+	e := scimLogEntry{Time: r.s.now().UTC(), Trigger: r.trigger, Method: method, Path: path}
 	if len(q) > 0 {
 		e.Path += "?" + q.Encode()
 	}

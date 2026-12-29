@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/mortenskou/idpify/internal/jose"
 	"github.com/mortenskou/idpify/internal/store"
@@ -36,7 +35,7 @@ func (s *Server) requestObjectParams(c *store.Client, tok string) (url.Values, s
 			return nil, fmt.Sprintf("request object: %s must be the client ID %s", name, c.ID)
 		}
 	}
-	now := time.Now()
+	now := s.realNow() // the app's clock, not the test clock
 	if exp, ok := claims["exp"]; ok {
 		if v, ok := jose.NumericClaim(claims, "exp"); !ok || now.Add(-jwtLeeway).Unix() >= v {
 			return nil, fmt.Sprintf("request object: it expired (exp %v)", exp)

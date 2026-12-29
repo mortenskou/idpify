@@ -64,7 +64,7 @@ func (s *Server) softwareStatement(in map[string]json.RawMessage) (string, error
 	if claims["iss"] != iss {
 		return "", invalidStatement("software_statement: iss changed")
 	}
-	now := s.now()
+	now := s.realNow() // the issuer's clock, not the test clock
 	if _, ok := claims["exp"]; ok {
 		if v, ok := jose.NumericClaim(claims, "exp"); !ok || now.Add(-jwtLeeway).Unix() >= v {
 			return "", invalidStatement("software_statement: it expired (exp)")

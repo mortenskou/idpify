@@ -16,7 +16,7 @@ var idRe = regexp.MustCompile(`^_[0-9a-f]{40}$`)
 
 func TestLogoutRequestRoundTrip(t *testing.T) {
 	before := time.Now()
-	n := BuildLogoutRequest("https://idp.test/metadata", "https://sp.test/slo?x=1&y=2", "a&b <alice>", NameIDPersistent, "_sess<1>")
+	n := BuildLogoutRequest("https://idp.test/metadata", "https://sp.test/slo?x=1&y=2", "a&b <alice>", NameIDPersistent, "_sess<1>", time.Now())
 	x := n.Canonical()
 	if !strings.HasPrefix(x, `<samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" Destination="https://sp.test/slo?x=1&amp;y=2" ID="_`) {
 		t.Fatalf("unexpected start: %.140s", x)
@@ -53,7 +53,7 @@ func TestLogoutRequestRoundTrip(t *testing.T) {
 	}
 
 	// Without a session index the element is omitted.
-	n = BuildLogoutRequest("idp", "https://sp.test/slo", "alice", NameIDEmail, "")
+	n = BuildLogoutRequest("idp", "https://sp.test/slo", "alice", NameIDEmail, "", time.Now())
 	if strings.Contains(n.Canonical(), "SessionIndex") || len(n.Children) != 2 {
 		t.Fatalf("unexpected SessionIndex: %s", n.Canonical())
 	}
@@ -61,7 +61,7 @@ func TestLogoutRequestRoundTrip(t *testing.T) {
 	if err != nil || len(r.SessionIndexes) != 0 || r.NameID.Value != "alice" {
 		t.Fatalf("no session index: %+v %v", r, err)
 	}
-	if m := BuildLogoutRequest("idp", "https://sp.test/slo", "alice", NameIDEmail, ""); m.Attr("ID") == n.Attr("ID") {
+	if m := BuildLogoutRequest("idp", "https://sp.test/slo", "alice", NameIDEmail, "", time.Now()); m.Attr("ID") == n.Attr("ID") {
 		t.Fatal("ID reused")
 	}
 }
@@ -135,7 +135,7 @@ func TestParseLogoutRequestErrors(t *testing.T) {
 }
 
 func TestLogoutResponseRoundTrip(t *testing.T) {
-	n := BuildLogoutResponse("https://idp.test/metadata", "https://sp.test/slo", "_req7", StatusSuccess, StatusPartialLogout)
+	n := BuildLogoutResponse("https://idp.test/metadata", "https://sp.test/slo", "_req7", StatusSuccess, StatusPartialLogout, time.Now())
 	x := n.Canonical()
 	if n.Attr("Version") != "2.0" || !idRe.MatchString(n.Attr("ID")) || n.Attr("Destination") != "https://sp.test/slo" || n.Attr("InResponseTo") != "_req7" {
 		t.Fatalf("attributes: %+v", n.Attrs)
@@ -161,7 +161,7 @@ func TestLogoutResponseRoundTrip(t *testing.T) {
 	}
 
 	// No second-level code and no InResponseTo.
-	n = BuildLogoutResponse("idp", "https://sp.test/slo", "", StatusResponder, "")
+	n = BuildLogoutResponse("idp", "https://sp.test/slo", "", StatusResponder, "", time.Now())
 	x = n.Canonical()
 	if strings.Contains(x, "InResponseTo") || strings.Count(x, "<samlp:StatusCode") != 1 {
 		t.Fatalf("optional content present: %s", x)
@@ -181,7 +181,7 @@ func TestLogoutResponseRoundTrip(t *testing.T) {
 }
 
 func TestParseLogoutResponseErrors(t *testing.T) {
-	good := BuildLogoutResponse("idp", "https://sp.test/slo", "_q", StatusSuccess, "").Canonical()
+	good := BuildLogoutResponse("idp", "https://sp.test/slo", "_q", StatusSuccess, "", time.Now()).Canonical()
 	cases := []struct{ name, xml, want string }{
 		{"not_xml", `garbage`, "invalid LogoutResponse"},
 		{"truncated", good[:len(good)-10], "invalid LogoutResponse"},
@@ -205,8 +205,8 @@ func TestParseLogoutResponseErrors(t *testing.T) {
 // and parsing the signed form gives the same values.
 func TestSignedLogoutMessages(t *testing.T) {
 	id := rsaID(t, 0)
-	req := BuildLogoutRequest("idp", "https://sp.test/slo", "alice", NameIDEmail, "_s1")
-	resp := BuildLogoutResponse("idp", "https://sp.test/slo", "_q", StatusSuccess, StatusPartialLogout)
+	req := BuildLogoutRequest("idp", "https://sp.test/slo", "alice", NameIDEmail, "_s1", time.Now())
+	resp := BuildLogoutResponse("idp", "https://sp.test/slo", "_q", StatusSuccess, StatusPartialLogout, time.Now())
 	for _, n := range []*Node{req, resp} {
 		if err := Sign(n, id.key, id.der); err != nil {
 			t.Fatal(err)
@@ -234,7 +234,7 @@ func TestSignedLogoutMessages(t *testing.T) {
 
 func TestRedirectURL(t *testing.T) {
 	id := rsaID(t, 0)
-	msg := BuildLogoutRequest("https://idp.test/metadata", "https://sp.test/slo", "alice@example.test", NameIDEmail, "_s1").Canonical()
+	msg := BuildLogoutRequest("https://idp.test/metadata", "https://sp.test/slo", "alice@example.test", NameIDEmail, "_s1", time.Now()).Canonical()
 	relay := "state with spaces & symbols=+/?"
 	for _, c := range []struct {
 		name, endpoint, param, relay, wantPrefix string
@@ -317,5 +317,16 @@ func TestRedirectURL(t *testing.T) {
 	}
 	if u, err := RedirectURL("https://sp.test/slo", "SAMLRequest", msg, "", brokenRSAKey(t)); err == nil || u != "" {
 		t.Fatalf("unusable key: %q %v", u, err)
+	}
+}
+
+func TestLogoutBuildersWriteTheGivenTime(t *testing.T) {
+	at := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	req := BuildLogoutRequest("idp", "https://sp.test/slo", "alice", NameIDEmail, "", at)
+	if req.Attr("IssueInstant") != "2030-01-02T03:04:05Z" || req.Attr("NotOnOrAfter") != "2030-01-02T03:09:05Z" {
+		t.Fatalf("request times %s %s", req.Attr("IssueInstant"), req.Attr("NotOnOrAfter"))
+	}
+	if resp := BuildLogoutResponse("idp", "https://sp.test/slo", "_q", StatusSuccess, "", at); resp.Attr("IssueInstant") != "2030-01-02T03:04:05Z" {
+		t.Fatalf("response time %s", resp.Attr("IssueInstant"))
 	}
 }

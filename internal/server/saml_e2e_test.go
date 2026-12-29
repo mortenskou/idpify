@@ -281,7 +281,7 @@ func TestSAMLPostBindingSignatures(t *testing.T) {
 
 	// Signed LogoutRequest over POST is verified too.
 	blk, _ := pem.Decode([]byte(spCert))
-	lr := saml.BuildLogoutRequest("http://sp.test/metadata", e.ts.URL+"/saml/slo", "alice@x.test", saml.NameIDEmail, "_none")
+	lr := saml.BuildLogoutRequest("http://sp.test/metadata", e.ts.URL+"/saml/slo", "alice@x.test", saml.NameIDEmail, "_none", time.Now())
 	saml.Sign(lr, spKey, blk.Bytes)
 	sp.SLOURL = "http://sp.test/slo"
 	e.srv.store.PutSP(sp, sp.EntityID, false)

@@ -75,7 +75,7 @@ func (s *Server) notifyLogout(sess *Session) (done, failed []string) {
 // jti, the session's user and sid (as in its ID tokens), and no nonce. The
 // client's logout_* fault breaks it on purpose; other faults don't apply.
 func (s *Server) logoutToken(keys *keySnapshot, c *store.Client, sess *Session) (string, error) {
-	now := time.Now()
+	now := s.now()
 	iss, aud, iat := s.oidcIssuer, c.ID, now
 	switch c.Fault {
 	case faultLogoutExpired:
