@@ -2843,3 +2843,21 @@ With the Keycloak profile, the admin overview's "Emulation profile" row SHALL re
 - **GIVEN** the Keycloak profile and a signed-in user who is not an administrator
 - **WHEN** they request `/admin`
 - **THEN** the response is 403 and does not name the profile
+
+### Requirement: Mutual TLS at provider paths
+The Keycloak realm's paths SHALL offer mTLS client authentication and certificate-bound tokens as the root paths do, and its discovery SHALL list them. At other providers' paths, certificate authentication MUST get 401 `invalid_client`, a client needing bound tokens MUST get 400 `invalid_request`, and discovery MUST NOT list the methods.
+
+#### Scenario: mTLS at the Keycloak realm
+- **GIVEN** the Keycloak profile, the server asking for client certificates, and client `svc` with `tls_client_auth` and `tls_client_certificate_bound_access_tokens`
+- **WHEN** `svc` asks the realm's token path for a client credentials token with its certificate
+- **THEN** the answer is 200 with an access token whose `cnf` `x5t#S256` is the certificate's thumbprint, and the realm's discovery lists `tls_client_auth`
+
+#### Scenario: Certificate missing at the Keycloak realm
+- **GIVEN** the Keycloak profile and client `svc` with `tls_client_certificate_bound_access_tokens` and a client secret
+- **WHEN** `svc` asks the realm's token path for a token with its secret and no certificate
+- **THEN** the answer is 400 `invalid_request` "Client Certification missing for MTLS HoK Token Binding"
+
+#### Scenario: mTLS refused at another provider's paths
+- **GIVEN** the Okta profile, the server asking for client certificates, and client `svc` with `tls_client_auth`
+- **WHEN** `svc` asks Okta's token path for a token with its certificate
+- **THEN** the answer is 401 `invalid_client`, and Okta's discovery lists neither mTLS method

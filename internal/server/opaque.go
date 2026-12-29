@@ -19,7 +19,9 @@ import (
 type opaqueGrant struct {
 	ClientID, UserID, Scope, SID, Org string
 	// JKT is the thumbprint of the DPoP key the token is bound to.
-	JKT              string
+	JKT string
+	// X5T is the x5t#S256 of the TLS client certificate it is bound to.
+	X5T              string
 	IssuedAt, Expiry time.Time
 	// Under opaqueAccess only: the token's aud and iss (each "" for none
 	// and the issuer), the sign-in's auth_time and amr, and the grant the
@@ -79,8 +81,8 @@ func (s *Server) opaqueClaims(tok string) (claims map[string]any, found bool, er
 	if g.SID != "" {
 		claims["sid"] = g.SID
 	}
-	if g.JKT != "" {
-		claims["cnf"] = map[string]any{"jkt": g.JKT}
+	if cnf := cnfOf(g.JKT, g.X5T); cnf != nil {
+		claims["cnf"] = cnf
 	}
 	if g.Act != nil {
 		claims["act"] = g.Act

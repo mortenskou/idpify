@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/subtle"
+	"crypto/x509"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -116,6 +117,9 @@ type Server struct {
 	// clockOffset is the test clock's move (nanoseconds), added by now
 	// (testclock.go).
 	clockOffset atomic.Int64
+	// clientCAs are the CAs of tls.client_ca, which tls_client_auth
+	// certificates chain to; nil without the setting.
+	clientCAs *x509.CertPool
 	// refreshKey keys a profile's refresh-token JWTs (Keycloak's HS512).
 	// Nothing verifies them: a grant is found by its token string. Made at
 	// start, never published.
@@ -219,6 +223,12 @@ type Session struct {
 
 // New builds the server from config, creating keys and seeding the store.
 func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
+	// The trusted client CAs are read first, so a wrong file stops the
+	// start before anything is written.
+	clientCAs, err := loadClientCAs(cfg.TLS.ClientCA)
+	if err != nil {
+		return nil, err
+	}
 	dataDir := cfg.DataDir
 	storePath := filepath.Join(dataDir, "store.json")
 	if cfg.InMemory {
@@ -287,6 +297,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 		s.samlIssuer = f(s)
 	}
 	s.sessions.clock, s.flows.clock, s.pending.clock, s.codes.clock, s.refresh.clock = s.now, s.now, s.now, s.now, s.now
+	s.clientCAs = clientCAs
 	s.refreshKey = make([]byte, 64)
 	if _, err := rand.Read(s.refreshKey); err != nil {
 		return nil, err

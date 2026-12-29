@@ -49,6 +49,7 @@ type testClient struct {
 	RequirePushedAuthorizationRequests    *bool            `json:"require_pushed_authorization_requests"`
 	DPoPBoundAccessTokens                 *bool            `json:"dpop_bound_access_tokens"`
 	DPoPNonce                             *bool            `json:"dpop_nonce"`
+	CertBoundTokens                       *bool            `json:"tls_client_certificate_bound_access_tokens"`
 	IDTokenAlg                            *string          `json:"id_token_signed_response_alg"`
 	AccessTokenAlg                        *string          `json:"access_token_signed_response_alg"`
 	AuthorizationAlg                      *string          `json:"authorization_signed_response_alg"`
@@ -93,6 +94,7 @@ func (t testClient) apply(c *store.Client) (mode, jwksText string) {
 	set(&c.RequireSignedRequestObject, t.RequireSignedRequestObject)
 	set(&c.RequirePushedAuthorizationRequests, t.RequirePushedAuthorizationRequests)
 	set(&c.DPoPBoundAccessTokens, t.DPoPBoundAccessTokens)
+	set(&c.CertBoundTokens, t.CertBoundTokens)
 	set(&c.DPoPNonce, t.DPoPNonce)
 	if t.IDTokenAlg != nil {
 		c.IDTokenAlg = normalizeAlg(*t.IDTokenAlg)

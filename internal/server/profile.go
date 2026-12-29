@@ -273,6 +273,10 @@ type profile struct {
 	// noDPoP: the provider has no DPoP. At the provider surface a proof
 	// is ignored (tokens stay Bearer) and discovery does not list it.
 	noDPoP bool
+	// mtls: the provider offers mutual TLS client authentication and
+	// certificate-bound tokens at its paths (RFC 8705). Without it the
+	// provider surface refuses them and discovery does not list them.
+	mtls bool
 	// rateLimitHeaders is the prefix of the provider's rate limit headers
 	// (Limit, Remaining, Reset), sent on every answer under a rate limit;
 	// "" sends none (ratelimit.go).
@@ -504,6 +508,7 @@ const (
 	refusalPKCEMissing   refusal = "pkce_missing"
 	refusalPassword      refusal = "password"
 	refusalRefresh       refusal = "refresh"
+	refusalCertMissing   refusal = "cert_missing"
 )
 
 // refuse writes a token endpoint refusal of kind: the profile's wording
@@ -655,6 +660,12 @@ func (s *Server) providerDiscovery(doc map[string]any) {
 	}
 	if p.noDPoP {
 		delete(doc, "dpop_signing_alg_values_supported")
+	}
+	if !p.mtls {
+		if m, ok := doc["token_endpoint_auth_methods_supported"].([]string); ok {
+			doc["token_endpoint_auth_methods_supported"] = slices.DeleteFunc(slices.Clone(m), config.IsMTLSMethod)
+		}
+		delete(doc, "tls_client_certificate_bound_access_tokens")
 	}
 	// No emulated provider offers JARM.
 	if m, ok := doc["response_modes_supported"].([]string); ok {

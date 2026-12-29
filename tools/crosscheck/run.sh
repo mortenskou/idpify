@@ -14,5 +14,6 @@ JWT_ALG_OUT="$OUT/jwt" go test -count=1 -run TestWriteAlgCrossCheck ./internal/j
 JWT_ALG_OUT="$OUT/jwt" go test -count=1 -run TestWriteServerAlgCrossCheck ./internal/server >/dev/null
 JWT_ALG_OUT="$OUT/jwt" go test -count=1 -run 'TestEncryptedIDTokenEveryEnc|TestSignedUserinfo$|TestEncryptionFaults' ./internal/server >/dev/null
 JWT_ALG_OUT="$OUT/jwt" go test -count=1 -run TestKeycloakCrossCheckArtifacts ./internal/server >/dev/null
+JWT_ALG_OUT="$OUT/jwt" go test -count=1 -run TestMTLSCrossCheckArtifacts ./internal/server >/dev/null
 QR_OUT="$OUT/qr" go test -count=1 -run TestWriteSamples ./internal/qr >/dev/null
 python3 -I "$(dirname "$0")/crosscheck.py" "$OUT"

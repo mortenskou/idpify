@@ -35,6 +35,7 @@ An emulation profile makes IdPify present the protocol surface of a hosted ident
 | `firebase` | nothing: Firebase has no OAuth server of its own, so IdPify's flows issue its tokens | nothing | as at `/token` |
 | `keycloak` | on-behalf-of and any other grant Keycloak lacks: 400 `unsupported_grant_type` `Unsupported grant_type` | the `jwt-bearer` grant type | as at `/token` |
 
+- **Mutual TLS:** only the Keycloak realm's paths offer [mutual TLS](oidc.md#mutual-tls) client authentication and certificate-bound tokens. The other providers' paths refuse a `tls_client_auth` or `self_signed_tls_client_auth` client with 401 `invalid_client` and a client with `tls_client_certificate_bound_access_tokens` with 400 `invalid_request`, and their discovery lists neither (Entra, Cognito, Google and Firebase have no mTLS; Okta and Auth0 offer it at a separate host IdPify does not emulate).
 - **Upgrading:** earlier versions accepted every grant at a profile's token path and listed every feature in its discovery. A test that used a grant from the table there now gets the provider's error: send it to `/token` instead, or, under the Google profile, where `/token` is Google's, get its tokens from `/test/token`.
 - **One profile per server.** A server has one OIDC issuer, and the profile decides it. To test an app that signs in through two providers, run two instances, each with its own small config file:
 

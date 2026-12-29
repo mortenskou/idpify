@@ -276,7 +276,7 @@ func (s *Server) cibaTokenGrant(w http.ResponseWriter, client *store.Client, aut
 			return
 		}
 		// No nonce: CIBA ID tokens in poll and ping mode have none.
-		s.issueTokens(w, client, u, req.Scope, "", req.SID, req.AuthTime, req.AMR, tokenOpts{refresh: true, jkt: base.jkt, provider: base.provider})
+		s.issueTokens(w, client, u, req.Scope, "", req.SID, req.AuthTime, req.AMR, tokenOpts{refresh: true, jkt: base.jkt, x5t: base.x5t, provider: base.provider})
 	default:
 		tokenError(w, oauthError{400, "invalid_grant", "auth_req_id is invalid, already used or belongs to another client"})
 	}

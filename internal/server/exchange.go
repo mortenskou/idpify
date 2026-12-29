@@ -127,7 +127,7 @@ const (
 // makes the new token's act claim, nesting the subject token's; without
 // one the subject token's act is kept. At the provider surface (prov)
 // actor tokens and resource stay refused.
-func (s *Server) exchangeGrant(w http.ResponseWriter, client *store.Client, f url.Values, jkt string, prov bool) {
+func (s *Server) exchangeGrant(w http.ResponseWriter, client *store.Client, f url.Values, jkt, x5t string, prov bool) {
 	if !client.TokenExchange || client.Public {
 		tokenError(w, oauthError{400, "unauthorized_client", "this client may not exchange tokens; an administrator can allow it (token_exchange) for a confidential client"})
 		return
@@ -252,7 +252,7 @@ func (s *Server) exchangeGrant(w http.ResponseWriter, client *store.Client, f ur
 			}
 		}
 	}
-	resp, oerr := s.buildTokens(client, u, scope, "", sid, authTime, amr, tokenOpts{jkt: jkt, refresh: !rfc8693, exchange: !rfc8693, act: act})
+	resp, oerr := s.buildTokens(client, u, scope, "", sid, authTime, amr, tokenOpts{jkt: jkt, x5t: x5t, refresh: !rfc8693, exchange: !rfc8693, act: act})
 	if oerr != nil {
 		tokenError(w, *oerr)
 		return

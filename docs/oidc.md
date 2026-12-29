@@ -295,6 +295,31 @@ curl -s http://localhost:8080/userinfo -H "Authorization: DPoP <access token>" \
 
 Discovery lists `dpop_signing_alg_values_supported` (`["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA"]`) at the root and in the Okta and Auth0 profiles' discovery; Entra's, Cognito's and Google's leave it out.
 
+## Mutual TLS
+
+Mutual TLS (RFC 8705) lets a client authenticate with the TLS client certificate it presents on the connection, and binds access tokens to that certificate. It needs https and `tls.client_certificates` (see [Configuration](configuration.md)): IdPify then asks every connection for a certificate on the same port, never requires one, and checks it only for the clients that use it, so browsers and other clients see no change.
+
+```json
+"tls": {"self_signed": true, "client_certificates": true, "client_ca": "/etc/idpify/client-ca.pem"},
+"clients": [
+  {"client_id": "svc", "redirect_uris": ["https://svc.example/cb"], "token_endpoint_auth_method": "tls_client_auth",
+   "tls_client_auth_subject_dn": "CN=svc,O=Example", "tls_client_certificate_bound_access_tokens": true}
+]
+```
+
+- **`tls_client_auth`:** a certificate issued by a CA in `tls.client_ca` (a PEM file of CA certificates; without it the method is refused at start). The chain is built from the presented certificates to those CAs only, the certificate must allow client authentication (or not restrict its use), and its validity is checked on IdPify's clock, so the [test clock](test-api.md#test-clock) can expire it. The client names what the certificate must hold with exactly one of `tls_client_auth_subject_dn` (the subject in RFC 4514 form, such as `CN=svc,O=Example`; attribute names in any case, spaces around `,` and `=` ignored, values compared exactly, the order as written in RFC 4514, which lists the most specific part first), `tls_client_auth_san_dns` (in any case), `tls_client_auth_san_uri`, `tls_client_auth_san_ip` (IPv4 or IPv6, in any form) or `tls_client_auth_san_email`.
+- **`self_signed_tls_client_auth`:** the certificate must be exactly the first certificate of the `x5c` of one of the client's keys (`jwks` or `jwks_uri`); no CA is involved, and expiry is not checked, as RFC 8705 leaves that to the registration. A key's `x5c` must hold that key's public key, or the key set is refused.
+- **Refusals:** both methods have no client secret; a request that also sends one, presents no certificate, or presents one that fails a check is 401 `invalid_client`, with an `error_description` naming the reason (expired, not from a trusted CA, another subject, not a registered certificate). Every endpoint that authenticates clients takes both methods: the token endpoint, introspection, revocation, PAR, device authorization and CIBA.
+- **Bound tokens:** `tls_client_certificate_bound_access_tokens` makes every token request of the client need a certificate (any client, whatever its authentication method; 400 `invalid_request` without one), and binds its access tokens to it: they carry `cnf: {"x5t#S256": "<thumbprint>"}`, the base64url SHA-256 of the certificate's DER bytes, at every grant. `token_type` stays `Bearer`. A public client's refresh token is bound too: it works only over a connection with the same certificate, and another certificate or none is `invalid_grant` and uses it up, as with [DPoP](#dpop). Response types that return an access token from the authorization endpoint are refused with `invalid_request`, as those tokens can't be bound. Opaque access tokens (under the [Auth0 profile](profiles.md#replacing-auth0)) keep the binding, which introspection shows as `cnf`.
+- **Userinfo:** a bound token works only over a connection that presents the bound certificate; anything else is 401 `invalid_token`. Your API checks the same: the thumbprint of the certificate on its connection must equal `cnf.x5t#S256`.
+- **Faults:** for a bound token, `mtls_wrong_x5t` gives an access token whose `cnf.x5t#S256` names another certificate (43 characters, one changed), and `mtls_no_cnf` one with no `cnf` at all. An API that receives either must refuse it. Without a bound token these faults change nothing.
+- **Test API:** [`/test/token`](test-api.md) with `x5t_s256` (a thumbprint) returns a token bound to that certificate.
+- **Registration and the admin form:** [dynamic registration](#dynamic-client-registration) takes both methods and the RFC 8705 members, and the admin client form offers them as client types, with the certificate subject and "Certificate-bound access tokens", when client certificates are on.
+- **At a provider's paths:** only the [Keycloak profile](profiles.md#replacing-keycloak) offers mTLS at its realm paths, as Keycloak does. The other profiles' paths refuse an mTLS client (401 `invalid_client`) and a bound-token client (400 `invalid_request`), and their discovery lists neither; IdPify's root paths keep both under every profile.
+- **Behind a proxy:** IdPify reads the certificate from its own TLS connection. A proxy that ends TLS in front of it hides the certificate, so mTLS needs IdPify to serve https itself.
+
+Discovery lists `tls_client_auth` (only with `tls.client_ca`) and `self_signed_tls_client_auth` in `token_endpoint_auth_methods_supported`, and `tls_client_certificate_bound_access_tokens: true`, only when client certificates are on. The endpoints are the same as without mTLS, so there are no `mtls_endpoint_aliases`.
+
 ## Browser apps (CORS)
 
 Single-page apps on another origin (MSAL.js, oidc-client-ts, auth0-spa-js, Okta Auth JS and the like) call some endpoints with `fetch()`. IdPify answers their CORS requests, for every client and with nothing to turn on:

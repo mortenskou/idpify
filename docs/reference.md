@@ -30,6 +30,7 @@ Everything IdPify does at a glance, its endpoints, and the specifications it imp
 - [Device flow](oidc.md#device-flow) (RFC 8628) for command-line tools and devices, when enabled
 - [CIBA](oidc.md#ciba) (Client-Initiated Backchannel Authentication) in poll and ping mode, approved on the user's account page or through the test API, when enabled
 - [DPoP](oidc.md#dpop) (RFC 9449): access tokens, and public clients' refresh tokens, bound to a key the client holds, at every grant and at userinfo, with optional server nonces
+- [Mutual TLS](oidc.md#mutual-tls) (RFC 8705): `tls_client_auth` and `self_signed_tls_client_auth` client authentication, and access tokens (and public clients' refresh tokens) bound to the client's certificate
 - [APIs and token exchange](oidc.md#apis-and-token-exchange): access tokens for another client acting as an API (`api://…` scopes, `.default`, `resource` indicators), and RFC 8693 token exchange (with actor tokens) and Entra's on-behalf-of for clients that are allowed
 - `userinfo`, `introspect`, `revoke`, RP-initiated logout (`end_session_endpoint`)
 - [CORS](oidc.md#browser-apps-cors) for single-page apps on another origin: the token endpoint, userinfo, revocation, introspection, PAR, device authorization, discovery and the key set, checked per client
@@ -137,6 +138,7 @@ IdPify implements these specifications, or the parts listed. It is not certified
 - [JARM](https://openid.net/specs/oauth-v2-jarm.html): JWT Secured Authorization Response Mode for OAuth 2.0
 - [RFC 9449](https://rfc.dk/rfc9449): DPoP, sender-constrained access and refresh tokens
 - [RFC 7638](https://rfc.dk/rfc7638): JWK thumbprints, for DPoP key binding (`cnf.jkt`, `dpop_jkt`)
+- [RFC 8705](https://rfc.dk/rfc8705): OAuth 2.0 mutual-TLS client authentication and certificate-bound access tokens
 - [RFC 9207](https://rfc.dk/rfc9207): The `iss` authorization response parameter
 - [RFC 8176](https://rfc.dk/rfc8176): Authentication method reference values (`amr`: `pwd`, `otp`, `hwk`, `user`, `mfa`)
 - [RFC 4226](https://rfc.dk/rfc4226): HOTP, the basis of TOTP

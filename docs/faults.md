@@ -26,6 +26,7 @@ Every fault IdPify can inject, what your app must do about each, and a CI sketch
 | `missing_nonce`, `wrong_nonce` | An ID token without `nonce`, or with `wrong-<nonce>` | Compare `nonce` with the one you sent. |
 | `wrong_hash` | `at_hash` and `c_hash` that don't match | Check them when they are present. |
 | `dpop_wrong_jkt`, `dpop_no_cnf` | With a DPoP proof only: an access token bound to another key, or not bound at all | In the API, match the proof's key against `cnf.jkt`, and refuse a `DPoP` token without `cnf`. |
+| `mtls_wrong_x5t`, `mtls_no_cnf` | For [certificate-bound](oidc.md#mutual-tls) tokens only: an access token bound to another certificate, or not bound at all | In the API, match the thumbprint of the connection's client certificate against `cnf.x5t#S256`, and refuse an unbound token from a client that should have bound ones. |
 
 The algorithm faults are described in detail under [Algorithm faults](signing-keys.md#algorithm-faults).
 

@@ -42,6 +42,9 @@ func (s *Server) authenticateClient(r *http.Request) (*store.Client, *oauthError
 		e := errUnknownClient
 		return nil, &e
 	}
+	if config.IsMTLSMethod(c.AuthMethod) {
+		return s.authenticateCertificate(r, c, basic || r.PostForm.Has("client_secret"))
+	}
 	switch c.AuthMethod {
 	case config.AuthPrivateKeyJWT:
 		return nil, &oauthError{401, "invalid_client", "this client authenticates with a signed client_assertion (private_key_jwt), not a secret"}

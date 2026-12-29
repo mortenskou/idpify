@@ -88,6 +88,13 @@ type Passkey struct {
 	LastUsed     time.Time `json:"last_used"`
 }
 
+// TLSSubject is a tls_client_auth client's registered certificate
+// subject: Kind is subject_dn, san_dns, san_uri, san_ip or san_email.
+type TLSSubject struct {
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+}
+
 type Client struct {
 	ID                     string   `json:"client_id"`
 	Secret                 string   `json:"client_secret,omitempty"`
@@ -144,6 +151,11 @@ type Client struct {
 	// DPoPNonce makes proofs carry a nonce the server issued.
 	DPoPBoundAccessTokens bool `json:"dpop_bound_access_tokens,omitempty"`
 	DPoPNonce             bool `json:"dpop_nonce,omitempty"`
+	// TLSSubject is what a tls_client_auth client's certificate must
+	// match; CertBoundTokens binds its access tokens to the certificate
+	// (RFC 8705).
+	TLSSubject      *TLSSubject `json:"tls_client_auth_subject,omitempty"`
+	CertBoundTokens bool        `json:"tls_client_certificate_bound_access_tokens,omitempty"`
 	// IDTokenAlg signs the client's ID tokens and logout tokens,
 	// AccessTokenAlg the access tokens addressed to it; empty is RS256.
 	IDTokenAlg     string `json:"id_token_signed_response_alg,omitempty"`
