@@ -2,6 +2,7 @@
 
 The OpenID Connect and OAuth 2.0 features that have settings or rules worth knowing, from refresh tokens to logout.
 
+- [Redirect URIs](#redirect-uris)
 - [Refresh tokens](#refresh-tokens)
 - [Consent](#consent)
 - [Implicit and hybrid flows](#implicit-and-hybrid-flows)
@@ -21,6 +22,16 @@ The OpenID Connect and OAuth 2.0 features that have settings or rules worth know
 - [Front-channel logout](#front-channel-logout)
 
 The basics (discovery, the code flow with PKCE, userinfo, logout) need no setup and are listed under [Features](reference.md#features). These sections cover the parts with settings or rules worth knowing.
+
+## Redirect URIs
+
+A client's `redirect_uris` are compared exactly as registered, with one exception for native and command-line apps, which listen on a port the operating system picks (RFC 8252 section 7.3):
+
+- **Loopback IP addresses, any port:** a registered `http` redirect URI on `127.0.0.1` or `[::1]` also matches the same URI with any other port, or none. Register `http://127.0.0.1/callback` and ask with `redirect_uri=http://127.0.0.1:53817/callback`. The answer goes to the URI as requested, and the token request must send that same `redirect_uri`, port included.
+- **Everything else stays exact:** scheme, host, path and query must match as registered, and a URI with user information or a fragment never matches. `localhost` is not relaxed: register its port, or use `127.0.0.1` (RFC 8252 section 8.3 recommends the IP address).
+- **At a provider's paths** the provider's own rule applies instead: see [Emulation profiles](profiles.md#loopback-redirect-uris).
+
+Post-logout redirect URIs and the origins used for [CORS](#browser-apps-cors) are always compared exactly.
 
 ## Refresh tokens
 

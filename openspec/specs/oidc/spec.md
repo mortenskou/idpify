@@ -76,7 +76,7 @@ The metadata SHALL list in `scopes_supported` exactly the scopes with a meaning 
 - **THEN** `scopes_supported` is exactly `["openid","profile","email","groups","offline_access"]` in both, without API scopes or any other value
 
 ### Requirement: Client and redirect URI are checked before anything is sent back
-The system MUST identify the client and its redirect URI before answering through that URI. A request naming an unknown client, or a redirect URI that is not registered for the client exactly as given, MUST get a 400 error page and MUST NOT be redirected. The redirect URI MAY be omitted when the client has exactly one registered.
+The system MUST identify the client and its redirect URI before answering through that URI. A request naming an unknown client, or a redirect URI that is not registered for the client exactly as given (apart from the port of a loopback redirect URI), MUST get a 400 error page and MUST NOT be redirected. The redirect URI MAY be omitted when the client has exactly one registered.
 
 #### Scenario: Unknown client
 - **WHEN** a browser requests `/authorize` with a `client_id` that is not registered
@@ -244,7 +244,7 @@ The system SHALL keep an authorization request that is waiting for sign-in for 1
 - **THEN** the response is 400 saying the login request expired
 
 ### Requirement: A stored request answers only a registered redirect URI
-The system MUST NOT send an answer of a stored authorization request (a code, tokens or an error) to its redirect URI unless, when the answer is sent, the client still exists and that URI is still registered for it. Otherwise the browser SHALL get a 400 page saying the redirect URI is no longer registered.
+The system MUST NOT send an answer of a stored authorization request (a code, tokens or an error) to its redirect URI unless, when the answer is sent, the client still exists and that URI is still registered for it, under the same matching rule as the request (a loopback port that matched still matches while its registered URI stays). Otherwise the browser SHALL get a 400 page saying the redirect URI is no longer registered.
 
 #### Scenario: Redirect URI removed while the request waited
 - **GIVEN** an authorization request of `web` with `redirect_uri=http://app.test/cb`, waiting for sign-in
@@ -260,6 +260,11 @@ The system MUST NOT send an answer of a stored authorization request (a code, to
 - **GIVEN** an authorization request of `web` waiting for sign-in, after another redirect URI was added to `web`
 - **WHEN** `alice` signs in
 - **THEN** the browser is redirected to `http://app.test/cb` with a `code`
+
+#### Scenario: Loopback redirect URI removed while the request waited
+- **GIVEN** an authorization request of `cli` with `redirect_uri=http://127.0.0.1:53817/callback`, waiting for sign-in, matched by the registered `http://127.0.0.1/callback`
+- **WHEN** `http://127.0.0.1/callback` is removed from `cli`'s redirect URIs and `alice` then signs in
+- **THEN** the response is 400 saying the redirect URI is no longer registered, and no code is stored for `cli`
 
 ### Requirement: Clients authenticate at the token endpoint
 A confidential client SHALL authenticate with its secret, by HTTP Basic (identifier and secret form-urlencoded) or by `client_id` and `client_secret` in the body. A public client SHALL be identified by `client_id` alone and MUST NOT send a secret. A failed authentication MUST get 401 `invalid_client` with a `WWW-Authenticate: Basic` header.
@@ -1634,3 +1639,26 @@ A `resource` that is not an absolute URI, has a fragment, names no client with A
 - **GIVEN** the Okta profile and `api-a` allowed to exchange
 - **WHEN** `api-a` exchanges a valid token at Okta's token path with `resource=api://api-b`, and uses the client credentials grant there with `scope=api://api-b/read` and `resource=api://nothing`
 - **THEN** the first answer is 400 `invalid_target` and the second 200
+
+### Requirement: Loopback redirect URIs accept any port
+As RFC 8252 section 7.3 requires, at IdPify's own paths a registered `http` redirect URI whose host is `127.0.0.1` or `[::1]` SHALL match a requested one that differs only in its port, any port or none. Scheme, host, path and query MUST match exactly, and a URI with user information or a fragment MUST NOT match. The answer SHALL go to the URI as requested. `localhost` SHALL keep exact matching.
+
+#### Scenario: Loopback redirect URI with another port
+- **GIVEN** a client `cli` registered with the redirect URIs `http://127.0.0.1/callback` and `http://[::1]:8080/callback`
+- **WHEN** `alice` signs in through `/authorize` with `redirect_uri=http://127.0.0.1:53817/callback`, and again with `redirect_uri=http://[::1]:61000/callback`
+- **THEN** each time the browser is redirected to the requested URI, port included, with a `code`, and the code is redeemed at the token endpoint with that same `redirect_uri`
+
+#### Scenario: Loopback redirect URI differing in more than the port
+- **GIVEN** the client `cli` registered with `http://127.0.0.1/callback`
+- **WHEN** a browser requests `/authorize` with a `redirect_uri` of `http://127.0.0.1:53817/other`, `http://127.0.0.1:53817/callback?x=1`, `https://127.0.0.1:53817/callback`, `http://127.0.0.2:53817/callback`, `http://localhost:53817/callback`, `http://evil@127.0.0.1:53817/callback` or `http://127.0.0.1:53817/callback#f`
+- **THEN** each response is 400 with an "Invalid redirect_uri" page and no `Location` header
+
+#### Scenario: Localhost redirect URI needs its port
+- **GIVEN** a client registered with `http://localhost:8080/callback`
+- **WHEN** a browser requests `/authorize` with `redirect_uri=http://localhost:9090/callback`
+- **THEN** the response is 400 with an "Invalid redirect_uri" page
+
+#### Scenario: Token request with another loopback port
+- **GIVEN** a code issued to `cli` for `redirect_uri=http://127.0.0.1:53817/callback`
+- **WHEN** the code is redeemed with `redirect_uri=http://127.0.0.1:53818/callback`
+- **THEN** the response is 400 `invalid_grant`

@@ -2,6 +2,7 @@
 
 How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In or Firebase Authentication against IdPify.
 
+- [Loopback redirect URIs](#loopback-redirect-uris)
 - [Account picker (Entra and Google)](#account-picker-entra-and-google)
 - [Replacing Entra ID](#replacing-entra-id)
 - [Replacing Amazon Cognito](#replacing-amazon-cognito)
@@ -48,6 +49,18 @@ services:
 - **Switching per pipeline job:** `profile` is a plain string, so one file can serve every provider a pipeline tests: `"profile": "${IDPIFY_PROFILE:-none}"`, with each profile's settings filled in, and `IDPIFY_PROFILE=entra` in the job that needs it.
 - **Seeing it:** the admin overview shows the profile in its Instance card, and the startup log line has `profile=<name>`.
 - **Revoking all of a user's sessions** (the admin page's **Revoke all sessions**, the account page's **Sign out everywhere**, [`POST /test/users/{username}/revoke-sessions`](test-api.md)) does the same under every profile: every session of the user ends, every refresh token issued to the user is revoked for good (also after the user is disabled and enabled again, and after a restart with persisted sessions), and the user's opaque access tokens are removed. That is what Entra's "Revoke sessions", Okta's "Clear user sessions" with `oauthTokens=true`, Auth0's deletion of a user's sessions and refresh tokens, Google's sign-out with the deletion of the user's tokens, Cognito's `AdminUserGlobalSignOut` and Firebase's `revokeRefreshTokens` do in their strongest form. A refresh then gets `AADSTS50173` at the Entra token paths and `TOKEN_EXPIRED` at the Firebase Secure Token path. Deliberate differences, so that one action signs a user out everywhere: under the Cognito profile the browser session ends too (`AdminUserGlobalSignOut` leaves the managed-login cookie; use `/logout` for that), and under the Auth0 profile opaque access tokens are removed, which Auth0 does not document. JWT access tokens and ID tokens stay valid until they expire under every profile, also under Okta and Cognito, whose own endpoints would refuse a revoked access token.
+
+## Loopback redirect URIs
+
+At IdPify's own paths a registered `http` redirect URI on `127.0.0.1` or `[::1]` matches the same URI with any port, as RFC 8252 requires ([Redirect URIs](oidc.md#redirect-uris)). At a provider's authorization paths the provider's rule applies instead, so a desktop or command-line app meets the same answer as in production:
+
+| Profile | A redirect URI with another port |
+|---|---|
+| `entra` | matches for `http://localhost`, `http://127.0.0.1` and `http://[::1]`, as Entra ignores the port of loopback redirect URIs |
+| `google` | matches for `http://127.0.0.1` and `http://[::1]`, as for Google's desktop clients |
+| `okta`, `auth0`, `cognito` | is refused: register the port the app uses. Under the Auth0 profile this applies at `/authorize`, which is Auth0's path |
+
+Scheme, host, path and query always match exactly. Under every profile but Auth0, IdPify's own `/authorize` keeps the RFC 8252 rule.
 
 ## Account picker (Entra and Google)
 

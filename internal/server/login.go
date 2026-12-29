@@ -76,7 +76,10 @@ type Pending struct {
 	JARM bool
 	// Provider says the request came to an emulated provider's path: its
 	// ID tokens are not encrypted (tokenOpts.provider).
-	Provider  bool
+	Provider bool
+	// Loopback is the redirect URI rule of the path the request came in
+	// at, used again before the answer is sent (redirectRegistered).
+	Loopback  loopbackRule
 	MaxAge    int
 	HasMaxAge bool
 	// DPoPJKT binds the code to a DPoP key (dpop_jkt): the thumbprint of

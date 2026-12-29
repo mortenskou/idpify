@@ -19,6 +19,8 @@ import (
 var cognitoProfile = profile{
 	name:  config.ProfileCognito,
 	label: "Amazon Cognito",
+	// Cognito wants the registered port of a loopback redirect URI.
+	loopback: loopbackExact,
 	issuer: func(cfg *config.Config) string {
 		return cfg.Issuer + "/" + cfg.CognitoPoolID()
 	},

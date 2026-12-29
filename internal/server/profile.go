@@ -22,6 +22,12 @@ import (
 type profile struct {
 	name  string // the emulate.profile value
 	label string // the provider's name on the admin overview
+	// loopback is how a loopback redirect URI's port may differ at the
+	// provider's authorization paths (loopbackFor); the zero value is
+	// RFC 8252's rule. loopbackAtAuthorize applies it at /authorize too,
+	// for a provider whose authorization path that is.
+	loopback            loopbackRule
+	loopbackAtAuthorize bool
 	// issuer returns the OIDC issuer; nil or "" means cfg.Issuer.
 	issuer func(cfg *config.Config) string
 	// routes are the profile's endpoints: literal ServeMux patterns,

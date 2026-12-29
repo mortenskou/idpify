@@ -2457,3 +2457,31 @@ A sign-up MUST be refused, creating nothing, with `ADMIN_ONLY_OPERATION` when `s
 - **GIVEN** the Firebase profile with toolkit client `web`, whose MFA policy is `required`, and `sign_up` on
 - **WHEN** a valid sign-up is posted
 - **THEN** the response is 400 with `error.message` starting with `OPERATION_NOT_ALLOWED` and no user is created
+
+### Requirement: Loopback redirect ports follow the provider
+At an emulation profile's authorization paths a redirect URI SHALL match by the provider's rule: Entra ignores the port of an `http` redirect URI on `localhost`, `127.0.0.1` or `[::1]`; Google follows RFC 8252 as IdPify's own paths do; Okta, Auth0 (whose path is `/authorize`) and Cognito MUST get the registered port. Scheme, host, path and query MUST always match exactly. IdPify's own `/authorize` keeps its rule under every other profile.
+
+#### Scenario: Entra ignores the localhost port
+- **GIVEN** the Entra profile and a client registered with `http://localhost/callback`
+- **WHEN** a browser requests the tenant's `/oauth2/v2.0/authorize` with `redirect_uri=http://localhost:53817/callback` and `alice` signs in
+- **THEN** the browser is redirected to `http://localhost:53817/callback` with a `code`
+
+#### Scenario: Entra keeps the rest of a localhost URI exact
+- **GIVEN** the Entra profile and a client registered with `http://localhost/callback`
+- **WHEN** a browser requests the tenant's `/oauth2/v2.0/authorize` with `redirect_uri=http://localhost:53817/other`
+- **THEN** the response is 400 with an "Invalid redirect_uri" page
+
+#### Scenario: Google accepts any loopback port
+- **GIVEN** the Google profile and a client registered with `http://127.0.0.1/callback`
+- **WHEN** a browser requests Google's authorization path with `redirect_uri=http://127.0.0.1:53817/callback` and `alice` signs in
+- **THEN** the browser is redirected to `http://127.0.0.1:53817/callback` with a `code`
+
+#### Scenario: Okta, Auth0 and Cognito need the registered port
+- **GIVEN** in turn the Okta, Auth0 and Cognito profiles, each with a client registered with `http://127.0.0.1:8080/callback`
+- **WHEN** a browser requests the provider's authorization path with `redirect_uri=http://127.0.0.1:53817/callback`
+- **THEN** each response is 400 with an "Invalid redirect_uri" page, and the same request with `redirect_uri=http://127.0.0.1:8080/callback` proceeds to sign-in
+
+#### Scenario: IdPify's own path keeps its rule under an exact-port profile
+- **GIVEN** the Okta profile and a client registered with `http://127.0.0.1/callback`
+- **WHEN** a browser requests IdPify's own `/authorize` with `redirect_uri=http://127.0.0.1:53817/callback`
+- **THEN** the request proceeds to sign-in

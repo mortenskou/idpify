@@ -21,6 +21,8 @@ import (
 var oktaProfile = profile{
 	name:  config.ProfileOkta,
 	label: "Okta",
+	// Okta wants the registered port of a loopback redirect URI.
+	loopback: loopbackExact,
 	// Okta's rate limit headers and its E0000047 error.
 	rateLimitHeaders: "X-Rate-Limit-",
 	rateLimitBody:    oktaRateLimitBody,
