@@ -156,12 +156,12 @@ func TestRFC8693Malformed(t *testing.T) {
 	e := exchangeEnv(t)
 	tok := e.subjectToken()
 	for name, form := range map[string]url.Values{
-		"no subject_token":        rfc8693(tok, "subject_token", ""),
-		"no subject_token_type":   rfc8693(tok, "subject_token_type", ""),
-		"ID token type":           rfc8693(tok, "subject_token_type", "urn:ietf:params:oauth:token-type:id_token"),
-		"actor_token":             rfc8693(tok, "actor_token", tok, "actor_token_type", accessTokenType),
-		"actor_token_type":        rfc8693(tok, "actor_token_type", accessTokenType),
-		"refresh token requested": rfc8693(tok, "requested_token_type", "urn:ietf:params:oauth:token-type:refresh_token"),
+		"no subject_token":         rfc8693(tok, "subject_token", ""),
+		"no subject_token_type":    rfc8693(tok, "subject_token_type", ""),
+		"ID token type":            rfc8693(tok, "subject_token_type", "urn:ietf:params:oauth:token-type:id_token"),
+		"actor_token without type": rfc8693(tok, "actor_token", tok),
+		"actor_token_type":         rfc8693(tok, "actor_token_type", accessTokenType),
+		"refresh token requested":  rfc8693(tok, "requested_token_type", "urn:ietf:params:oauth:token-type:refresh_token"),
 	} {
 		st, out := e.exchange(form)
 		wantOAuthError(t, name, st, out, 400, "invalid_request")
@@ -179,7 +179,8 @@ func TestRFC8693WrongTarget(t *testing.T) {
 		"other audience":     rfc8693(tok, "audience", "api-c"),
 		"audience no API":    rfc8693(tok, "scope", "", "audience", "other"),
 		"audience no client": rfc8693(tok, "scope", "", "audience", "nobody"),
-		"resource":           rfc8693(tok, "resource", "https://api-b.test/"),
+		"resource of no API": rfc8693(tok, "resource", "https://api-b.test/"),
+		"other resource":     rfc8693(tok, "resource", "api://api-c"),
 	} {
 		st, out := e.exchange(form)
 		wantOAuthError(t, name, st, out, 400, "invalid_target")

@@ -1250,7 +1250,7 @@ A client SHALL be allowed to exchange tokens only when `token_exchange` is set f
 - **THEN** loading fails naming `token_exchange`, the form answers 400, and nothing is saved
 
 ### Requirement: RFC 8693 token exchange
-An allowed client SHALL exchange with `grant_type` `urn:ietf:params:oauth:grant-type:token-exchange`, a `subject_token` of type `urn:ietf:params:oauth:token-type:access_token`, and `scope` and/or `audience` naming the target API. The answer SHALL carry `access_token`, `issued_token_type` (access token), `token_type` `Bearer`, `expires_in` and `scope`. A missing or other token type or an `actor_token` MUST give `invalid_request`; an `audience` or `resource` not matching the API, `invalid_target`.
+An allowed client SHALL exchange with `grant_type` `urn:ietf:params:oauth:grant-type:token-exchange`, a `subject_token` of the access token type, and `scope`, `audience` and/or `resource` naming the target API. The answer SHALL carry `access_token`, `issued_token_type`, `token_type` `Bearer`, `expires_in` and `scope`. A missing or other subject token type, or an `actor_token` without its type, MUST give `invalid_request`; an `audience` or `resource` not matching the API, `invalid_target`.
 
 #### Scenario: Exchange
 - **GIVEN** `api-a` allowed to exchange, `api-b` exposing `read`, and an access token for `alice` with `aud` `api-a`
@@ -1262,12 +1262,17 @@ An allowed client SHALL exchange with `grant_type` `urn:ietf:params:oauth:grant-
 - **WHEN** `api-a` exchanges it with `audience=api-b` and no `scope`
 - **THEN** the access token has `aud` `api-b` and `scope` `read`
 
+#### Scenario: Resource only
+- **GIVEN** the same clients and token
+- **WHEN** `api-a` exchanges it with `resource=api://api-b` and no `scope`
+- **THEN** the access token has `aud` `api-b` and `scope` `read`
+
 #### Scenario: Malformed exchange
-- **WHEN** `api-a` sends the exchange without `subject_token`, with `subject_token_type` `urn:ietf:params:oauth:token-type:id_token`, or with an `actor_token`
+- **WHEN** `api-a` sends the exchange without `subject_token`, with `subject_token_type` `urn:ietf:params:oauth:token-type:id_token`, or with an `actor_token` without `actor_token_type`
 - **THEN** each response is 400 `invalid_request`
 
 #### Scenario: Wrong target
-- **WHEN** `api-a` sends `scope=api://api-b/read` with `audience=api-c`, or `audience` naming a client that exposes no API, or a `resource` parameter
+- **WHEN** `api-a` sends `scope=api://api-b/read` with `audience=api-c`, or `audience` naming a client that exposes no API, or `scope=api://api-b/read` with `resource=api://api-c`
 - **THEN** each response is 400 `invalid_target`
 
 ### Requirement: Entra on-behalf-of
@@ -1283,12 +1288,17 @@ An allowed client SHALL exchange with `grant_type` `urn:ietf:params:oauth:grant-
 - **THEN** each response is 400 `invalid_request`
 
 ### Requirement: Only the requester's valid user tokens are exchanged
-The subject token MUST be an access token signed by this identity provider with its OIDC issuer, unexpired, with `aud` the requesting client, issued for a user who exists and is enabled. Anything else, including an ID token, an app-only token or a token for another audience, MUST give 400 `invalid_grant` and issue nothing.
+The subject token MUST be an access token signed by this identity provider with its OIDC issuer, unexpired, addressed to the requesting client (its `aud`, or one of the values of an `aud` array), issued for a user who exists and is enabled. Anything else, including an ID token, an app-only token or a token for another audience, MUST give 400 `invalid_grant` and issue nothing.
 
 #### Scenario: Token for another audience
 - **GIVEN** an access token for `alice` with `aud` `web`
 - **WHEN** `api-a` exchanges it
 - **THEN** the response is 400 `invalid_grant`
+
+#### Scenario: Subject token with an aud array
+- **GIVEN** the Auth0 profile, `api-a` allowed to exchange, and an access token for `alice` whose `aud` is the array of `api-a` and the userinfo URL
+- **WHEN** `api-a` exchanges it for `api://api-b/read`, and `web` exchanges the same token
+- **THEN** the first response is 200 with an access token with `aud` `api-b`, and the second is 400 `invalid_grant`
 
 #### Scenario: Invalid subject tokens
 - **WHEN** `api-a` exchanges a token with a broken signature, an expired token, an ID token issued to `api-a`, a `client_credentials` token of `api-a`, or a garbage string
@@ -1565,3 +1575,62 @@ No emulated provider offers signed userinfo or encrypted ID tokens, so at an emu
 - **GIVEN** the Entra profile and client `web` with ID token encryption set, and the Okta profile with client `web` set to signed userinfo
 - **WHEN** under Entra `web` redeems a code at the tenant token path and reads the tenant discovery, and under Okta it sends its access token to `/oauth2/default/v1/userinfo` and to `/userinfo`
 - **THEN** the tenant ID token has three parts, the tenant discovery has none of the three members, Okta's userinfo answers JSON, and `/userinfo` answers a signed JWT
+
+### Requirement: Actor tokens in token exchange
+An RFC 8693 exchange MAY carry an `actor_token` of `actor_token_type` `urn:ietf:params:oauth:token-type:access_token`: a valid access token of this identity provider addressed to the requester, for a user or an app. The issued token SHALL then carry `act` with the actor token's `sub`, and the subject token's `act`, if any, nested in it as `act`. Without an actor token the subject token's `act` SHALL be kept. Introspection SHALL return `act`.
+
+#### Scenario: Delegation
+- **GIVEN** `api-a` allowed to exchange, `api-b` exposing `read`, an access token for `alice` with `aud` `api-a`, and a `client_credentials` token of `api-a`
+- **WHEN** `api-a` exchanges the user's token for `api://api-b/read` with the `client_credentials` token as `actor_token`
+- **THEN** the new access token has `alice`'s `sub` and `act` `{"sub": "api-a"}`, and introspecting it returns the same `act`
+
+#### Scenario: Delegation chain
+- **GIVEN** the token from "Delegation", `api-b` allowed to exchange, `api-c` exposing `write`, and a `client_credentials` token of `api-b`
+- **WHEN** `api-b` exchanges that token for `api://api-c/write` with its `client_credentials` token as `actor_token`, and then exchanges it again without an actor token
+- **THEN** the first new token has `act` `{"sub": "api-b", "act": {"sub": "api-a"}}`, and the second has `act` `{"sub": "api-a"}`
+
+### Requirement: Invalid actor tokens are refused
+An `actor_token_type` other than the access token type, or without `actor_token`, MUST give 400 `invalid_request`. An actor token that is not a valid unexpired access token of this identity provider, is not addressed to the requester, or names a user who no longer exists or is disabled MUST give 400 `invalid_grant`. Nothing is issued.
+
+#### Scenario: Invalid actor tokens
+- **GIVEN** `api-a` allowed to exchange and a valid access token for `alice` with `aud` `api-a`
+- **WHEN** `api-a` exchanges it with `actor_token_type` `urn:ietf:params:oauth:token-type:id_token`, with `actor_token_type` and no `actor_token`, and with actor tokens that have a broken signature, have expired, or are `client_credentials` tokens of `web`
+- **THEN** the first two answers are 400 `invalid_request` and the others 400 `invalid_grant`
+
+### Requirement: Resource indicators name the API
+At `/authorize`, `/par` and the token endpoint's `client_credentials`, `password` and token-exchange grants, a `resource` parameter (RFC 8707) SHALL name the target API, as `api://<client_id>` or as the API client's ID when that is an absolute URI. Scope values the API exposes then stand for that API's scopes; with none, the tokens get all of them. The access token's `aud` is that API.
+
+#### Scenario: Authorization request with a resource
+- **GIVEN** `api-b` exposing `read` and `write`, and `web`
+- **WHEN** `web` signs `alice` in with `scope=openid read` and `resource=api://api-b` and redeems the code
+- **THEN** the access token has `aud` `api-b` and `scope` `read`
+
+#### Scenario: Client credentials with a resource
+- **GIVEN** an API client with ID `https://api.example/` exposing `read` and `write`
+- **WHEN** `web` uses the client credentials grant with `resource=https://api.example/` and no scope
+- **THEN** the access token has `aud` `https://api.example/` and `scope` `read write`
+
+### Requirement: Resources at the code and refresh grants
+At the `authorization_code` and `refresh_token` grants a `resource` SHALL be accepted when it names the API the tokens are for, and MUST give 400 `invalid_target` otherwise. As with a wrong PKCE verifier, the refused request uses the code or refresh token up.
+
+#### Scenario: Resource when redeeming
+- **GIVEN** a code from "Authorization request with a resource" and a refresh token issued with it
+- **WHEN** `web` redeems the code with `resource=api://api-b`, refreshes with `resource=api://api-b`, and refreshes the new refresh token with `resource=api://api-c`
+- **THEN** the first two answers are 200, and the third is 400 `invalid_target`
+
+### Requirement: Mistaken resource indicators are refused
+A `resource` that is not an absolute URI, has a fragment, names no client with API scopes, is given more than once, or names another API than the request's API scopes MUST give `invalid_target`: at `/authorize` sent to the redirect URI like other errors, elsewhere a 400 answer. At an emulated provider's own paths `resource` keeps that provider's handling: it is not read there, and token exchange refuses it.
+
+#### Scenario: Mistaken resources
+- **GIVEN** `api-b` and `api-c` exposing `read`
+- **WHEN** `web` uses the client credentials grant with `resource` `api-b`, `api://api-b#x`, `api://web`, `api://api-b` twice, and `api://api-c` with `scope=api://api-b/read`
+- **THEN** each response is 400 `invalid_target`
+
+#### Scenario: Mistaken resource at authorization
+- **WHEN** `web` sends an authorization request with `resource=api://nothing`
+- **THEN** the browser is redirected to `web`'s redirect URI with `error=invalid_target`
+
+#### Scenario: Resource at a provider's paths
+- **GIVEN** the Okta profile and `api-a` allowed to exchange
+- **WHEN** `api-a` exchanges a valid token at Okta's token path with `resource=api://api-b`, and uses the client credentials grant there with `scope=api://api-b/read` and `resource=api://nothing`
+- **THEN** the first answer is 400 `invalid_target` and the second 200

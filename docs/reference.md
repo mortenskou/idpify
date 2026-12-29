@@ -30,7 +30,7 @@ Everything IdPify does at a glance, its endpoints, and the specifications it imp
 - [Device flow](oidc.md#device-flow) (RFC 8628) for command-line tools and devices, when enabled
 - [CIBA](oidc.md#ciba) (Client-Initiated Backchannel Authentication) in poll and ping mode, approved on the user's account page or through the test API, when enabled
 - [DPoP](oidc.md#dpop) (RFC 9449): access tokens, and public clients' refresh tokens, bound to a key the client holds, at every grant and at userinfo, with optional server nonces
-- [APIs and token exchange](oidc.md#apis-and-token-exchange): access tokens for another client acting as an API (`api://…` scopes, `.default`), and RFC 8693 token exchange and Entra's on-behalf-of for clients that are allowed
+- [APIs and token exchange](oidc.md#apis-and-token-exchange): access tokens for another client acting as an API (`api://…` scopes, `.default`, `resource` indicators), and RFC 8693 token exchange (with actor tokens) and Entra's on-behalf-of for clients that are allowed
 - `userinfo`, `introspect`, `revoke`, RP-initiated logout (`end_session_endpoint`)
 - [CORS](oidc.md#browser-apps-cors) for single-page apps on another origin: the token endpoint, userinfo, revocation, introspection, PAR, device authorization, discovery and the key set, checked per client
 - [Back-channel logout](oidc.md#back-channel-logout): signed logout tokens POSTed to apps when a session ends
@@ -130,7 +130,8 @@ IdPify implements these specifications, or the parts listed. It is not certified
 - [RFC 7523](https://rfc.dk/rfc7523): JWT client authentication (`private_key_jwt`) and the JWT bearer grant used for on-behalf-of
 - [RFC 9068](https://rfc.dk/rfc9068): JWT access tokens (`typ: at+jwt`)
 - [RFC 8628](https://rfc.dk/rfc8628): Device authorization grant
-- [RFC 8693](https://rfc.dk/rfc8693): Token exchange
+- [RFC 8693](https://rfc.dk/rfc8693): Token exchange, with actor tokens and the `act` claim
+- [RFC 8707](https://rfc.dk/rfc8707): Resource indicators (`resource`)
 - [RFC 9101](https://rfc.dk/rfc9101): Signed request objects (`request`, and `request_uri` by reference)
 - [RFC 9126](https://rfc.dk/rfc9126): Pushed authorization requests (`/par`)
 - [JARM](https://openid.net/specs/oauth-v2-jarm.html): JWT Secured Authorization Response Mode for OAuth 2.0

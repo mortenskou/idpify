@@ -29,6 +29,8 @@ type opaqueGrant struct {
 	AuthTime time.Time `json:",omitzero"`
 	AMR      []string  `json:",omitempty"`
 	Grant    string    `json:",omitempty"`
+	// Act is the token's act claim (token exchange with an actor).
+	Act map[string]any `json:",omitempty"`
 }
 
 // issueOpaque stores a new opaque access token and returns it: 32 random
@@ -79,6 +81,9 @@ func (s *Server) opaqueClaims(tok string) (claims map[string]any, found bool, er
 	}
 	if g.JKT != "" {
 		claims["cnf"] = map[string]any{"jkt": g.JKT}
+	}
+	if g.Act != nil {
+		claims["act"] = g.Act
 	}
 	return claims, true, nil
 }

@@ -502,6 +502,14 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 		}
 		p.DPoPJKT = v
 	}
+	// A resource indicator (RFC 8707) becomes the API's scopes.
+	if res := q["resource"]; len(res) > 0 && !src.provider {
+		sc, oerr := s.resourceScope(res, p.Scope)
+		if oerr != nil {
+			return fail(oerr.code, oerr.desc)
+		}
+		p.Scope = sc
+	}
 	target, _, oerr := s.apiFor(apiRequest{audience: q.Get("audience"), scope: p.Scope, grant: "authorization_code", client: client})
 	if oerr != nil {
 		return fail(oerr.code, oerr.desc)
@@ -790,6 +798,16 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f := r.PostForm
+	// A resource indicator becomes API scopes for the grants that take a
+	// scope (resource.go); the provider surface does not read it.
+	if g := f.Get("grant_type"); !prov && f.Has("resource") && (g == "client_credentials" || g == "password" || g == tokenExchangeGrantType) {
+		sc, oerr := s.resourceScope(f["resource"], f.Get("scope"))
+		if oerr != nil {
+			tokenError(w, *oerr)
+			return
+		}
+		f.Set("scope", sc)
+	}
 	// A revocation waits for this request, and this request for a
 	// revocation that has begun (issuing).
 	s.issuing.RLock()
@@ -822,6 +840,14 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		if err != nil || u.Disabled {
 			tokenError(w, oauthError{400, "invalid_grant", "user no longer exists or is disabled"})
 			return
+		}
+		// A resource must name the code's API (RFC 8707 section 2.2); like
+		// PKCE, a wrong one uses the code up.
+		if !prov {
+			if oerr := s.checkResource(f["resource"], apiRequest{audience: g.Audience, scope: g.Scope, grant: "authorization_code", client: client, user: u}); oerr != nil {
+				tokenError(w, *oerr)
+				return
+			}
 		}
 		// A code redeemed cross-origin is a single-page app's: its refresh
 		// tokens may have a fixed lifetime from now.
@@ -918,6 +944,12 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			}
 			scope = req
 		}
+		if !prov {
+			if oerr := s.checkResource(f["resource"], apiRequest{audience: g.Audience, scope: scope, grant: "refresh_token", client: client, user: u}); oerr != nil {
+				tokenError(w, *oerr)
+				return
+			}
+		}
 		s.issueTokens(w, client, u, scope, "", g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: !s.prof.keepRefresh, jkt: jkt, provider: prov, lineage: g.Lineage,
 			grant: "refresh_token", audience: g.Audience, org: g.Org, grantID: g.Grant, exchange: g.Exchange, keepScope: keep, spaExpires: g.SPAExpires})
 	case "client_credentials":
@@ -945,7 +977,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 		s.cibaTokenGrant(w, client, f.Get("auth_req_id"), tokenOpts{jkt: jkt, provider: prov})
 	case tokenExchangeGrantType, jwtBearerGrantType:
-		s.exchangeGrant(w, client, f, jkt)
+		s.exchangeGrant(w, client, f, jkt, prov)
 	default:
 		tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
 	}
@@ -1073,6 +1105,9 @@ type tokenOpts struct {
 	// front says the tokens are returned by the authorization endpoint
 	// (implicit and hybrid responses), in the redirect URL.
 	front bool
+	// act is the access token's act claim (RFC 8693 section 4.1); nil for
+	// none.
+	act map[string]any
 	// provider says the request came to an emulated provider's path
 	// (onProviderSurface): ID tokens are not encrypted there, as no
 	// emulated provider encrypts them.
@@ -1153,6 +1188,9 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 	if atScope != "" {
 		at["scope"] = atScope
 	}
+	if o.act != nil {
+		at["act"] = o.act
+	}
 	if u != nil {
 		at["auth_time"] = authTime.Unix()
 		at["amr"] = amr
@@ -1199,7 +1237,7 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 	if opaque {
 		// The JWT faults apply to the ID token only; expired makes the
 		// opaque token expired too.
-		g := &opaqueGrant{ClientID: c.ID, Scope: atScope, SID: sid, Org: o.org, IssuedAt: iat, Expiry: atExp}
+		g := &opaqueGrant{ClientID: c.ID, Scope: atScope, SID: sid, Org: o.org, IssuedAt: iat, Expiry: atExp, Act: o.act}
 		if u != nil {
 			g.UserID = u.ID
 		}
