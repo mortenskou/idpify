@@ -391,7 +391,7 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	p := &Pending{
 		ID: store.RandomToken(24), Kind: "oidc", AppName: displayName(client.Name, client.ID), Policy: client.MFA,
 		ClientID: client.ID, RedirectURI: redirectURI, RedirectURIProvided: provided, State: q.Get("state"),
-		Scope: q.Get("scope"), Nonce: q.Get("nonce"), Prompt: q.Get("prompt"), LoginHint: q.Get("login_hint"),
+		Scope: s.withDefaultScopes(q.Get("scope")), Nonce: q.Get("nonce"), Prompt: q.Get("prompt"), LoginHint: q.Get("login_hint"),
 		ResponseMode: q.Get("response_mode"), CodeChallenge: q.Get("code_challenge"), CodeChallengeMethod: q.Get("code_challenge_method"),
 		Provider: src.provider, Loopback: src.loopback,
 	}
@@ -671,6 +671,9 @@ func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Reque
 		}, time.Minute)
 	}
 	s.addApp(sess, "oidc:"+p.ClientID)
+	if f := s.prof.authzParams; f != nil {
+		f(s, params, sess.Handle)
+	}
 	s.oidcRespond(w, r, p, params)
 }
 
@@ -777,7 +780,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	}
 	client, oerr := s.authenticateClient(r)
 	if oerr != nil {
-		tokenError(w, *oerr)
+		s.refuseClient(w, r, *oerr)
 		return
 	}
 	// A browser origin the client does not allow is refused before
@@ -812,6 +815,11 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 		f.Set("scope", sc)
 	}
+	// The profile's default scopes come with every grant that takes a
+	// scope of its own.
+	if g := f.Get("grant_type"); len(s.prof.defaultScopes) > 0 && (g == "client_credentials" || g == "password" || g == tokenExchangeGrantType) {
+		f.Set("scope", s.withDefaultScopes(f.Get("scope")))
+	}
 	// A revocation waits for this request, and this request for a
 	// revocation that has begun (issuing).
 	s.issuing.RLock()
@@ -820,17 +828,21 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	case "authorization_code":
 		g, ok := s.codes.take(f.Get("code"))
 		if !ok || g.ClientID != client.ID {
-			tokenError(w, oauthError{400, "invalid_grant", "authorization code is invalid, expired or already used"})
+			s.refuse(w, r, oauthError{400, "invalid_grant", "authorization code is invalid, expired or already used"}, refusalCode, 0)
 			return
 		}
 		if ru := f.Get("redirect_uri"); (g.RedirectURIProvided || ru != "") && ru != g.RedirectURI {
-			tokenError(w, oauthError{400, "invalid_grant", "redirect_uri does not match the authorization request"})
+			s.refuse(w, r, oauthError{400, "invalid_grant", "redirect_uri does not match the authorization request"}, refusalRedirectURI, 0)
 			return
 		}
 		if g.Challenge != "" {
 			v := f.Get("code_verifier")
-			if v == "" || !verifyPKCE(g.Challenge, g.Method, v) {
-				tokenError(w, oauthError{400, "invalid_grant", "PKCE verification failed"})
+			if v == "" {
+				s.refuse(w, r, oauthError{400, "invalid_grant", "PKCE verification failed"}, refusalPKCEMissing, 0)
+				return
+			}
+			if !verifyPKCE(g.Challenge, g.Method, v) {
+				s.refuse(w, r, oauthError{400, "invalid_grant", "PKCE verification failed"}, refusalPKCE, 0)
 				return
 			}
 		}
@@ -879,11 +891,11 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		g, ok := use(f.Get("refresh_token"))
 		s.hook(func(h *testHooks) func() { return h.afterGrantTaken })
 		if !ok {
-			s.tokenErrorCode(w, r, oauthError{400, "invalid_grant", "refresh token is invalid or expired"}, aadstsMalformed)
+			s.refuse(w, r, oauthError{400, "invalid_grant", "refresh token is invalid or expired"}, refusalRefresh, aadstsMalformed)
 			return
 		}
 		if g.ClientID != client.ID {
-			s.tokenErrorCode(w, r, oauthError{400, "invalid_grant", "refresh token is invalid or expired"}, aadstsInvalidGrant)
+			s.refuse(w, r, oauthError{400, "invalid_grant", "refresh token is invalid or expired"}, refusalRefresh, aadstsInvalidGrant)
 			return
 		}
 		if g.Revoked {
@@ -1023,7 +1035,7 @@ func (s *Server) passwordGrant(w http.ResponseWriter, r *http.Request, client *s
 		return
 	}
 	if !ok {
-		tokenError(w, oauthError{400, "invalid_grant", "incorrect username or password"})
+		s.refuse(w, r, oauthError{400, "invalid_grant", "incorrect username or password"}, refusalPassword, 0)
 		return
 	}
 	if u.Disabled {
@@ -1148,8 +1160,8 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 	}
 	// The profile may leave aud out (its tokens name the client in
 	// client_id instead).
-	aud, idAud := s.profileAudience(claimsIDToken, c, target, aud)
-	atAud, atHasAud := s.profileAudience(claimsAccessToken, c, target, atAud)
+	aud, idAud := s.profileAudience(claimsIDToken, c, u, target, aud)
+	atAud, atHasAud := s.profileAudience(claimsAccessToken, c, u, target, atAud)
 	// The profile may give the access token another aud (an array), or
 	// make it opaque.
 	var atAudV any = atAud
@@ -1361,8 +1373,14 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 			g.SPAExpires = o.spaExpires
 			keepFor = min(keepFor, o.spaExpires.Sub(s.now())+refreshKept)
 		}
+		if f := s.prof.refreshToken; f != nil {
+			rt = f(s, g, u, rt, ttl)
+		}
 		s.refresh.put(rt, g, keepFor)
 		resp["refresh_token"] = rt
+	}
+	if f := s.prof.tokenResponse; f != nil {
+		f(s, resp, sid, s.cfg.Tokens.RefreshTokenTTL.Duration)
 	}
 	return resp, nil
 }
@@ -1476,8 +1494,21 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("WWW-Authenticate", v)
 		writeJSON(w, 401, map[string]string{"error": code, "error_description": desc})
 	}
-	fail := func(desc string) { challenge("invalid_token", desc) }
+	// At the provider's paths a profile may answer a bearer token's
+	// refusals its own way (userinfoError).
+	provider := func(status int, code, desc string) bool {
+		f := s.prof.userinfoError
+		return f != nil && scheme == "Bearer" && s.onProviderSurface(r) && f(s, w, status, code, desc)
+	}
+	fail := func(desc string) {
+		if !provider(401, "invalid_token", desc) {
+			challenge("invalid_token", desc)
+		}
+	}
 	if tok == "" {
+		if provider(401, "", "") {
+			return
+		}
 		w.Header().Set("WWW-Authenticate", `Bearer`)
 		w.Header().Add("WWW-Authenticate", `DPoP algs="`+dpopAlgs+`"`)
 		writeJSON(w, 401, map[string]string{"error": "invalid_request", "error_description": "missing bearer token"})
@@ -1522,12 +1553,16 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	scope, _ := claims["scope"].(string)
+	if s.prof.userinfoNeedsOpenID && s.onProviderSurface(r) && !slices.Contains(strings.Fields(scope), "openid") &&
+		provider(403, "insufficient_scope", "Missing openid scope") {
+		return
+	}
 	u, err := s.tokenUser(claims)
 	if err != nil || u.Disabled {
 		fail("token does not belong to an active user")
 		return
 	}
-	scope, _ := claims["scope"].(string)
 	out := userClaims(u, scope)
 	out["sub"] = s.subjectOf(u.ID)
 	ctx := claimCtx{kind: claimsUserinfo, user: u, scope: scope}

@@ -194,7 +194,23 @@ check_firebase() {
   expect "a wrong password" "$err" INVALID_LOGIN_CREDENTIALS
 }
 
-[ "$#" -gt 0 ] || set -- entra cognito okta auth0 google firebase
+check_keycloak() {
+  realm=$IDP/realms/shop
+  discovery "$realm/.well-known/openid-configuration" "$realm"
+  expect "key URL" "$jwks" "$realm/protocol/openid-connect/certs"
+  tokens=$(password_grant -d scope=openid "$realm/protocol/openid-connect/token")
+  at=$(claims "$(printf '%s' "$tokens" | jq -r .access_token)")
+  expect "access token azp" "$(printf '%s' "$at" | jq -r .azp)" app
+  expect "access token aud" "$(printf '%s' "$at" | jq -c .aud)" '["orders","account"]'
+  expect "access token resource_access.orders" "$(printf '%s' "$at" | jq -c .resource_access.orders.roles)" '["reader"]'
+  expect "access token preferred_username" "$(printf '%s' "$at" | jq -r .preferred_username)" alice
+  expect "refresh token typ" "$(claims "$(printf '%s' "$tokens" | jq -r .refresh_token)" | jq -r .typ)" Refresh
+  err=$(curl -s -u "app:$IDP_CLIENT_SECRET" -d grant_type=password -d username=alice -d password=wrong \
+    "$realm/protocol/openid-connect/token" | jq -r .error_description)
+  expect "a wrong password" "$err" "Invalid user credentials"
+}
+
+[ "$#" -gt 0 ] || set -- entra cognito okta auth0 google firebase keycloak
 for profile in "$@"; do
   echo "$profile:"
   start "$profile"

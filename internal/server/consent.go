@@ -56,8 +56,8 @@ type consentScope struct {
 
 // fixedScopes are the scopes a consent page grants whatever the form
 // posts: openid and the client's required scopes.
-func fixedScopes(c *store.Client) []string {
-	out := []string{"openid"}
+func (s *Server) fixedScopes(c *store.Client) []string {
+	out := append([]string{"openid"}, s.prof.defaultScopes...)
 	if c != nil {
 		out = append(out, c.RequiredScopes...)
 	}
@@ -91,7 +91,7 @@ func (s *Server) describeScopes(scope string, fixed []string) []consentScope {
 // it is gone.
 func (s *Server) clientFixedScopes(id string) []string {
 	c, _ := s.store.Client(id)
-	return fixedScopes(c)
+	return s.fixedScopes(c)
 }
 
 // askConsent binds the pending request to the session that must answer it

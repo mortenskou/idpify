@@ -13,7 +13,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
-	_ "crypto/sha512" // SHA-384 and SHA-512 for crypto.Hash
+	"crypto/sha512" // also SHA-384 and SHA-512 for crypto.Hash
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -470,6 +470,22 @@ func SignSecret(claims map[string]any, typ, kid string, secret []byte) (string, 
 		h["kid"] = kid
 	}
 	return signHS256(h, claims, secret)
+}
+
+// SignHS512 makes an HS512 token with key: the Keycloak profile's refresh
+// tokens, which apps may decode but nothing verifies. HS512 is accepted
+// nowhere: no verifier here takes it.
+func SignHS512(claims map[string]any, typ string, key []byte) (string, error) {
+	if len(key) == 0 {
+		return "", errors.New("HS512 needs a key")
+	}
+	in, err := signingInput(map[string]any{"alg": "HS512", "typ": typ}, claims)
+	if err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha512.New, key)
+	mac.Write([]byte(in))
+	return in + "." + b64.EncodeToString(mac.Sum(nil)), nil
 }
 
 func signHS256(header, claims map[string]any, key []byte) (string, error) {

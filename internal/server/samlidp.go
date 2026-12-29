@@ -16,6 +16,13 @@ import (
 )
 
 func (s *Server) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
+	i := s.cfg.Issuer
+	s.writeSAMLMetadata(w, r, i+"/saml/sso", i+"/saml/slo", i+"/saml/slo/soap")
+}
+
+// writeSAMLMetadata writes the IdP's metadata with the given endpoint
+// locations.
+func (s *Server) writeSAMLMetadata(w http.ResponseWriter, r *http.Request, sso, slo, soap string) {
 	w.Header().Set("Content-Type", "application/samlmetadata+xml")
 	if r.URL.Query().Has("download") {
 		w.Header().Set("Content-Disposition", `attachment; filename="idp-metadata.xml"`)
@@ -26,7 +33,7 @@ func (s *Server) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
 		// The key that decrypts EncryptedIDs first: the current one.
 		encCert = keys.current.certDER
 	}
-	w.Write([]byte(saml.IdPMetadataFull(s.cfg.Issuer, s.cfg.Issuer+"/saml/sso", s.cfg.Issuer+"/saml/slo", s.cfg.Issuer+"/saml/slo/soap", encCert, keys.certificates()...)))
+	w.Write([]byte(saml.IdPMetadataFull(s.samlIssuer, sso, slo, soap, encCert, keys.certificates()...)))
 }
 
 // RelayState limits. The SAML bindings specification (3.4.3, 3.5.3) says
@@ -254,7 +261,7 @@ func (s *Server) sendSAMLResponse(w http.ResponseWriter, r *http.Request, p *Pen
 		return
 	}
 	params := saml.ResponseParams{
-		Issuer: s.cfg.Issuer, Destination: p.ACSURL, Audience: sp.EntityID, InResponseTo: p.RequestID,
+		Issuer: s.samlIssuer, Destination: p.ACSURL, Audience: sp.EntityID, InResponseTo: p.RequestID,
 		NameID: nameID, NameIDFormat: p.NameIDFormat, SessionIndex: sess.SAMLIndex, AuthnInstant: sess.AuthTime,
 		AuthnContext: ctx, Attributes: attrs, SignAssertion: true, SignResponse: sp.SignResponse, Fault: sp.Fault,
 		Now:      s.now(),
@@ -281,7 +288,7 @@ func (s *Server) sendSAMLResponse(w http.ResponseWriter, r *http.Request, p *Pen
 }
 
 func (s *Server) samlError(w http.ResponseWriter, r *http.Request, p *Pending, top, second, msg string) {
-	xmlStr := saml.BuildErrorResponse(s.cfg.Issuer, p.ACSURL, p.RequestID, top, second, msg, s.now())
+	xmlStr := saml.BuildErrorResponse(s.samlIssuer, p.ACSURL, p.RequestID, top, second, msg, s.now())
 	s.postToSP(w, p.ACSURL, xmlStr, p.RelayState)
 }
 

@@ -68,7 +68,7 @@ Everything IdPify does at a glance, its endpoints, and the specifications it imp
 
 **Testing aids**
 - [Fault injection](../README.md#security-testing-in-ci) per client or SP: broken tokens, assertions, logout tokens, front-channel logout frames and CIBA pings, so you can test that your app rejects them
-- [Emulation profiles](profiles.md) for Entra ID, Cognito, Okta, Auth0, Google Sign-In and Firebase Authentication
+- [Emulation profiles](profiles.md) for Entra ID, Cognito, Okta, Auth0, Google Sign-In, Firebase Authentication and Keycloak
 - A [test API](test-api.md): reset, tokens without a browser, key rotation, CIBA answers, users and provisioning
 - [Reproducible setups](ci.md): fixed user IDs, signing keys and TOTP seeds, secrets from environment variables, in-memory state
 - [Sessions across restarts](configuration.md#sessions-across-restarts), to test an app against an IdP that restarts

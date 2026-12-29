@@ -18,6 +18,9 @@ const (
 	loopbackWithLocalhost
 	// loopbackExact matches exactly, port included (Okta, Auth0, Cognito).
 	loopbackExact
+	// loopbackPortless ignores the port of localhost, 127.0.0.1 and [::1]
+	// only for a URI registered without a port (Keycloak).
+	loopbackPortless
 )
 
 // loopbackFor is the loopback rule at the path of an authorization
@@ -47,7 +50,7 @@ func redirectMatches(registered []string, requested string, rule loopbackRule) b
 		return false
 	}
 	for _, reg := range registered {
-		if h, r, ok := splitLoopback(reg); ok && h == host && r == rest {
+		if h, r, ok := splitLoopback(reg); ok && h == host && r == rest && (rule != loopbackPortless || hasNoPort(reg, h)) {
 			return true
 		}
 	}
@@ -93,9 +96,15 @@ func splitLoopback(uri string) (host, rest string, ok bool) {
 func loopbackHost(host string, rule loopbackRule) bool {
 	switch host {
 	case "127.0.0.1", "[::1]":
-		return rule == loopbackRFC || rule == loopbackWithLocalhost
+		return rule == loopbackRFC || rule == loopbackWithLocalhost || rule == loopbackPortless
 	case "localhost":
-		return rule == loopbackWithLocalhost
+		return rule == loopbackWithLocalhost || rule == loopbackPortless
 	}
 	return false
+}
+
+// hasNoPort reports whether the http URI uri, whose host splitLoopback
+// gave as host, names no port.
+func hasNoPort(uri, host string) bool {
+	return !strings.HasPrefix(strings.TrimPrefix(uri, "http://"+host), ":")
 }

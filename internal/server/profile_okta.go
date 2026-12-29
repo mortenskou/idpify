@@ -53,7 +53,7 @@ var oktaProfile = profile{
 	// The ID token is addressed to the client; an access token to the
 	// authorization server's audience (the org URL for the org one), or
 	// to the IdPify API a scope names.
-	audience: func(s *Server, kind claimKind, c *store.Client, api *apiTarget, def string) (string, bool) {
+	audience: func(s *Server, kind claimKind, c *store.Client, _ *store.User, api *apiTarget, def string) (string, bool) {
 		switch {
 		case kind == claimsIDToken || api != nil:
 			return def, true

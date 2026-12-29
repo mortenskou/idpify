@@ -141,12 +141,13 @@ func TestProfileIssuerEverywhere(t *testing.T) {
 // profileSamples are the settings each registered profile is built with in
 // the route-table test. A new profile must add its sample here.
 var profileSamples = map[string]string{
-	"none":    "",
-	"entra":   entraBlock,
-	"cognito": cognitoBlock,
-	"okta":    oktaBlock,
-	"auth0":   auth0Block,
-	"google":  googleBlock,
+	"none":     "",
+	"entra":    entraBlock,
+	"cognito":  cognitoBlock,
+	"okta":     oktaBlock,
+	"auth0":    auth0Block,
+	"google":   googleBlock,
+	"keycloak": keycloakBlock,
 	// With the Identity Toolkit, so its routes are checked too.
 	"firebase": firebaseWith(`"toolkit_client": "web"`) +
 		`"clients": [{"client_id": "web", "client_secret": "s", "redirect_uris": ["http://app.test/cb"]}],`,

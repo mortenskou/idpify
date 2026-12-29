@@ -634,11 +634,17 @@ type soapAnswer struct {
 // and checks that a LogoutResponse in the answer is signed by the IdP.
 func (e *env) postSOAP(b *browser, body string) soapAnswer {
 	e.t.Helper()
+	return e.postSOAPTo("/saml/slo/soap", b, body)
+}
+
+// postSOAPTo is postSOAP at path.
+func (e *env) postSOAPTo(path string, b *browser, body string) soapAnswer {
+	e.t.Helper()
 	c := &http.Client{}
 	if b != nil {
 		c = b.c
 	}
-	req, _ := http.NewRequest(http.MethodPost, e.ts.URL+"/saml/slo/soap", strings.NewReader(body))
+	req, _ := http.NewRequest(http.MethodPost, e.ts.URL+path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "text/xml; charset=utf-8")
 	req.Header.Set("SOAPAction", soapAction)
 	res, err := c.Do(req)

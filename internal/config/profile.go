@@ -17,7 +17,7 @@ const (
 )
 
 // Profiles lists the accepted values of emulate.profile.
-var Profiles = []string{ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase}
+var Profiles = []string{ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak}
 
 // ProfileFaults are the client faults that only one profile has, by
 // profile. A client in the file may name one only with that profile.
@@ -28,6 +28,7 @@ var ProfileFaults = map[string][]string{
 	ProfileAuth0:    {"auth0_missing_audience", "auth0_missing_permission", "auth0_wrong_org"},
 	ProfileGoogle:   {"google_wrong_hd", "google_email_unverified", "google_issuer_without_scheme", "google_no_refresh_token"},
 	ProfileFirebase: {"firebase_wrong_project"},
+	ProfileKeycloak: {"keycloak_no_audience", "keycloak_missing_roles"},
 }
 
 // FaultProfile names the profile a fault belongs to, or "" for a fault
@@ -52,6 +53,7 @@ type Emulate struct {
 	Auth0    Auth0Settings    `json:"auth0"`
 	Google   GoogleSettings   `json:"google"`
 	Firebase FirebaseSettings `json:"firebase"`
+	Keycloak KeycloakSettings `json:"keycloak"`
 }
 
 // CognitoSettings are the Cognito profile's settings.
@@ -75,7 +77,7 @@ type EntraSettings struct {
 func (c *Config) checkEmulate() error {
 	e := &c.Emulate
 	switch e.Profile {
-	case "", ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase:
+	case "", ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak:
 	default:
 		return fmt.Errorf("emulate.profile %q is not one of: %s", e.Profile, strings.Join(Profiles, ", "))
 	}
@@ -99,6 +101,9 @@ func (c *Config) checkEmulate() error {
 		return fmt.Errorf(`emulate.cognito.user_pool_id is required with emulate.profile "cognito"`)
 	}
 	if err := e.Okta.check(); err != nil {
+		return err
+	}
+	if err := e.Keycloak.check(); err != nil {
 		return err
 	}
 	if err := c.checkGoogle(); err != nil {

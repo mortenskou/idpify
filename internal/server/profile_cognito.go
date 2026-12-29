@@ -48,7 +48,7 @@ var cognitoProfile = profile{
 	faults:                []option{{faultCognitoWrongTokenUse, "Cognito: swapped token_use (ID token says access)"}},
 	// The ID token is addressed to the client; access tokens have no aud
 	// and name the client in client_id, which Cognito verifiers check.
-	audience: func(_ *Server, kind claimKind, c *store.Client, api *apiTarget, def string) (string, bool) {
+	audience: func(_ *Server, kind claimKind, c *store.Client, _ *store.User, api *apiTarget, def string) (string, bool) {
 		return def, kind == claimsIDToken
 	},
 	// /oauth2/token has only these grants, and refuses others with a bare
@@ -105,11 +105,14 @@ func (s *Server) cognitoDiscovery(w http.ResponseWriter, r *http.Request) {
 // urlNamespace is RFC 9562's namespace for URLs.
 const urlNamespace = "6ba7b811-9dad-11d1-80b4-00c04fd430c8"
 
-// cognitoSubject is a user's sub in the pool with this issuer: the user ID
-// in lower case when it is a UUID, otherwise a name-based UUID of the ID
-// in the pool's own namespace, so it is stable whenever the ID is and
-// differs from pool to pool.
-func cognitoSubject(issuer, id string) string {
+// cognitoSubject is a user's sub in the pool with this issuer.
+func cognitoSubject(issuer, id string) string { return issuerUUID(issuer, id) }
+
+// issuerUUID is a user's UUID under an issuer: the user ID in lower case
+// when it is a UUID, otherwise a name-based UUID of the ID in the issuer's
+// own namespace, so it is stable whenever the ID is and differs from
+// issuer to issuer.
+func issuerUUID(issuer, id string) string {
 	if isGUID(id) {
 		return strings.ToLower(id)
 	}

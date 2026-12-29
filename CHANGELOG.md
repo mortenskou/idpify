@@ -7,6 +7,7 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 ### Added
 
 - **Test clock:** `POST /test/clock` with `{"advance": "1h"}` moves IdPify's clock forward, so tests see sessions, codes, refresh tokens and access tokens expire, lockouts end and scheduled key rotations happen without waiting. New tokens and SAML messages carry the moved time; JWTs that apps sign with their own clock (client assertions, request objects, DPoP proofs) are still checked against real time. `GET /test/clock` shows it; `DELETE /test/clock`, `/test/reset` and a restart return to real time. See [Test clock](https://idpify.net/docs/test-api#test-clock).
+- **Keycloak profile:** `emulate.profile` `keycloak` with `emulate.keycloak.realm` presents a Keycloak realm: the realm issuer and `/realms/{realm}/protocol/openid-connect/` paths, realm discovery, Keycloak's claims (`realm_access`, `resource_access` from `client_roles`, `azp`, `allowed-origins`, `preferred_username`, `typ`), default scopes, HS512 refresh tokens, Keycloak's error texts, its sign-out rules with a confirmation page and server-side sign-out, refresh tokens that end with their session (offline tokens stay), and SAML with the realm URL as the entity ID. Faults `keycloak_no_audience` and `keycloak_missing_roles`. See [Replacing Keycloak](https://idpify.net/docs/profiles#replacing-keycloak).
 
 ### Fixed
 

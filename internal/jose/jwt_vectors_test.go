@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
 	"math/big"
 	"os"
@@ -298,5 +299,37 @@ func TestSignSecretKID(t *testing.T) {
 	h, _, err := VerifySecret(tok, []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil || h.Kid != "nope" {
 		t.Fatalf("header %+v, %v", h, err)
+	}
+}
+
+// SignHS512 makes exactly the token Python's hmac and hashlib MAC for the
+// same claims and key (testdata/gen_hs512_vectors.py).
+func TestSignHS512Vectors(t *testing.T) {
+	raw, err := os.ReadFile("testdata/hs512_vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Key     string `json:"key"`
+		Vectors []struct {
+			Claims map[string]any
+			Typ    string
+			Token  string
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	key, err := base64.RawURLEncoding.DecodeString(file.Key)
+	if err != nil || len(file.Vectors) != 2 {
+		t.Fatalf("key %v, %d vectors", err, len(file.Vectors))
+	}
+	for _, v := range file.Vectors {
+		if got, err := SignHS512(v.Claims, v.Typ, key); err != nil || got != v.Token {
+			t.Errorf("got %s (%v), want %s", got, err, v.Token)
+		}
+	}
+	if _, err := SignHS512(map[string]any{"sub": "x"}, "JWT", nil); err == nil {
+		t.Error("signed without a key")
 	}
 }

@@ -47,8 +47,11 @@ type profile struct {
 	// hook and beside the built-in faults; unlike claims it may change iss
 	// and aud. nil applies none.
 	fault func(s *Server, c claimCtx, m map[string]any)
+	// samlIssuer is the IdP's SAML entity ID under the profile (nil keeps
+	// the configured issuer); read once into s.samlIssuer.
+	samlIssuer func(s *Server) string
 	// samlAttrs are attributes the profile adds to SAML assertions, after
-	// IdPify's own. The entity ID stays the configured issuer.
+	// IdPify's own.
 	samlAttrs func(s *Server, u *store.User) []saml.Attribute
 	// externalID is the user's SCIM externalId in provisioning (scim.go);
 	// nil means the user ID.
@@ -72,9 +75,10 @@ type profile struct {
 	// for an active access token (its verified claims); nil adds none.
 	introspect func(s *Server, out map[string]any)
 	// audience decides a token's aud: def is IdPify's (the client, or the
-	// API an access token is for); ok false leaves aud out. nil keeps def.
-	// The wrong_audience fault then replaces an aud that is there.
-	audience func(s *Server, kind claimKind, c *store.Client, api *apiTarget, def string) (aud string, ok bool)
+	// API an access token is for); u is the token's user (nil for an
+	// app-only token); ok false leaves aud out. nil keeps def. The
+	// wrong_audience fault then replaces an aud that is there.
+	audience func(s *Server, kind claimKind, c *store.Client, u *store.User, api *apiTarget, def string) (aud string, ok bool)
 	// apiScope replaces resolveScope for a profile whose requests name the
 	// API with an audience parameter (apiFor): it returns the API (nil for
 	// none), the scope the tokens carry and an error that refuses the
@@ -119,6 +123,25 @@ type profile struct {
 	// extraScopes may stand next to an API's scopes, as the OIDC scopes
 	// may; nil means none.
 	extraScopes []string
+	// refreshToken is the string a new refresh token is handed out as,
+	// given the grant, its user, its random value (nil keeps the random
+	// value). The grant is stored under the returned string.
+	refreshToken func(s *Server, g *refreshGrant, u *store.User, random string, ttl time.Duration) string
+	// tokenResponse adds members to a token response; sid is the session's
+	// ID ("" for none) and refreshTTL the refresh token lifetime.
+	tokenResponse func(s *Server, resp map[string]any, sid string, refreshTTL time.Duration)
+	// authzParams adds parameters to a successful authorization response;
+	// sid is the session's ID.
+	authzParams func(s *Server, params map[string]string, sid string)
+	// sessionEnded runs when a session is ended on purpose (notifyLogout,
+	// which every such path calls), before the apps are told; nil does
+	// nothing. It must not be called with issuing held.
+	sessionEnded func(s *Server, sess *Session)
+	// defaultScopes are granted with every request, as a provider's default
+	// client scopes are (Keycloak's profile and email): withDefaultScopes
+	// adds them where a request's scope is first read, and consent shows
+	// them without a checkbox.
+	defaultScopes []string
 	// fullAPIScopes keeps the requested scope string in an API's access
 	// token, OIDC scopes and the API's own prefix included, rather than
 	// the API's bare scope names.
@@ -171,6 +194,17 @@ type profile struct {
 	// provider's shape at this request's path: handled false leaves it to
 	// IdPify's body. nil handles none.
 	tokenError func(s *Server, w http.ResponseWriter, r *http.Request, e oauthError, code int) (handled bool)
+	// refusals words token endpoint refusals the provider's way at its
+	// paths (s.refuse): each kind's status, error and description. A kind
+	// not in the map keeps IdPify's answer.
+	refusals map[refusal]oauthError
+	// userinfoError writes a userinfo refusal of a bearer token at the
+	// provider's paths: status, the error code ("" for a request without a
+	// token) and IdPify's description. handled false keeps IdPify's.
+	userinfoError func(s *Server, w http.ResponseWriter, status int, code, desc string) (handled bool)
+	// userinfoNeedsOpenID refuses, at the provider's paths, a token whose
+	// scope lacks openid (through userinfoError, 403 insufficient_scope).
+	userinfoNeedsOpenID bool
 	// publicRevoke makes /revoke without any client credentials revoke a
 	// remembered access or refresh token's whole grant, with the token in
 	// the query or the form, and answer 400 invalid_token for any other
@@ -313,6 +347,7 @@ var profiles = map[string]*profile{
 	config.ProfileAuth0:    &auth0Profile,
 	config.ProfileGoogle:   &googleProfile,
 	config.ProfileFirebase: &firebaseProfile,
+	config.ProfileKeycloak: &keycloakProfile,
 }
 
 // profileFor returns the profile the configuration chooses. Loading has
@@ -416,9 +451,9 @@ func (s *Server) profileIntrospect(out map[string]any) {
 }
 
 // profileAudience is a token's aud under the profile, and whether it has one.
-func (s *Server) profileAudience(kind claimKind, c *store.Client, api *apiTarget, def string) (string, bool) {
+func (s *Server) profileAudience(kind claimKind, c *store.Client, u *store.User, api *apiTarget, def string) (string, bool) {
 	if f := s.prof.audience; f != nil {
-		return f(s, kind, c, api, def)
+		return f(s, kind, c, u, api, def)
 	}
 	return def, true
 }
@@ -454,6 +489,59 @@ func (s *Server) tokenErrorCode(w http.ResponseWriter, r *http.Request, e oauthE
 		return
 	}
 	tokenError(w, e)
+}
+
+// refusal names a token endpoint refusal a provider may word its own way
+// (profile.refusals).
+type refusal string
+
+const (
+	refusalUnknownClient refusal = "unknown_client"
+	refusalClientSecret  refusal = "client_secret"
+	refusalCode          refusal = "code"
+	refusalRedirectURI   refusal = "redirect_uri"
+	refusalPKCE          refusal = "pkce"
+	refusalPKCEMissing   refusal = "pkce_missing"
+	refusalPassword      refusal = "password"
+	refusalRefresh       refusal = "refresh"
+)
+
+// refuse writes a token endpoint refusal of kind: the profile's wording
+// at its own paths, else as tokenErrorCode with code (an AADSTS code, 0
+// for none).
+func (s *Server) refuse(w http.ResponseWriter, r *http.Request, e oauthError, kind refusal, code int) {
+	if p, ok := s.prof.refusals[kind]; ok && s.onProviderSurface(r) {
+		e = p
+	}
+	s.tokenErrorCode(w, r, e, code)
+}
+
+// refuseClient writes authenticateClient's refusal e, in the profile's
+// wording where it has one.
+func (s *Server) refuseClient(w http.ResponseWriter, r *http.Request, e oauthError) {
+	switch e {
+	case errUnknownClient:
+		s.refuse(w, r, e, refusalUnknownClient, 0)
+	case errClientSecret:
+		s.refuse(w, r, e, refusalClientSecret, 0)
+	default:
+		tokenError(w, e)
+	}
+}
+
+// withDefaultScopes is scope with the profile's default scopes added that
+// it lacks.
+func (s *Server) withDefaultScopes(scope string) string {
+	if len(s.prof.defaultScopes) == 0 {
+		return scope
+	}
+	have := strings.Fields(scope)
+	for _, d := range s.prof.defaultScopes {
+		if !slices.Contains(have, d) {
+			have = append(have, d)
+		}
+	}
+	return strings.Join(have, " ")
 }
 
 // profileDiscovery runs the profile's discovery hook on the root discovery

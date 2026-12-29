@@ -137,7 +137,7 @@ func (s *Server) propagateSOAPLogout(sess *Session, initiator string) bool {
 // soapAnswer writes a signed LogoutResponse to request inResponseTo in a
 // SOAP envelope.
 func (s *Server) soapAnswer(w http.ResponseWriter, inResponseTo, top, second string) {
-	msg := saml.BuildLogoutResponse(s.cfg.Issuer, "", inResponseTo, top, second, s.now())
+	msg := saml.BuildLogoutResponse(s.samlIssuer, "", inResponseTo, top, second, s.now())
 	keys := s.keys()
 	if err := saml.Sign(msg, keys.current.key, keys.current.certDER); err != nil {
 		s.soapFault(w, "Server", "The LogoutResponse could not be signed: "+err.Error())

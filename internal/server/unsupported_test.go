@@ -438,6 +438,11 @@ func TestProfileGrantMatrix(t *testing.T) {
 		},
 		// No OAuth server of its own: IdPify's flows issue its tokens.
 		config.ProfileFirebase: {dpop: true},
+		// Keycloak has every grant IdPify has but the on-behalf-of form.
+		config.ProfileKeycloak: {
+			grants: []string{"authorization_code", "refresh_token", "client_credentials", "password", deviceGrantType, cibaGrantType, tokenExchangeGrantType},
+			dpop:   true,
+		},
 	}
 	sorted := func(v []string) string { return mustJSON(slices.Sorted(slices.Values(v))) }
 	for name, p := range profiles {

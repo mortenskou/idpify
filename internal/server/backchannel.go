@@ -34,6 +34,9 @@ func (s *Server) notifyLogout(sess *Session) (done, failed []string) {
 	if sess == nil {
 		return nil, nil
 	}
+	if f := s.prof.sessionEnded; f != nil {
+		f(s, sess)
+	}
 	var clients []*store.Client
 	for _, app := range sess.Apps {
 		id, ok := strings.CutPrefix(app, "oidc:")

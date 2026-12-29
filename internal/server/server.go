@@ -3,6 +3,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/subtle"
 	"embed"
@@ -67,6 +68,10 @@ type Server struct {
 	// issuer, or the profile's (the Entra tenant issuer). SAML always uses
 	// the configured issuer.
 	oidcIssuer string
+	// samlIssuer is the IdP's SAML entity ID: the configured issuer, or
+	// the profile's (samlIssuer hook; Keycloak's realm URL). Every SAML
+	// message and the metadata use it.
+	samlIssuer string
 	rp         webauthn.RP
 	tmpl       map[string]*template.Template
 	log        *slog.Logger
@@ -111,6 +116,10 @@ type Server struct {
 	// clockOffset is the test clock's move (nanoseconds), added by now
 	// (testclock.go).
 	clockOffset atomic.Int64
+	// refreshKey keys a profile's refresh-token JWTs (Keycloak's HS512).
+	// Nothing verifies them: a grant is found by its token string. Made at
+	// start, never published.
+	refreshKey []byte
 
 	// bclTimeout bounds each back-channel logout delivery (nanoseconds;
 	// tests shorten it), bclTransport is the transport of those requests.
@@ -267,14 +276,21 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, store: st, keyDir: keyDir, algDir: dataDir, algConfigured: algConfigured, keyCN: u.Hostname(), log: log,
-		prof: prof, oidcIssuer: profileIssuer(prof, cfg),
+		prof: prof, oidcIssuer: profileIssuer(prof, cfg), samlIssuer: cfg.Issuer,
 		rp:       webauthn.RP{ID: cfg.WebAuthn.RPID, Name: cfg.WebAuthn.RPName, Origins: cfg.WebAuthn.Origins},
 		sessions: newCache[*Session](), flows: newCache[*Flow](), pending: newCache[*Pending](),
 		codes: newCache[*codeGrant](), refresh: newCache[*refreshGrant](), logouts: newCache[*logoutState](), signOuts: newCache[*signOutPick](),
 		devices: newCache[*deviceGrant](), userCodes: newCache[string](), ciba: newCache[*cibaRequest](), cibaIDs: newCache[string](), assertions: newCache[struct{}](), pushed: newCache[*pushedRequest](), dpopJTIs: newCache[struct{}](), dpopNonces: newCache[struct{}](), opaque: newCache[*opaqueGrant](), toolkitMFA: newCache[*toolkitPending](),
 		scimLog: newSCIMLog(), done: make(chan struct{}), stopping: make(chan struct{}),
 	}
+	if f := prof.samlIssuer; f != nil {
+		s.samlIssuer = f(s)
+	}
 	s.sessions.clock, s.flows.clock, s.pending.clock, s.codes.clock, s.refresh.clock = s.now, s.now, s.now, s.now, s.now
+	s.refreshKey = make([]byte, 64)
+	if _, err := rand.Read(s.refreshKey); err != nil {
+		return nil, err
+	}
 	s.logouts.clock, s.signOuts.clock, s.devices.clock, s.userCodes.clock, s.ciba.clock = s.now, s.now, s.now, s.now, s.now
 	s.cibaIDs.clock, s.assertions.clock, s.pushed.clock, s.dpopJTIs.clock, s.dpopNonces.clock = s.now, s.now, s.now, s.now, s.now
 	s.opaque.clock, s.toolkitMFA.clock = s.now, s.now
