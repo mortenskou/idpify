@@ -22,13 +22,33 @@ updates:
       - dependency-name: ghcr.io/mortenskou/idpify
   # The hash-pinned Python packages of the cross-check tool and of the
   # examples, and the examples' npm lockfiles. One pull request per folder
-  # and ecosystem.
+  # and ecosystem. The Python folders are named one by one, so the Firebase
+  # example can have a rule of its own (examples_test.go checks that every
+  # example with a requirements.txt is named once).
   - package-ecosystem: pip
     directories:
       - /tools/crosscheck
-      - /examples/*
+      - /examples/emulate-auth0-python
+      - /examples/emulate-entra-msal-python
+      - /examples/emulate-google-auth-python
+      - /examples/emulate-okta-jwt-verifier-python
     schedule:
       interval: weekly
+    groups:
+      python:
+        patterns:
+          - "*"
+  # firebase-admin requires httpx[http2]==0.28.1 exactly, so a newer httpx
+  # cannot be installed with it. Remove the ignore once firebase-admin
+  # allows one.
+  - package-ecosystem: pip
+    directory: /examples/emulate-firebase-admin-python
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: httpx
+        versions:
+          - ">=0.29"
     groups:
       python:
         patterns:
