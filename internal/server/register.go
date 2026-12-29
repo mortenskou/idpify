@@ -91,6 +91,10 @@ type clientMetadata struct {
 	// IDTokenAlg is id_token_signed_response_alg, AuthorizationAlg
 	// authorization_signed_response_alg; empty for RS256.
 	IDTokenAlg, AuthorizationAlg string
+	// UserinfoAlg ("" for JSON), IDTokenEncAlg and IDTokenEncEnc ("" for
+	// none and the default) are the signed userinfo and ID token
+	// encryption settings.
+	UserinfoAlg, IDTokenEncAlg, IDTokenEncEnc string
 	// AllowedOrigins and AllowAnyOrigin are the CORS settings, as
 	// extension metadata (allowed_origins, allow_any_origin).
 	AllowedOrigins []string
@@ -263,6 +267,21 @@ func parseMetadata(r *http.Request, algs, clientAlgs []string, ciba bool) (*clie
 		return nil, badMetadata("authorization_signed_response_alg " + authzAlg + " is not supported; use one of " + strings.Join(clientAlgs, ", "))
 	}
 	m.AuthorizationAlg = normalizeAlg(authzAlg)
+	if m.UserinfoAlg, err = str("userinfo_signed_response_alg"); err != nil {
+		return nil, err
+	}
+	if m.UserinfoAlg != "" && !slices.Contains(clientAlgs, m.UserinfoAlg) {
+		return nil, badMetadata("userinfo_signed_response_alg " + m.UserinfoAlg + " is not supported; use one of " + strings.Join(clientAlgs, ", "))
+	}
+	if m.IDTokenEncAlg, err = str("id_token_encrypted_response_alg"); err != nil {
+		return nil, err
+	}
+	if m.IDTokenEncEnc, err = str("id_token_encrypted_response_enc"); err != nil {
+		return nil, err
+	}
+	if err := config.CheckIDTokenEncryption(m.IDTokenEncAlg, m.IDTokenEncEnc, m.JWKS, m.JWKSURI); err != nil {
+		return nil, badMetadata(err.Error())
+	}
 	mode, err := str("backchannel_token_delivery_mode")
 	if err != nil {
 		return nil, err
@@ -358,6 +377,7 @@ func (m *clientMetadata) apply(c *store.Client) {
 	c.RequirePushedAuthorizationRequests = m.RequirePAR
 	c.DPoPBoundAccessTokens = m.RequireDPoP
 	c.IDTokenAlg, c.AuthorizationAlg = m.IDTokenAlg, m.AuthorizationAlg
+	c.UserinfoAlg, c.IDTokenEncAlg, c.IDTokenEncEnc = m.UserinfoAlg, m.IDTokenEncAlg, m.IDTokenEncEnc
 	c.AllowedOrigins, c.AllowAnyOrigin = m.AllowedOrigins, m.AllowAnyOrigin
 	c.BackchannelTokenDeliveryMode, c.BackchannelClientNotificationEndpoint = m.DeliveryMode, m.NotificationEndpoint
 	if c.Public || c.AuthMethod == config.AuthPrivateKeyJWT {
@@ -405,6 +425,13 @@ func (s *Server) registrationResponse(c *store.Client) map[string]any {
 	}
 	out["id_token_signed_response_alg"] = algOr(c.IDTokenAlg)
 	out["authorization_signed_response_alg"] = algOr(c.AuthorizationAlg)
+	if c.UserinfoAlg != "" {
+		out["userinfo_signed_response_alg"] = c.UserinfoAlg
+	}
+	if c.IDTokenEncAlg != "" {
+		out["id_token_encrypted_response_alg"] = c.IDTokenEncAlg
+		out["id_token_encrypted_response_enc"] = encOr(c.IDTokenEncEnc)
+	}
 	out["require_signed_request_object"] = c.RequireSignedRequestObject
 	out["require_pushed_authorization_requests"] = c.RequirePushedAuthorizationRequests
 	out["dpop_bound_access_tokens"] = c.DPoPBoundAccessTokens

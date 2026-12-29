@@ -145,6 +145,12 @@ type Client struct {
 	// AuthorizationAlg signs its JARM authorization responses; empty is
 	// RS256.
 	AuthorizationAlg string `json:"authorization_signed_response_alg,omitempty"`
+	// UserinfoAlg makes userinfo a JWT signed with it; empty is JSON.
+	UserinfoAlg string `json:"userinfo_signed_response_alg,omitempty"`
+	// IDTokenEncAlg and IDTokenEncEnc encrypt its ID tokens to its key
+	// with use enc; IDTokenEncEnc empty is A128CBC-HS256.
+	IDTokenEncAlg string `json:"id_token_encrypted_response_alg,omitempty"`
+	IDTokenEncEnc string `json:"id_token_encrypted_response_enc,omitempty"`
 	// AllowedOrigins are origins that may call the client's CORS
 	// endpoints besides those of its redirect URIs; AllowAnyOrigin lets
 	// every origin except "null" call them.

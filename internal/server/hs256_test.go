@@ -151,7 +151,7 @@ func TestHS256InDiscovery(t *testing.T) {
 			t.Errorf("%s: id_token_signing_alg_values_supported %s", name, got)
 		}
 		for k, v := range d {
-			if k != "id_token_signing_alg_values_supported" && k != "token_endpoint_auth_signing_alg_values_supported" && strings.Contains(jsonOf(v), "HS256") {
+			if k != "id_token_signing_alg_values_supported" && k != "token_endpoint_auth_signing_alg_values_supported" && strings.Contains(jsonOf(v), `"HS256"`) {
 				t.Errorf("%s: %s lists HS256: %s", name, k, jsonOf(v))
 			}
 		}

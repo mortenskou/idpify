@@ -215,7 +215,8 @@ func idTokenFor(claims map[string]any, clientID string) bool {
 
 // cibaTokenGrant answers a CIBA client's poll at the token endpoint, with
 // the device flow's polling rules (poll.go).
-func (s *Server) cibaTokenGrant(w http.ResponseWriter, client *store.Client, authReqID, jkt string) {
+// base carries the request's DPoP thumbprint and provider flag.
+func (s *Server) cibaTokenGrant(w http.ResponseWriter, client *store.Client, authReqID string, base tokenOpts) {
 	var (
 		result string
 		req    cibaRequest
@@ -247,7 +248,7 @@ func (s *Server) cibaTokenGrant(w http.ResponseWriter, client *store.Client, aut
 			return
 		}
 		// No nonce: CIBA ID tokens in poll and ping mode have none.
-		s.issueTokens(w, client, u, req.Scope, "", req.SID, req.AuthTime, req.AMR, tokenOpts{refresh: true, jkt: jkt})
+		s.issueTokens(w, client, u, req.Scope, "", req.SID, req.AuthTime, req.AMR, tokenOpts{refresh: true, jkt: base.jkt, provider: base.provider})
 	default:
 		tokenError(w, oauthError{400, "invalid_grant", "auth_req_id is invalid, already used or belongs to another client"})
 	}

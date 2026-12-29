@@ -73,7 +73,7 @@ func TestClientKeysConfigInvalid(t *testing.T) {
 		{"private part d", jwkSet(r1, withMember(r2, "d", "AQAB")), "private key part d"},
 		{"1024-bit RSA", jwkSet(testRSAJWK(t, 1024, "small")), "2048 bits"},
 		{"P-521", jwkSet(testECJWK(t, elliptic.P521(), "P-521", "e521")), "P-521"},
-		{"use enc", jwkSet(withMember(r1, "use", "enc")), "use"},
+		{"use enc on EC", jwkSet(withMember(testECJWK(t, elliptic.P256(), "P-256", "e1"), "use", "enc")), "use"},
 		{"duplicate kid", jwkSet(r1, withMember(r2, "kid", "r1")), `kid "r1" is used twice`},
 		{"not a key set", `[1, 2]`, "keys"},
 	} {

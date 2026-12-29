@@ -73,7 +73,10 @@ type Pending struct {
 	WebOrigin string
 	// JARM: the response goes out as a signed JWT in one parameter,
 	// response, carried in ResponseMode (query, fragment or form_post).
-	JARM      bool
+	JARM bool
+	// Provider says the request came to an emulated provider's path: its
+	// ID tokens are not encrypted (tokenOpts.provider).
+	Provider  bool
 	MaxAge    int
 	HasMaxAge bool
 	// DPoPJKT binds the code to a DPoP key (dpop_jkt): the thumbprint of

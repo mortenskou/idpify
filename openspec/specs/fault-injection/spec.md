@@ -306,3 +306,16 @@ A client with fault `jarm_expired`, `jarm_wrong_audience`, `jarm_wrong_issuer`, 
 #### Scenario: JARM fault names checked
 - **WHEN** the configuration sets a client's fault to `jarm_unsigned`
 - **THEN** loading fails naming the fault and the accepted values
+
+### Requirement: Encryption and signed userinfo can be broken on purpose
+A client SHALL be able to receive, on purpose, an ID token that is not encrypted although it asked for encryption (`id_token_unencrypted`), one encrypted to a key that is not its own (`id_token_wrong_key`), a userinfo answer that is plain JSON although it asked for a JWT (`userinfo_unsigned`), or a userinfo JWT whose signature does not verify (`userinfo_bad_signature`). Everything else MUST stay correct.
+
+#### Scenario: Broken encryption
+- **GIVEN** client `web` with ID token encryption set, and the fault `id_token_unencrypted`, then `id_token_wrong_key`
+- **WHEN** it redeems a code
+- **THEN** the first ID token is a plain signed JWT that verifies, and the second is a JWE with `web`'s `kid` that its private key cannot decrypt
+
+#### Scenario: Broken signed userinfo
+- **GIVEN** client `web` with `userinfo_signed_response_alg` `RS256`, and the fault `userinfo_unsigned`, then `userinfo_bad_signature`
+- **WHEN** userinfo receives its access token
+- **THEN** the first answer is JSON with the right claims, and the second a JWT whose signature does not verify with the published key

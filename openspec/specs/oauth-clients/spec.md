@@ -5,7 +5,7 @@ How clients authenticate and send requests beyond the basics: client key sets an
 
 ## Requirements
 ### Requirement: Clients can hold a public key set
-A client SHALL be able to hold a JWK set of public signing keys, given inline as `jwks` in its configuration entry or on the admin client form. Each key MUST be an RSA key of at least 2048 and at most 8192 bits, an EC key on P-256 or P-384, or an OKP key on Ed25519, without private key parts, with `use` absent or `sig`, and with a `kid` unique in the set when the set has several keys. A set that breaks a rule MUST be refused with an error naming the rule.
+A client SHALL be able to hold a JWK set of public keys, given inline as `jwks` in its configuration entry or on the admin client form. Each key MUST be an RSA key of at least 2048 and at most 8192 bits, an EC key on P-256 or P-384, or an OKP key on Ed25519, without private key parts, with `use` absent, `sig`, or `enc` for an RSA key only, and with a `kid` unique in the set when the set has several keys. A set that breaks a rule MUST be refused with an error naming the rule.
 
 #### Scenario: Keys in the configuration
 - **GIVEN** a configuration where client `api` has `jwks` with one RSA 2048-bit key and one P-256 key, each with a `kid`
@@ -13,7 +13,7 @@ A client SHALL be able to hold a JWK set of public signing keys, given inline as
 - **THEN** it starts, and an assertion signed with either private key authenticates `api`
 
 #### Scenario: Invalid key set in the configuration
-- **GIVEN** a configuration where a client's `jwks` has a key with a private part `d`, a 1024-bit RSA key, a P-521 key, an OKP key on Ed448, a key with `use` `enc`, or two keys with the same `kid`
+- **GIVEN** a configuration where a client's `jwks` has a key with a private part `d`, a 1024-bit RSA key, a P-521 key, an OKP key on Ed448, an EC key with `use` `enc`, or two keys with the same `kid`
 - **WHEN** it is loaded
 - **THEN** each fails with an error naming the client and the problem
 
@@ -899,3 +899,11 @@ An `allowed_origins` entry with more than one `*`, a `*` outside the leftmost ho
 #### Scenario: Invalid wildcard origins
 - **WHEN** the server loads a config file whose client `spa` has one of `https://*.test`, `https://a.*.preview.test`, `https://*.*.preview.test` or `https://*.0.0.1` in `allowed_origins`
 - **THEN** loading fails with a message naming client `spa` and the value
+
+### Requirement: Encryption keys never verify signatures
+A key with `use` `enc` in a client's key set SHALL be used only to encrypt to the client and MUST never verify an assertion, a request object or any other signature of the client.
+
+#### Scenario: Encryption key refused for an assertion
+- **GIVEN** client `api` whose `jwks` holds an RSA key `s1` with `use` `sig` and an RSA key `e1` with `use` `enc`
+- **WHEN** `api` sends an assertion signed with `e1`'s private key with `kid` `e1`, and one without a `kid`, and one signed with `s1`
+- **THEN** the first two are refused with `invalid_client` and the third authenticates

@@ -62,6 +62,17 @@
     <div class="ma-field"><label class="ma-label" for="authorization_signed_response_alg">Authorization response algorithm</label>
       <div class="ma-input-wrap ma-select"><select class="ma-input" id="authorization_signed_response_alg" name="authorization_signed_response_alg">{{range .D.Algs}}<option value="{{.Value}}" {{if eq .Value (or $.D.C.AuthorizationAlg "RS256")}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
       <span class="ma-hint">Signs the response when the app asks for a JWT response mode (JARM, <code>response_mode=query.jwt</code> and the others).</span></div>
+    <div class="ma-field"><label class="ma-label" for="userinfo_signed_response_alg">Userinfo response</label>
+      <div class="ma-input-wrap ma-select"><select class="ma-input" id="userinfo_signed_response_alg" name="userinfo_signed_response_alg">{{range .D.UserinfoAlgs}}<option value="{{.Value}}" {{if eq .Value $.D.C.UserinfoAlg}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+      <span class="ma-hint">With an algorithm, userinfo answers a signed JWT (<code>application/jwt</code>) instead of JSON.</span></div>
+    <div class="app-two">
+      <div class="ma-field"><label class="ma-label" for="id_token_encrypted_response_alg">ID token encryption</label>
+        <div class="ma-input-wrap ma-select"><select class="ma-input" id="id_token_encrypted_response_alg" name="id_token_encrypted_response_alg">{{range .D.EncAlgs}}<option value="{{.Value}}" {{if eq .Value $.D.C.IDTokenEncAlg}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+        <span class="ma-hint">Encrypts ID tokens to the client's RSA key with <code>use</code> <code>enc</code> in Public keys.</span></div>
+      <div class="ma-field"><label class="ma-label" for="id_token_encrypted_response_enc">Content encryption</label>
+        <div class="ma-input-wrap ma-select"><select class="ma-input" id="id_token_encrypted_response_enc" name="id_token_encrypted_response_enc">{{range .D.EncEncs}}<option value="{{.Value}}" {{if eq .Value $.D.C.IDTokenEncEnc}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+        <span class="ma-hint">Used only when ID tokens are encrypted.</span></div>
+    </div>
     <div class="ma-field"><label class="ma-label" for="fault">Fault injection</label>
       <div class="ma-input-wrap ma-select"><select class="ma-input" id="fault" name="fault">{{range .D.Faults}}<option value="{{.Value}}" {{if eq .Value $.D.C.Fault}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
       <span class="ma-hint">Makes token responses deliberately wrong so you can test the client's validation.</span>

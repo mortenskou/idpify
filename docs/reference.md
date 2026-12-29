@@ -23,9 +23,10 @@ Everything IdPify does at a glance, its endpoints, and the specifications it imp
 - [Implicit and hybrid flows](oidc.md#implicit-and-hybrid-flows) (deprecated) for older apps, per client and off by default
 - Grants: `authorization_code`, `refresh_token` (rotating), `client_credentials`
 - [Refresh tokens only with `offline_access`](oidc.md#refresh-tokens), as in Entra ID, Okta and Auth0
-- [Key-based clients](oidc.md#key-based-clients): `private_key_jwt` and [`client_secret_jwt`](oidc.md#secret-signed-assertions) client authentication (RFC 7523) and [signed request objects](oidc.md#signed-request-objects) (JAR, RFC 9101) with RS256, PS256 or ES256 keys registered per client
+- [Key-based clients](oidc.md#key-based-clients): `private_key_jwt` and [`client_secret_jwt`](oidc.md#secret-signed-assertions) client authentication (RFC 7523) and [signed request objects](oidc.md#signed-request-objects) (JAR, RFC 9101) with RSA, EC (P-256, P-384) or Ed25519 keys registered per client
 - [Pushed authorization requests](oidc.md#pushed-authorization-requests) (PAR, RFC 9126): the request goes to `/par` over the back-channel and the browser brings only a one-time `request_uri`
 - [Signed authorization responses](oidc.md#signed-authorization-responses-jarm) (JARM): `response_mode` `query.jwt`, `fragment.jwt`, `form_post.jwt` and `jwt`, signed per client, with faults
+- [Encrypted ID tokens and signed userinfo](oidc.md#encrypted-id-tokens-and-signed-userinfo): ID tokens as nested JWEs (RSA-OAEP, RSA-OAEP-256; AES-CBC-HMAC and AES-GCM) to the client's key, userinfo as a signed JWT, per client, with faults
 - [Device flow](oidc.md#device-flow) (RFC 8628) for command-line tools and devices, when enabled
 - [CIBA](oidc.md#ciba) (Client-Initiated Backchannel Authentication) in poll and ping mode, approved on the user's account page or through the test API, when enabled
 - [DPoP](oidc.md#dpop) (RFC 9449): access tokens, and public clients' refresh tokens, bound to a key the client holds, at every grant and at userinfo, with optional server nonces
@@ -124,6 +125,7 @@ IdPify implements these specifications, or the parts listed. It is not certified
 - [RFC 7517](https://rfc.dk/rfc7517): JSON Web Key (`/jwks` and client key sets)
 - [RFC 7518](https://rfc.dk/rfc7518): JSON Web Algorithms (RS256, PS256, ES256, RS384, RS512, ES384 and HS256 for our tokens and from clients)
 - [RFC 8037](https://rfc.dk/rfc8037): EdDSA (Ed25519) signatures and `OKP` keys, for our tokens and from clients
+- [RFC 7516](https://rfc.dk/rfc7516): JSON Web Encryption (encrypted ID tokens)
 - [RFC 7519](https://rfc.dk/rfc7519): JSON Web Token
 - [RFC 7523](https://rfc.dk/rfc7523): JWT client authentication (`private_key_jwt`) and the JWT bearer grant used for on-behalf-of
 - [RFC 9068](https://rfc.dk/rfc9068): JWT access tokens (`typ: at+jwt`)

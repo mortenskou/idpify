@@ -68,7 +68,7 @@ tools/release/               release build (archives with the binary, LICENSE, R
 .github/                     CI (ci.yml), releases on tags (release.yml), Dependabot, hand-written release notes (release-notes/<tag>.md)
 internal/config              JSON config, defaults, validation (DisallowUnknownFields); Load reads a file, Parse takes bytes and a source name
 internal/store               JSON-file store with atomic writes; PBKDF2-SHA256 passwords
-internal/jose                JWT sign/verify (RS256, PS256, ES256, RS384, RS512, ES384, EdDSA; one table, algTable), per-algorithm KeySet, JWKS, at_hash per algorithm, fault helpers (Tamper, SignNone, SignHMAC); DPoP proofs and RFC 7638 thumbprints (dpop.go)
+internal/jose                JWT sign/verify (RS256, PS256, ES256, RS384, RS512, ES384, EdDSA; one table, algTable), per-algorithm KeySet, JWKS, at_hash per algorithm, fault helpers (Tamper, SignNone, SignHMAC); DPoP proofs and RFC 7638 thumbprints (dpop.go); JWE encryption (jwe.go: RSA-OAEP(-256), AES-CBC-HMAC and AES-GCM; DecryptJWE for tests only)
   clientkeys.go              client JWK sets (ParseClientKeys) and VerifyClientJWT for client-signed JWTs
   testdata/                  independent JWT vectors + gen_jwt_vectors.py
 internal/totp                RFC 6238 (SHA-1, 6 digits, 30 s), replay protection via last step
@@ -92,6 +92,7 @@ internal/server
   requestobject.go           signed request objects (JAR) by value
   par.go                     pushed authorization requests (RFC 9126): /par, the pushed-request cache
   oidc.go                    discovery, authorize (incl. implicit and hybrid), token (incl. test-mode password grant), userinfo, introspect, revoke
+  encryption.go              encrypted ID tokens (encryptIDToken, called by buildTokens) and signed userinfo (writeUserinfo), with their faults
   consent.go                 consent page, per-scope check, withdrawal helpers
   register.go                dynamic client registration (RFC 7591/7592), only with registration.enabled
   device.go                  device authorization grant (RFC 8628): codes, /device pages, polling; only with device_flow.enabled
@@ -168,6 +169,7 @@ openspec/                    config.yaml (project rules for artifacts), specs/ (
 - **Redirects after sign-in** go through `safeReturn`: a local path with a single leading `/`, no backslash and no control character (browsers drop tabs and line breaks, turning `/\t/host` into `//host`). Other redirect targets are compared exactly with registered URIs.
 - **Revocations and token grants are exclusive** (`Server.issuing`, a `sync.RWMutex`). `handleToken` holds the read lock over its whole grant switch (taking a code or refresh token through storing the new tokens); every revocation of refresh or opaque tokens holds the write lock while it finds and marks them: `revokeAllSessions` (not during its notifications), `endUserTokens`, `revokeAppGrants` (consent withdrawal: refresh tokens, unredeemed codes, approved device codes and CIBA requests), `revokeOnPasswordChange` and Google's `revokeGrant`. A new revocation scan takes the write lock; a new grant that takes a code or token and issues new ones runs inside the switch. Never call a revocation from inside the grant switch (the lock is not reentrant).
 - **JARM** (`jarm.go`). `validateAuthorization` turns a `.jwt` response mode into its transport (`query`, `fragment`, `form_post`; `jwt` keeps the response type's default) and sets `Pending.JARM`; `oidcRespond` then replaces every answer's parameters, errors included, with one `response` signed by `jarmResponse` with the client's `AuthorizationAlg` (never HS256: `CheckClientAlg`), which also applies the `jarm_*` faults. `query.jwt` with tokens is refused through the fragment. At the provider surface (`authzSource.provider`, carried to pushed requests) the modes are refused and `providerDiscovery` drops them.
+- **Encrypted ID tokens and signed userinfo** (`encryption.go`). `buildTokens` encrypts the signed ID token (after its fault) with `encryptIDToken` unless `tokenOpts.provider` is set: every token path sets it from `s.onProviderSurface(r)` (the authorization endpoint through `Pending.Provider`, the Firebase toolkit always), so emulated providers' paths keep plain tokens; a new grant passes it on. The key is the client's RSA key with `use` `enc` (`jose.ClientKeys.EncryptionKey`), inline or through `s.clientKeys`, which shares the `jwks_uri` cache and refetch rule with `verifyClientJWT`; every signature check skips such keys. `handleUserinfo` answers through `writeUserinfo`. `config.CheckIDTokenEncryption` is the one check of the settings (config, admin form, registration, test API).
 - **Redirect URIs at answer time.** `issueAuthorizationResponse` and `oidcRespond` refuse (400 page, nothing sent) a stored request whose client is gone or no longer has its redirect URI (`redirectRegistered`).
 - **Test mode switches.** The password grant and the test API skip the sign-in pages, so they are off unless configured, and routes for the test API are only registered with a key. The password grant must refuse exactly what `needsSecondFactor` would send to a second factor.
 
@@ -209,6 +211,7 @@ How that applies here:
   - Signature verification and `EncryptedID` decryption: `internal/saml/testdata/gen_vectors.py` (regenerate with `python3 -I gen_vectors.py .` inside `testdata/`), checked by `vectors_test.go`. To support a new SP's quirks, add a vector to the generator.
   - Client JWT verification: `internal/jose/testdata/gen_jwt_vectors.py` (Python `cryptography` only; regenerate with `python3 -I gen_jwt_vectors.py .` inside `testdata/`), checked by `jwt_vectors_test.go`. Add a vector for every new algorithm or refusal rule.
   - DPoP proofs and RFC 7638 thumbprints: `internal/jose/testdata/gen_dpop_vectors.py` (same rules), checked by `TestDPoPProofVectors`; the RFC 7638 and RFC 9449 example thumbprints are in `dpop_test.go`.
+  - Encrypted ID tokens (every alg and enc; the RFC 7516 Appendix B vector is in `jwe_test.go`) and signed userinfo: the cross-check script decrypts with Python's `cryptography` primitives
   - Token signing (every algorithm, including padded ES256 and ES384 `r||s`, `at_hash` per algorithm, HS256 keyed with the client secret, JARM response JWTs) and the `alg_none`/`alg_hs256`/`alg_hs256_secret`/`wrong_alg` fault tokens: the cross-check script rebuilds the keys from the JWKS with Python's `cryptography`
   - QR: OpenCV decode via the cross-check script
   - TOTP: RFC 6238 vectors in `totp_test.go`

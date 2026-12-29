@@ -138,7 +138,8 @@ func (s *Server) handleDeviceAuthorization(w http.ResponseWriter, r *http.Reques
 }
 
 // deviceTokenGrant answers a device's poll at the token endpoint.
-func (s *Server) deviceTokenGrant(w http.ResponseWriter, client *store.Client, deviceCode, jkt string) {
+// base carries the request's DPoP thumbprint and provider flag.
+func (s *Server) deviceTokenGrant(w http.ResponseWriter, client *store.Client, deviceCode string, base tokenOpts) {
 	var (
 		result string
 		grant  deviceGrant
@@ -171,7 +172,7 @@ func (s *Server) deviceTokenGrant(w http.ResponseWriter, client *store.Client, d
 			tokenError(w, oauthError{400, "invalid_grant", "user no longer exists or is disabled"})
 			return
 		}
-		s.issueTokens(w, client, u, grant.Scope, "", grant.SID, grant.AuthTime, grant.AMR, tokenOpts{refresh: true, jkt: jkt, grant: deviceGrantType, audience: grant.Audience})
+		s.issueTokens(w, client, u, grant.Scope, "", grant.SID, grant.AuthTime, grant.AMR, tokenOpts{refresh: true, jkt: base.jkt, provider: base.provider, grant: deviceGrantType, audience: grant.Audience})
 	default:
 		tokenError(w, oauthError{400, "invalid_grant", "device code is invalid"})
 	}
