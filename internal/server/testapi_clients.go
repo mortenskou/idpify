@@ -44,6 +44,7 @@ type testClient struct {
 	ImplicitAccessToken                   *bool            `json:"implicit_access_token"`
 	JWKS                                  *json.RawMessage `json:"jwks"`
 	JWKSURI                               *string          `json:"jwks_uri"`
+	RequestURIs                           *[]string        `json:"request_uris"`
 	RequireSignedRequestObject            *bool            `json:"require_signed_request_object"`
 	RequirePushedAuthorizationRequests    *bool            `json:"require_pushed_authorization_requests"`
 	DPoPBoundAccessTokens                 *bool            `json:"dpop_bound_access_tokens"`
@@ -114,6 +115,9 @@ func (t testClient) apply(c *store.Client) (mode, jwksText string) {
 	if t.BackchannelTokenDeliveryMode != nil {
 		mode = *t.BackchannelTokenDeliveryMode
 		c.BackchannelTokenDeliveryMode = normalizeDeliveryMode(mode)
+	}
+	if t.RequestURIs != nil {
+		c.RequestURIs = *t.RequestURIs
 	}
 	// The keys are the set or the URL; giving one replaces the other.
 	if t.JWKSURI != nil {

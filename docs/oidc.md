@@ -148,16 +148,30 @@ print(si + "." + b64(hmac.new(b"a-secret-of-at-least-32-characters-0123", si.enc
 
 ## Signed request objects
 
-A client with keys can send its authorization request as a JWT signed with one of them (JAR, RFC 9101, by value): `/authorize?client_id=api&request=<jwt>`. The object's claims are the request parameters (`response_type`, `redirect_uri`, `scope`, `state`, `nonce`, ...), and only they are used: parameters outside the object, other than `client_id`, are ignored.
+A client with keys can send its authorization request as a JWT signed with one of them (JAR, RFC 9101), by value (`/authorize?client_id=api&request=<jwt>`) or [by reference](#request-objects-by-reference) at a URL it registered. The object's claims are the request parameters (`response_type`, `redirect_uri`, `scope`, `state`, `nonce`, ...), and only they are used: parameters outside the object, other than `client_id`, are ignored.
 
 - **Checks:** signed as an [assertion](#key-based-clients) is (same algorithms and key rules), `aud` is or holds the issuer, `iss` and `client_id`, when present, are the client ID, `exp` and `nbf`, when present, are valid, and the object holds no `request` or `request_uri`. Request objects have no replay check.
 - **Errors:** a failing object, or one from a client without keys, sends the client `invalid_request_object` at the redirect URI given outside the object, without a sign-in page. When the outer parameters name no registered redirect URI (and the client has several), the answer is a 400 page.
 - **Requiring them:** `require_signed_request_object` ("Require signed request objects" on the admin form) makes a plain request `invalid_request`.
-- **`request_uri`** works only for one that [`/par`](#pushed-authorization-requests) issued; any other gets `invalid_request_uri`: IdPify never fetches a URL a client names. Encrypted request objects are not supported.
+- **`request_uri`** works for one that [`/par`](#pushed-authorization-requests) issued and for one of the client's [registered request URIs](#request-objects-by-reference); any other gets `invalid_request_uri` and is never fetched. Encrypted request objects are not supported.
 
-Discovery lists `private_key_jwt`, `token_endpoint_auth_signing_alg_values_supported` (`["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA","HS256"]`, HS256 for [secret-signed assertions](#secret-signed-assertions)) and `request_object_signing_alg_values_supported` (`["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA"]`), `request_parameter_supported: true` and `request_uri_parameter_supported: false`.
+Discovery lists `private_key_jwt`, `token_endpoint_auth_signing_alg_values_supported` (`["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA","HS256"]`, HS256 for [secret-signed assertions](#secret-signed-assertions)) and `request_object_signing_alg_values_supported` (`["RS256","PS256","ES256","RS384","RS512","ES384","EdDSA"]`), `request_parameter_supported: true`, `request_uri_parameter_supported: true` and `require_request_uri_registration: true`.
 
-**Why no `request_uri` by reference.** It would make IdPify fetch a URL from the request itself, which anyone can send. Client keys can come from a URL ([Keys from a URL](#keys-from-a-url)), but that URL is part of the client's registration, and what it answers never reaches the caller.
+### Request objects by reference
+
+The app publishes its signed request object at a URL and sends the browser to `/authorize?client_id=api&request_uri=<that URL>`. IdPify fetches it only when the URL is one of the client's registered request URIs: `request_uris` in the configuration, "Request object URLs" on the admin form, the test API's client settings or [dynamic registration](#dynamic-client-registration).
+
+```json
+{"client_id": "api", "redirect_uris": ["https://app.example/cb"], "jwks_uri": "https://app.example/jwks.json",
+ "token_endpoint_auth_method": "private_key_jwt", "request_uris": ["https://app.example/request.jwt"]}
+```
+
+- **Matching:** the `request_uri` must equal a registered one exactly, fragment included; the fragment (OIDC lets it hold a hash of the content) is never sent. Each registered URL is an absolute `http` or `https` URL without user info.
+- **Fetching:** a GET at every use, so a changed object counts at once; no redirects, the outbound timeout (5 seconds, as for back-channel logout), status 200 and at most 64 KiB. The body, trimmed of white space, is the request object; its content type is not checked. It is then checked exactly as a `request` passed by value, `require_signed_request_object` included.
+- **Errors:** an unregistered `request_uri` is `invalid_request_uri` and is not fetched. A fetch that fails is `invalid_request_uri` with one description; the reason (status, size, timeout, redirect) is in the log. A fetched object that fails its checks is `invalid_request_object`.
+- **Emulated providers:** their authorization paths take only a `request_uri` from `/par` and refuse every other, registered or not, as those providers do; their discovery documents keep `request_uri_parameter_supported: false`.
+
+IdPify fetches only URLs registered for the client, never a URL the request alone names; with [dynamic registration](#dynamic-client-registration) on, an app can register any URL, as it can for `jwks_uri`.
 
 ## Pushed authorization requests
 
@@ -176,7 +190,7 @@ curl -s -u web:web-secret http://localhost:8080/par -d response_type=code \
 - **Using the `request_uri`:** only the pushed parameters count; other parameters on `/authorize` are ignored. A `request_uri` works once (also when the sign-in is abandoned), for 60 seconds, and only with the `client_id` that pushed it. Anything else sends the client `invalid_request_uri` at the redirect URI on `/authorize` (or its only registered one), without a sign-in page; with no registered redirect URI to use, the answer is a 400 page. Pushed requests live in memory: a restart or `/test/reset` forgets them.
 - **Requiring PAR:** `require_pushed_authorization_requests` (in the configuration, as "Require pushed authorization requests" on the admin form, or in registration) makes every authorization request that was not pushed `invalid_request`, a request object sent straight to `/authorize` included.
 
-Discovery lists `pushed_authorization_request_endpoint` (`{issuer}/par`, also under the Entra profile, which has no tenant path for it) and `require_pushed_authorization_requests: false`. `request_uri_parameter_supported` stays `false`: that is about fetching requests by reference, which IdPify does not do.
+Discovery lists `pushed_authorization_request_endpoint` (`{issuer}/par`, also under the Entra profile, which has no tenant path for it) and `require_pushed_authorization_requests: false`. A pushed request cannot carry `request_uri` (RFC 9126); [request objects by reference](#request-objects-by-reference) are sent to `/authorize`.
 
 ## Signed authorization responses (JARM)
 
@@ -379,7 +393,7 @@ curl -s -X DELETE -H "Authorization: Bearer $RAT" http://localhost:8080/register
 - **Housekeeping:** registered clients stay until deleted, also across restarts with a `data_dir`. `/test/reset` removes them.
 - **Browser apps:** `allowed_origins` and `allow_any_origin`, checked like the [configuration settings](#browser-apps-cors) (400 `invalid_client_metadata` for a value that is not an origin, or `*` without `allow_any_origin`). Reads return them.
 - **CIBA:** `backchannel_token_delivery_mode` (`poll` or `ping`; `push` is refused), `backchannel_client_notification_endpoint` (required for `ping`), and `backchannel_user_code_parameter` (only `false`). With CIBA on, `grant_types` may list `urn:openid:params:grant-type:ciba` (not for a public client). `backchannel_authentication_request_signing_alg` is refused: signed CIBA requests are not supported. Reads return them. See [CIBA](#ciba).
-- **Keys:** `jwks` (inline public keys, checked like the `jwks` setting) or `jwks_uri` ([fetched](#keys-from-a-url); not both), `token_endpoint_auth_method` `private_key_jwt` (needs one of them; no secret is issued) or `client_secret_jwt` (a secret is issued, for [HS256 assertions](#secret-signed-assertions)), `require_signed_request_object`, `require_pushed_authorization_requests` and `dpop_bound_access_tokens` (see [DPoP](#dpop); `dpop_nonce` is not registration metadata and is ignored). Reads return them.
+- **Keys:** `jwks` (inline public keys, checked like the `jwks` setting) or `jwks_uri` ([fetched](#keys-from-a-url); not both), `token_endpoint_auth_method` `private_key_jwt` (needs one of them; no secret is issued) or `client_secret_jwt` (a secret is issued, for [HS256 assertions](#secret-signed-assertions)), `request_uris` ([request objects by reference](#request-objects-by-reference)), `require_signed_request_object`, `require_pushed_authorization_requests` and `dpop_bound_access_tokens` (see [DPoP](#dpop); `dpop_nonce` is not registration metadata and is ignored). Reads return them.
 - **Userinfo and ID token encryption:** `userinfo_signed_response_alg`, `id_token_encrypted_response_alg` and `id_token_encrypted_response_enc` (see [Encrypted ID tokens and signed userinfo](#encrypted-id-tokens-and-signed-userinfo)), checked like the configuration settings; reads return them when set, the content encryption with its default.
 - **Authorization response algorithm:** `authorization_signed_response_alg` for [JARM](#signed-authorization-responses-jarm), any enabled algorithm allowed for the profile but HS256; reads return it (RS256 when not given).
 - **ID token algorithm:** `id_token_signed_response_alg`, any enabled algorithm allowed for the profile (see [Signing algorithms](signing-keys.md#signing-algorithms)); reads return it. `HS256` needs a client with a secret (not `none` or `private_key_jwt`), and the issued secret is long enough for it.

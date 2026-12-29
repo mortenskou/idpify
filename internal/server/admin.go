@@ -584,6 +584,7 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 	}
 	jwksText := strings.TrimSpace(form.Get("jwks"))
 	c.JWKSURI = strings.TrimSpace(form.Get("jwks_uri"))
+	c.RequestURIs = strings.Fields(form.Get("request_uris"))
 	storedFault := ""
 	if id != "" {
 		old, err := s.store.Client(id)
@@ -653,6 +654,9 @@ func (s *Server) checkClient(c *store.Client, typ, jwksText, mode, storedFault s
 		if !validRedirectURI(ru) {
 			errMsg = fmt.Sprintf("%q is not a valid absolute URI without a fragment.", ru)
 		}
+	}
+	if err := config.CheckRequestURIs(c.RequestURIs); err != nil {
+		errMsg = "Request object URLs: " + strings.TrimPrefix(err.Error(), "request_uris: ") + "."
 	}
 	if !config.ValidBackchannelLogoutURI(c.BackchannelLogoutURI) {
 		errMsg = "Back-channel logout URI must be an absolute http or https URL without a fragment."

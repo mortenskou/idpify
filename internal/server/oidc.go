@@ -223,7 +223,8 @@ func (s *Server) discoveryDoc(issuer, authorize, token, logout, jwks, device str
 		"authorization_response_iss_parameter_supported": true,
 		"claims_parameter_supported":                     false,
 		"request_parameter_supported":                    true,
-		"request_uri_parameter_supported":                false,
+		"request_uri_parameter_supported":                true,
+		"require_request_uri_registration":               true,
 		"pushed_authorization_request_endpoint":          iss + "/par",
 		"require_pushed_authorization_requests":          false,
 		"backchannel_logout_supported":                   true,
@@ -363,11 +364,17 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	// Without an outer redirect URI that settles it, only a request object
 	// can name one: a valid object is used at once. A failing one falls
 	// through to the 400 page, as its error has nowhere to go.
-	if !src.object && !provided && len(client.RedirectURIs) != 1 && q.Has("request") && !q.Has("request_uri") {
-		if values, desc := s.requestObjectParams(client, q.Get("request")); desc == "" {
-			inner := src
-			inner.object = true
-			return s.validateAuthorization(values, inner)
+	if !src.object && !provided && len(client.RedirectURIs) != 1 {
+		tok, ok := q.Get("request"), q.Has("request") && !q.Has("request_uri")
+		if s.registeredRequestURI(client, q, src) {
+			tok, ok = s.fetchRequestObject(client, q.Get("request_uri"))
+		}
+		if ok {
+			if values, desc := s.requestObjectParams(client, tok); desc == "" {
+				inner := src
+				inner.object = true
+				return s.validateAuthorization(values, inner)
+			}
 		}
 	}
 	if !provided && len(client.RedirectURIs) == 1 {
@@ -439,9 +446,26 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	default:
 		return fail("invalid_request", "unsupported response_mode")
 	}
+	if s.registeredRequestURI(client, q, src) {
+		tok, ok := s.fetchRequestObject(client, q.Get("request_uri"))
+		if !ok {
+			return fail("invalid_request_uri", errRequestURIFetch)
+		}
+		values, desc := s.requestObjectParams(client, tok)
+		if desc != "" {
+			return fail("invalid_request_object", desc)
+		}
+		inner := src
+		inner.object = true
+		return s.validateAuthorization(values, inner)
+	}
 	if !src.object && !src.pushed && q.Has("request_uri") {
+		other := " or one registered for the client in request_uris (other request_uri values are never fetched)"
+		if src.provider {
+			other = " (other request_uri values are never fetched)"
+		}
 		return fail("invalid_request_uri", "request_uri must be one that the pushed authorization request endpoint "+s.cfg.Issuer+
-			"/par issued to this client, used once and within 60 seconds; push the request again (other request_uri values are never fetched)")
+			"/par issued to this client, used once and within 60 seconds"+other)
 	}
 	if !src.pushed && !src.par && client.RequirePushedAuthorizationRequests {
 		return fail("invalid_request", "this client must push its authorization request to "+s.cfg.Issuer+"/par first and send only client_id and the request_uri it gets")

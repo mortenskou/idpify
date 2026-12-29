@@ -128,6 +128,9 @@ type Client struct {
 	// JWKSURI is where the client's public keys are fetched from, instead
 	// of JWKS (jwksuri.go in the server).
 	JWKSURI string `json:"jwks_uri,omitempty"`
+	// RequestURIs are the URLs the client's request objects may be fetched
+	// from.
+	RequestURIs []string `json:"request_uris,omitempty"`
 	// RequireSignedRequestObject refuses authorization requests without a
 	// signed request object.
 	RequireSignedRequestObject bool `json:"require_signed_request_object,omitempty"`

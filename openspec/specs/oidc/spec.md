@@ -22,7 +22,7 @@ The system SHALL serve the same JSON metadata document at `/.well-known/openid-c
 - **THEN** the `issuer` is `{issuer}/T/v2.0` and the endpoint URLs are unchanged
 
 ### Requirement: Metadata states what is supported
-The metadata SHALL list exactly what is implemented: response types `code` and the five implicit and hybrid ones; modes `query`, `fragment`, `form_post` and the four JARM modes; grants `authorization_code`, `implicit`, `refresh_token`, `client_credentials` and each optional grant; enabled algorithms; PKCE `S256`, `plain`; client auth `client_secret_basic`, `client_secret_post`, `none`, `private_key_jwt`, `client_secret_jwt`; ACR `1fa`, `mfa`; the `iss` parameter; request objects by value only.
+The metadata SHALL list exactly what is implemented: response types `code` and the five implicit and hybrid ones; modes `query`, `fragment`, `form_post` and the four JARM modes; grants `authorization_code`, `implicit`, `refresh_token`, `client_credentials` and each optional grant; enabled algorithms; PKCE `S256`, `plain`; client auth `client_secret_basic`, `client_secret_post`, `none`, `private_key_jwt`, `client_secret_jwt`; ACR `1fa`, `mfa`; the `iss` parameter; `request` and `request_uri`.
 
 #### Scenario: Supported features
 - **GIVEN** the password grant is off
@@ -31,7 +31,7 @@ The metadata SHALL list exactly what is implemented: response types `code` and t
 
 #### Scenario: Capability flags
 - **WHEN** a client reads the metadata
-- **THEN** `authorization_response_iss_parameter_supported` is `true`, `request_parameter_supported` is `true` and `request_uri_parameter_supported` is `false`
+- **THEN** `authorization_response_iss_parameter_supported` is `true`, `request_parameter_supported` is `true`, `request_uri_parameter_supported` is `true` and `require_request_uri_registration` is `true`
 
 #### Scenario: Password grant listed
 - **GIVEN** the password grant is on
@@ -112,7 +112,7 @@ Once client and redirect URI are known, the system SHALL report a bad request to
 - **THEN** the client receives `error=invalid_request` by query redirect
 
 #### Scenario: Request object
-- **WHEN** a request carries a `request_uri` that the system did not issue
+- **WHEN** a request carries a `request_uri` that the system did not issue and the client did not register
 - **THEN** the client receives `error=invalid_request_uri` and the system makes no request to that URI
 
 #### Scenario: Bad PKCE method

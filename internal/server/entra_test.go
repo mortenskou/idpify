@@ -167,8 +167,15 @@ func TestEntraEndpoints(t *testing.T) {
 		"pushed_authorization_request_endpoint", "require_pushed_authorization_requests", "backchannel_authentication_endpoint",
 		"backchannel_token_delivery_modes_supported", "backchannel_user_code_parameter_supported", "dpop_signing_alg_values_supported",
 		"authorization_signing_alg_values_supported", "userinfo_signing_alg_values_supported",
-		"id_token_encryption_alg_values_supported", "id_token_encryption_enc_values_supported"}
+		"id_token_encryption_alg_values_supported", "id_token_encryption_enc_values_supported", "require_request_uri_registration"}
 	for k, v := range root {
+		if k == "request_uri_parameter_supported" {
+			// Entra takes only its pushed request URIs.
+			if d[k] != false {
+				t.Errorf("tenant discovery %s = %v", k, d[k])
+			}
+			continue
+		}
 		if k == "response_modes_supported" {
 			// Entra has no JARM.
 			if got := mustJSON(d[k]); got != `["query","fragment","form_post"]` {

@@ -3,7 +3,11 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/mortenskou/idpify/internal/jose"
@@ -70,4 +74,66 @@ func (s *Server) requestObjectParams(c *store.Client, tok string) (url.Values, s
 	}
 	q.Set("client_id", c.ID)
 	return q, ""
+}
+
+// Request objects by reference (RFC 9101 section 5.2): a request_uri that is
+// one of the client's registered request URIs is fetched at every use with
+// the outbound client (no redirects, the outbound timeout), status 200 and
+// at most requestObjectMaxBody bytes, and its body is then a request object
+// passed by value. A URL the request alone names is never fetched.
+
+const (
+	requestObjectMaxBody = 64 << 10
+	// errRequestURIFetch is the one description a caller gets for every
+	// failure to fetch a registered request_uri.
+	errRequestURIFetch = "the request object could not be fetched from the request_uri; the reason is in the identity provider's log"
+)
+
+// registeredRequestURI reports whether q's request_uri is to be fetched:
+// one of the client's registered request URIs, compared exactly, in a
+// request that is not itself a request object or a pushed request, at
+// IdPify's own authorization endpoint.
+func (s *Server) registeredRequestURI(c *store.Client, q url.Values, src authzSource) bool {
+	return !src.object && !src.pushed && !src.provider && !src.par && q.Has("request_uri") &&
+		slices.Contains(c.RequestURIs, q.Get("request_uri"))
+}
+
+// fetchRequestObject GETs a registered request URI without its fragment and
+// returns the request object it holds; a failure is logged.
+func (s *Server) fetchRequestObject(c *store.Client, uri string) (string, bool) {
+	tok, err := s.getRequestObject(uri)
+	if err != nil {
+		s.log.Warn("request object could not be fetched", "client", c.ID, "request_uri", uri, "err", err)
+		return "", false
+	}
+	return tok, true
+}
+
+func (s *Server) getRequestObject(uri string) (string, error) {
+	u, err := url.Parse(uri)
+	if err != nil {
+		return "", err
+	}
+	u.Fragment, u.RawFragment = "", ""
+	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/oauth-authz-req+jwt, application/jwt")
+	res, err := s.outboundClient().Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("the answer was status %d, not 200", res.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, requestObjectMaxBody+1))
+	if err != nil {
+		return "", fmt.Errorf("reading the answer: %w", err)
+	}
+	if len(body) > requestObjectMaxBody {
+		return "", fmt.Errorf("the answer is over %d KiB", requestObjectMaxBody>>10)
+	}
+	return strings.TrimSpace(string(body)), nil
 }
