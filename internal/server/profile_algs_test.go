@@ -15,8 +15,16 @@ func TestGoogleAdminFormRS256Only(t *testing.T) {
 	e := newGoogle(t, googleWith(""), withAlgs("PS256"))
 	a, csrf := e.signIn("admin", "admin-pass")
 	_, page := a.get("/admin/clients/web")
-	if strings.Contains(page, `value="PS256"`) {
-		t.Error("the form offers PS256 under the Google profile")
+	// IdPify's own signing algorithms; the CIBA select lists what the
+	// client signs its requests with, which the profile does not limit.
+	for _, name := range []string{"id_token_signed_response_alg", "access_token_signed_response_alg", "authorization_signed_response_alg", "userinfo_signed_response_alg"} {
+		sel, ok := selectOf(page, name)
+		if !ok {
+			t.Fatalf("no %s select", name)
+		}
+		if strings.Contains(sel, `value="PS256"`) {
+			t.Errorf("the %s select offers PS256 under the Google profile", name)
+		}
 	}
 	res, body := a.post("/admin/clients/web", url.Values{"csrf": {csrf}, "redirect_uris": {"http://app.test/cb"},
 		"id_token_signed_response_alg": {"PS256"}})
@@ -75,4 +83,17 @@ func TestEntraClientPS256Token(t *testing.T) {
 	e := newEnvCfg(t, chain(withAlgs("PS256"), withTenant, withClientAlgs("web", "PS256", "")))
 	_, tok := e.codeFlow("/authorize", "/token", "openid")
 	e.wantSignedBy("ID token", tok["id_token"].(string), "PS256")
+}
+
+// selectOf returns the select element named name in a page.
+func selectOf(page, name string) (string, bool) {
+	i := strings.Index(page, `name="`+name+`"`)
+	if i < 0 {
+		return "", false
+	}
+	j := strings.Index(page[i:], "</select>")
+	if j < 0 {
+		return "", false
+	}
+	return page[i : i+j], true
 }

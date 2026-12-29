@@ -43,8 +43,11 @@ type User struct {
 	Groups       []string       `json:"groups,omitempty"`
 	Claims       map[string]any `json:"claims,omitempty"`
 	PasswordHash string         `json:"password_hash"`
-	Admin        bool           `json:"admin,omitempty"`
-	Disabled     bool           `json:"disabled,omitempty"`
+	// CIBAUserCodeHash is the hash of the user's CIBA user code (as
+	// passwords are hashed); empty for none.
+	CIBAUserCodeHash string `json:"ciba_user_code_hash,omitempty"`
+	Admin            bool   `json:"admin,omitempty"`
+	Disabled         bool   `json:"disabled,omitempty"`
 	// MFA is "required" to force a second factor for this user, else "".
 	MFA          string `json:"mfa,omitempty"`
 	TOTPSecret   string `json:"totp_secret,omitempty"`
@@ -165,9 +168,14 @@ type Client struct {
 	// for poll, "ping" to be notified at
 	// BackchannelClientNotificationEndpoint (kept, and ignored, on a poll
 	// client).
-	BackchannelTokenDeliveryMode          string    `json:"backchannel_token_delivery_mode,omitempty"`
-	BackchannelClientNotificationEndpoint string    `json:"backchannel_client_notification_endpoint,omitempty"`
-	CreatedAt                             time.Time `json:"created_at"`
+	BackchannelTokenDeliveryMode          string `json:"backchannel_token_delivery_mode,omitempty"`
+	BackchannelClientNotificationEndpoint string `json:"backchannel_client_notification_endpoint,omitempty"`
+	// BackchannelUserCodeParameter makes the client's CIBA requests carry
+	// the user's CIBA user code; BackchannelAuthRequestSigningAlg makes
+	// them signed with that algorithm ("" for unsigned allowed).
+	BackchannelUserCodeParameter     bool      `json:"backchannel_user_code_parameter,omitempty"`
+	BackchannelAuthRequestSigningAlg string    `json:"backchannel_authentication_request_signing_alg,omitempty"`
+	CreatedAt                        time.Time `json:"created_at"`
 	// Registration is set on clients that registered themselves through
 	// dynamic client registration; nil for configured and admin-made ones.
 	Registration *Registration `json:"registration,omitempty"`

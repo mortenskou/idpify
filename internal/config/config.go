@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/mortenskou/idpify/internal/jose"
 )
@@ -317,6 +318,9 @@ type UserSeed struct {
 	// TOTPSecret pre-enrolls TOTP with a fixed base32 seed so tests can
 	// compute codes themselves.
 	TOTPSecret string `json:"totp_secret"`
+	// CIBAUserCode is the user's CIBA user code, which clients with
+	// backchannel_user_code_parameter must send; empty for none.
+	CIBAUserCode string `json:"ciba_user_code"`
 }
 
 // ClientSeed creates an OIDC/OAuth client on first start.
@@ -407,10 +411,13 @@ type ClientSeed struct {
 	// BackchannelTokenDeliveryMode is the client's CIBA delivery mode:
 	// "poll" (the default) or "ping", which needs
 	// BackchannelClientNotificationEndpoint. BackchannelUserCodeParameter
-	// may only be false: user codes are not supported.
+	// makes its requests carry the user's CIBA user code;
+	// BackchannelAuthRequestSigningAlg makes them signed with that
+	// algorithm.
 	BackchannelTokenDeliveryMode          string `json:"backchannel_token_delivery_mode"`
 	BackchannelClientNotificationEndpoint string `json:"backchannel_client_notification_endpoint"`
 	BackchannelUserCodeParameter          bool   `json:"backchannel_user_code_parameter"`
+	BackchannelAuthRequestSigningAlg      string `json:"backchannel_authentication_request_signing_alg"`
 }
 
 // CIBA token delivery modes.
@@ -423,8 +430,8 @@ const (
 // configuration, the admin UI and registration: the mode is empty, poll or
 // ping; a ping client has an absolute http or https notification endpoint
 // without a fragment (a poll client may keep one, which is checked the same
-// way); user codes are not supported. The error names the field.
-func CheckCIBADelivery(mode, endpoint string, userCode bool) error {
+// way). The error names the field.
+func CheckCIBADelivery(mode, endpoint string) error {
 	switch mode {
 	case "", CIBAPoll, CIBAPing:
 	case "push":
@@ -438,8 +445,32 @@ func CheckCIBADelivery(mode, endpoint string, userCode bool) error {
 	if !ValidBackchannelLogoutURI(endpoint) {
 		return fmt.Errorf("backchannel_client_notification_endpoint %q must be an absolute http or https URI without a fragment", endpoint)
 	}
-	if userCode {
-		return errors.New("backchannel_user_code_parameter must be false: user codes are not supported")
+	return nil
+}
+
+// CheckCIBASigningAlg is the rule for backchannel_authentication_request_signing_alg,
+// in the configuration, the admin UI, registration and the test API: empty,
+// or a client JWT algorithm on a client with keys to verify it with.
+func CheckCIBASigningAlg(alg string, jwks json.RawMessage, jwksURI string) error {
+	switch {
+	case alg == "":
+		return nil
+	case !slices.Contains(jose.ClientAlgs, alg):
+		return fmt.Errorf("backchannel_authentication_request_signing_alg %q is not one of: %s", alg, strings.Join(jose.ClientAlgs, ", "))
+	case len(jwks) == 0 && jwksURI == "":
+		return errors.New("backchannel_authentication_request_signing_alg needs the client's public keys (jwks or jwks_uri) to verify signed requests with")
+	}
+	return nil
+}
+
+// MinCIBAUserCode is the shortest CIBA user code.
+const MinCIBAUserCode = 4
+
+// CheckCIBAUserCode is the rule for a user's CIBA user code: empty for
+// none, or at least MinCIBAUserCode characters.
+func CheckCIBAUserCode(code string) error {
+	if code != "" && utf8.RuneCountInString(code) < MinCIBAUserCode {
+		return fmt.Errorf("ciba_user_code must be at least %d characters", MinCIBAUserCode)
 	}
 	return nil
 }
@@ -708,7 +739,10 @@ func (c *Config) applyDefaults() error {
 			return fmt.Errorf("client %q: %w", cl.ClientID, err)
 		}
 		cl.AllowedOrigins = origins
-		if err := CheckCIBADelivery(cl.BackchannelTokenDeliveryMode, cl.BackchannelClientNotificationEndpoint, cl.BackchannelUserCodeParameter); err != nil {
+		if err := CheckCIBADelivery(cl.BackchannelTokenDeliveryMode, cl.BackchannelClientNotificationEndpoint); err != nil {
+			return fmt.Errorf("client %q: %w", cl.ClientID, err)
+		}
+		if err := CheckCIBASigningAlg(cl.BackchannelAuthRequestSigningAlg, cl.JWKS, cl.JWKSURI); err != nil {
 			return fmt.Errorf("client %q: %w", cl.ClientID, err)
 		}
 		if cl.TokenExchange && cl.Public {
@@ -815,6 +849,9 @@ func (c *Config) checkUnique() error {
 		}
 		if users[name] {
 			return fmt.Errorf("duplicate user %q", u.Username)
+		}
+		if err := CheckCIBAUserCode(u.CIBAUserCode); err != nil {
+			return fmt.Errorf("user %q: %w", u.Username, err)
 		}
 		users[name] = true
 	}

@@ -156,7 +156,7 @@ CIBA SHALL be available only when `ciba.enabled` is true. When it is off, `/bc-a
 - **THEN** loading fails naming `ciba.interval`, or `ciba.request_lifetime`
 
 ### Requirement: Clients choose a token delivery mode
-A client SHALL accept `backchannel_token_delivery_mode` (`poll`, the default, or `ping`) and `backchannel_client_notification_endpoint` from the configuration, the admin client form and dynamic registration, which SHALL return them. A ping client MUST have an absolute `http` or `https` endpoint without a fragment. Push mode, user codes and signed authentication requests are not supported. Invalid settings MUST be refused naming the field, and nothing is saved.
+A client SHALL accept the CIBA settings `backchannel_token_delivery_mode` (`poll` or `ping`), `backchannel_client_notification_endpoint`, `backchannel_user_code_parameter` and `backchannel_authentication_request_signing_alg` from the configuration, admin form and registration, which SHALL return them. Ping needs an `http(s)` endpoint without a fragment; the algorithm must be a client JWT one, with keys. Push mode is not supported. Invalid settings MUST be refused, saving nothing.
 
 #### Scenario: Ping client in the configuration
 - **GIVEN** client `bank` configured with `backchannel_token_delivery_mode` `ping` and `backchannel_client_notification_endpoint` `http://bank.test/cb`
@@ -169,8 +169,13 @@ A client SHALL accept `backchannel_token_delivery_mode` (`poll`, the default, or
 - **THEN** the answer is 201 and carries the grant type, the mode and the endpoint, and reading the registration returns them
 
 #### Scenario: Invalid delivery settings
-- **WHEN** the mode is `push`, or `ping` without an endpoint, or `ping` with endpoint `ftp://bank.test/cb` or `http://bank.test/cb#x`, or `backchannel_user_code_parameter` is `true`, in the configuration, the admin form or a registration
+- **WHEN** the mode is `push`, or `ping` without an endpoint, or `ping` with endpoint `ftp://bank.test/cb` or `http://bank.test/cb#x`, or `backchannel_authentication_request_signing_alg` is `HS256`, or `RS256` on a client without keys, in the configuration, the admin form or a registration
 - **THEN** loading fails naming the field, the form answers 400 naming the problem, registration answers 400 `invalid_client_metadata`, and nothing is saved
+
+#### Scenario: User code and signing registered
+- **GIVEN** CIBA and registration enabled
+- **WHEN** an app registers with the CIBA grant type, `backchannel_user_code_parameter` `true`, `backchannel_authentication_request_signing_alg` `ES256` and `jwks` holding a P-256 key
+- **THEN** the answer is 201 and carries both settings, and reading the registration returns them
 
 ### Requirement: A client starts a backchannel authentication request
 With CIBA on, `POST /bc-authorize` SHALL authenticate the client as the token endpoint does and, for a valid request, answer 200 JSON with a single-use `auth_req_id`, `expires_in` (the request lifetime, or `requested_expiry` when given) and `interval`, and store a pending request for the named user. A failed client authentication MUST answer 401 `invalid_client`; a public client MUST get 400 `unauthorized_client`; neither creates a request.
@@ -204,7 +209,7 @@ A request SHALL name its user with exactly one of `login_hint` (a username, or a
 - **THEN** the first four responses are 400 `unknown_user_id`, the last three are 400 `invalid_request`, and no request is created
 
 ### Requirement: Request parameters are checked
-The `scope` MUST contain `openid` (else 400 `invalid_scope`). `binding_message` MUST be at most 100 characters without control characters (else 400 `invalid_binding_message`). `requested_expiry` MUST be 1 to 3600 seconds, `user_code` MUST NOT be sent, and a ping client MUST send a `client_notification_token` (else 400 `invalid_request`). Refused requests are not stored. `acr_values` containing `mfa` SHALL make the request need a second factor.
+The `scope` MUST contain `openid` (else 400 `invalid_scope`). `binding_message` MUST be at most 100 characters without control characters (else 400 `invalid_binding_message`). `requested_expiry` MUST be 1 to 3600 seconds, only a client with `backchannel_user_code_parameter` MAY send `user_code`, and a ping client MUST send a `client_notification_token` (else 400 `invalid_request`). Refused requests are not stored. `acr_values` containing `mfa` SHALL make the request need a second factor.
 
 #### Scenario: Invalid parameters
 - **GIVEN** CIBA on, poll client `bank` and ping client `pingbank`
@@ -376,12 +381,12 @@ With CIBA on and the test API key, `POST /test/ciba/approve` and `POST /test/cib
 - **THEN** the answers are 400 `invalid_request`, 404, 404 and 401, and the request is still pending
 
 ### Requirement: Discovery advertises CIBA
-With CIBA on, root discovery without a profile, and the discovery of a profile whose provider has CIBA (Okta, Auth0), SHALL list `backchannel_authentication_endpoint` `{issuer}/bc-authorize`, `backchannel_token_delivery_modes_supported` `["poll","ping"]`, `backchannel_user_code_parameter_supported` `false`, and the CIBA grant type. Other profile discovery MUST NOT. There SHALL be no tenant alias.
+With CIBA on, root discovery without a profile, and the discovery of a profile whose provider has CIBA (Okta, Auth0), SHALL list `backchannel_authentication_endpoint` `{issuer}/bc-authorize`, `backchannel_token_delivery_modes_supported` `["poll","ping"]`, `backchannel_user_code_parameter_supported` `true`, `backchannel_authentication_request_signing_alg_values_supported` (the client JWT algorithms) and the CIBA grant type. Other profile discovery MUST NOT. There SHALL be no tenant alias.
 
 #### Scenario: Discovery lists CIBA
 - **GIVEN** CIBA on and Entra tenant ID `T`
 - **WHEN** a client reads `/.well-known/openid-configuration` and `/T/v2.0/.well-known/openid-configuration`
-- **THEN** the root document lists the endpoint `{issuer}/bc-authorize`, the two modes, `backchannel_user_code_parameter_supported` `false` and the CIBA grant type, the tenant document lists none of them, and a POST to `/T/bc-authorize` is 404
+- **THEN** the root document lists the endpoint `{issuer}/bc-authorize`, the two modes, `backchannel_user_code_parameter_supported` `true`, the signing algorithms and the CIBA grant type, the tenant document lists none of them, and a POST to `/T/bc-authorize` is 404
 
 #### Scenario: Provider with CIBA
 - **GIVEN** CIBA on and the Auth0 profile
@@ -413,3 +418,41 @@ Tokens for a request allowed on the account page SHALL carry that session's `sid
 - **GIVEN** `bank` with a back-channel logout URI, a request of `bank` approved through the test API, and `alice` signed in in a browser
 - **WHEN** `alice` signs out
 - **THEN** `bank`'s back-channel logout URI receives nothing
+
+### Requirement: Users have a CIBA user code
+A user MAY have a CIBA user code, a secret known only to the user, set as `ciba_user_code` in the configuration (at least 4 characters), in the admin user form, where it can also be removed, and through the test API's users. It SHALL be stored hashed and never shown.
+
+#### Scenario: User code in the configuration and the admin form
+- **GIVEN** user `alice` configured with `ciba_user_code` `4711` and `bob` with none
+- **WHEN** an administrator opens both users' pages, sets `bob`'s code to `2468`, and removes `alice`'s
+- **THEN** the pages show that `alice` has a code and `bob` none without showing it, and afterwards `bob`'s code is `2468` and `alice` has none
+
+#### Scenario: Too short a user code
+- **WHEN** a user is configured with `ciba_user_code` `123`, or the admin form sets it
+- **THEN** loading fails naming `ciba_user_code`, and the form answers 400 and saves nothing
+
+### Requirement: Clients with user codes send them
+A request from a client with `backchannel_user_code_parameter` MUST carry `user_code` (else 400 `missing_user_code`), and it MUST be the named user's CIBA user code (else 400 `invalid_user_code`, also for a user without one). No request is created then.
+
+#### Scenario: User code checked
+- **GIVEN** CIBA on, client `bank` with `backchannel_user_code_parameter`, `alice` with CIBA user code `4711` and `bob` with none
+- **WHEN** `bank` sends valid requests for `alice` without `user_code`, with `user_code=1234` and with `user_code=4711`, and one for `bob` with `user_code=4711`
+- **THEN** the answers are 400 `missing_user_code`, 400 `invalid_user_code`, 200, and 400 `invalid_user_code`, and `alice` has one sign-in request
+
+### Requirement: Signed authentication requests
+A request MAY carry its parameters in `request`, a JWT signed with the client's keys under the client JWT rules, with `aud` the issuer, `iss` the client ID, `exp`, `iat`, `nbf` and `jti`; its claims are then the request's parameters, and other parameters but client authentication are ignored. A client with `backchannel_authentication_request_signing_alg` MUST send it signed with that algorithm. Anything else MUST get 400 `invalid_request`, creating nothing.
+
+#### Scenario: Signed request accepted
+- **GIVEN** CIBA on and client `bank` with an RSA key
+- **WHEN** `bank` posts `request`, signed with its key, holding `login_hint` `alice`, `scope` `openid` and `binding_message` `Order 4711` with the required claims, and a `login_hint` `bob` outside it
+- **THEN** the response is 200, and `alice`'s sign-in requests list one from `bank` showing "Order 4711"
+
+#### Scenario: Invalid signed requests
+- **GIVEN** CIBA on and client `bank` with an RSA key
+- **WHEN** `bank` posts requests signed with another key, without `jti`, without `nbf`, with an `exp` in the past, with `aud` another issuer, and with `iss` another client
+- **THEN** each answer is 400 `invalid_request` and no request is created
+
+#### Scenario: Signing required
+- **GIVEN** CIBA on and client `bank` with an RSA and a P-256 key and `backchannel_authentication_request_signing_alg` `RS256`
+- **WHEN** `bank` posts a valid unsigned request, one signed with ES256, and one signed with RS256
+- **THEN** the answers are 400 `invalid_request` twice and then 200

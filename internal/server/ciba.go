@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -98,6 +99,19 @@ func (s *Server) handleBCAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := r.PostForm
+	// A signed request's claims are the request's parameters (CIBA
+	// section 7.1.1); a client with a signing algorithm must sign.
+	if tok := f.Get("request"); tok != "" {
+		params, msg := s.cibaRequestParams(client, tok)
+		if msg != "" {
+			tokenError(w, oauthError{400, "invalid_request", msg})
+			return
+		}
+		f = params
+	} else if a := client.BackchannelAuthRequestSigningAlg; a != "" {
+		tokenError(w, oauthError{400, "invalid_request", "this client signs its requests (backchannel_authentication_request_signing_alg " + a + "): send the parameters as a request JWT"})
+		return
+	}
 	lifetime, oerr := s.checkBCRequest(client, f)
 	if oerr != nil {
 		tokenError(w, *oerr)
@@ -109,6 +123,17 @@ func (s *Server) handleBCAuthorize(w http.ResponseWriter, r *http.Request) {
 		// failed.
 		tokenError(w, oauthError{400, "unknown_user_id", "the hint names no user who can sign in, or the ID token was not issued to this client by this provider"})
 		return
+	}
+	// The user code is checked like a password, after the user is known.
+	if client.BackchannelUserCodeParameter {
+		ok := u.CIBAUserCodeHash != "" && store.CheckPassword(u.CIBAUserCodeHash, f.Get("user_code"))
+		if u.CIBAUserCodeHash == "" {
+			store.DummyCheck()
+		}
+		if !ok {
+			tokenError(w, oauthError{400, "invalid_user_code", "user_code is not this user's CIBA user code"})
+			return
+		}
 	}
 	now := s.now()
 	req := &cibaRequest{
@@ -148,8 +173,11 @@ func (s *Server) checkBCRequest(client *store.Client, f url.Values) (time.Durati
 	if f.Has("login_hint_token") {
 		return bad("invalid_request", "login_hint_token is not supported; send login_hint (a username or email address) or id_token_hint")
 	}
-	if f.Has("user_code") {
-		return bad("invalid_request", "user_code is not supported (backchannel_user_code_parameter_supported is false)")
+	switch {
+	case f.Has("user_code") && !client.BackchannelUserCodeParameter:
+		return bad("invalid_request", "user_code is sent, but this client does not use user codes (backchannel_user_code_parameter)")
+	case client.BackchannelUserCodeParameter && f.Get("user_code") == "":
+		return bad("missing_user_code", "this client must send the user's CIBA user code as user_code")
 	}
 	if (f.Get("login_hint") != "") == (f.Get("id_token_hint") != "") {
 		return bad("invalid_request", "send exactly one of login_hint and id_token_hint")
@@ -619,4 +647,42 @@ func (s *Server) handleTestCIBAAnswer(allow bool) http.HandlerFunc {
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// cibaRequestParams verifies a signed authentication request (CIBA section
+// 7.1.1) like a request object, with the algorithm the client registered
+// and every claim the section requires, and returns its parameters, or a
+// description of why it is refused.
+func (s *Server) cibaRequestParams(c *store.Client, tok string) (url.Values, string) {
+	if a := c.BackchannelAuthRequestSigningAlg; a != "" {
+		if alg := jwtAlg(tok); alg != a {
+			return nil, fmt.Sprintf("request: it is signed with %q, but this client signs with %s (backchannel_authentication_request_signing_alg)", alg, a)
+		}
+	}
+	q, msg := s.requestObjectParams(c, tok)
+	if msg != "" {
+		return nil, strings.Replace(msg, "request object", "request", 1)
+	}
+	for _, name := range []string{"iss", "exp", "iat", "nbf", "jti"} {
+		if !q.Has(name) {
+			return nil, "request: it must have " + name
+		}
+	}
+	return q, ""
+}
+
+// jwtAlg is the alg of a JWT's header, "" when it has none.
+func jwtAlg(tok string) string {
+	head, _, _ := strings.Cut(tok, ".")
+	b, err := base64.RawURLEncoding.DecodeString(head)
+	if err != nil {
+		return ""
+	}
+	var h struct {
+		Alg string `json:"alg"`
+	}
+	if json.Unmarshal(b, &h) != nil {
+		return ""
+	}
+	return h.Alg
 }

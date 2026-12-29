@@ -67,12 +67,14 @@ func TestCIBAClientFields(t *testing.T) {
 // Spec: decoupled-flows / Invalid delivery settings
 func TestCIBAInvalidDeliverySettings(t *testing.T) {
 	t.Parallel()
+	keys := jwkSet(testRSAJWK(t, 2048, "k1"))
 	for extra, want := range map[string]string{
 		`, "backchannel_token_delivery_mode": "push", "backchannel_client_notification_endpoint": "http://bank.test/cb"`:   "backchannel_token_delivery_mode",
 		`, "backchannel_token_delivery_mode": "ping"`:                                                                      "backchannel_client_notification_endpoint",
 		`, "backchannel_token_delivery_mode": "ping", "backchannel_client_notification_endpoint": "ftp://bank.test/cb"`:    "backchannel_client_notification_endpoint",
 		`, "backchannel_token_delivery_mode": "ping", "backchannel_client_notification_endpoint": "http://bank.test/cb#x"`: "backchannel_client_notification_endpoint",
-		`, "backchannel_user_code_parameter": true`:                                                                        "backchannel_user_code_parameter",
+		`, "backchannel_authentication_request_signing_alg": "HS256", "jwks": ` + keys:                                     "backchannel_authentication_request_signing_alg",
+		`, "backchannel_authentication_request_signing_alg": "RS256"`:                                                      "backchannel_authentication_request_signing_alg",
 	} {
 		_, err := Load(writeConfig(t, cibaClient(extra)))
 		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), `client "bank"`) {
@@ -90,5 +92,23 @@ func TestCIBAFaultNames(t *testing.T) {
 		if err != nil || c.Clients[0].Fault != f {
 			t.Errorf("fault %s: %v", f, err)
 		}
+	}
+}
+
+// Spec: decoupled-flows / Too short a user code
+// (the configuration; the admin form's half is in internal/server)
+func TestCIBAUserCodeConfig(t *testing.T) {
+	t.Parallel()
+	body := func(code string) string {
+		return `{"admin": {"username": "admin", "password": "pw"}, "users": [{"username": "alice", "password": "a", "ciba_user_code": "` + code + `"}]}`
+	}
+	wantLoadErr(t, "short", body("123"), "ciba_user_code", "alice")
+	c, err := Load(writeConfig(t, body("4711")))
+	if err != nil || c.Users[0].CIBAUserCode != "4711" {
+		t.Fatalf("valid: %v", err)
+	}
+	keys := jwkSet(testRSAJWK(t, 2048, "k1"))
+	if _, err := Load(writeConfig(t, cibaClient(`, "backchannel_user_code_parameter": true, "backchannel_authentication_request_signing_alg": "PS256", "jwks": `+keys))); err != nil {
+		t.Fatalf("client with both settings: %v", err)
 	}
 }

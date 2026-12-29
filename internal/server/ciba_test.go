@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mortenskou/idpify/internal/config"
+	"github.com/mortenskou/idpify/internal/jose"
 )
 
 // Client-Initiated Backchannel Authentication (openspec change ciba).
@@ -120,8 +121,9 @@ func TestCIBAInvalidDeliverySettings(t *testing.T) {
 		"ping without endpoint":  {"backchannel_token_delivery_mode": "ping"},
 		"ftp endpoint":           {"backchannel_token_delivery_mode": "ping", "backchannel_client_notification_endpoint": "ftp://bank.test/cb"},
 		"endpoint with fragment": {"backchannel_token_delivery_mode": "ping", "backchannel_client_notification_endpoint": "http://bank.test/cb#x"},
-		"user code parameter":    {"backchannel_user_code_parameter": true},
-		"signed requests":        {"backchannel_authentication_request_signing_alg": "RS256"},
+		"signing with HS256":     {"backchannel_authentication_request_signing_alg": "HS256", "jwks": json.RawMessage(jwksOf(rsaKey("k1")))},
+		"signing without keys":   {"backchannel_authentication_request_signing_alg": "RS256"},
+		"user code not boolean":  {"backchannel_user_code_parameter": "yes"},
 		"mode not a string":      {"backchannel_token_delivery_mode": 7},
 		"public client":          {"grant_types": []string{cibaGrantType}, "token_endpoint_auth_method": "none"},
 	} {
@@ -1228,13 +1230,13 @@ func TestCIBADiscovery(t *testing.T) {
 	e := newEnvCfg(t, func(c *config.Config) { withTenant(c); withCIBA(c) })
 	d := e.discovery("/.well-known/openid-configuration")
 	wantCIBADiscovery(t, "root", e, d)
-	if _, has := d["backchannel_authentication_request_signing_alg_values_supported"]; has {
-		t.Errorf("root discovery offers signed CIBA requests")
+	if got := mustJSON(d["backchannel_authentication_request_signing_alg_values_supported"]); got != mustJSON(jose.ClientAlgs) {
+		t.Errorf("root discovery signing algorithms %s", got)
 	}
 	// Entra has no CIBA: its tenant document lists none of it.
 	td := e.discovery("/" + tenant + "/v2.0/.well-known/openid-configuration")
 	if has := discoveryHas(td, "backchannel_authentication_endpoint", "backchannel_token_delivery_modes_supported",
-		"backchannel_user_code_parameter_supported"); has != nil || strings.Contains(mustJSON(td["grant_types_supported"]), cibaGrantType) {
+		"backchannel_user_code_parameter_supported", "backchannel_authentication_request_signing_alg_values_supported"); has != nil || strings.Contains(mustJSON(td["grant_types_supported"]), cibaGrantType) {
 		t.Errorf("tenant discovery lists CIBA: %v %v", has, td["grant_types_supported"])
 	}
 	if st, _ := e.bcAuthorize("bank", "bank-secret", "scope", "openid", "login_hint", "alice"); st != 200 {
@@ -1249,7 +1251,7 @@ func TestCIBADiscovery(t *testing.T) {
 func wantCIBADiscovery(t *testing.T, what string, e *env, d map[string]any) {
 	t.Helper()
 	if d["backchannel_authentication_endpoint"] != e.ts.URL+"/bc-authorize" || mustJSON(d["backchannel_token_delivery_modes_supported"]) != `["poll","ping"]` ||
-		d["backchannel_user_code_parameter_supported"] != false || !strings.Contains(mustJSON(d["grant_types_supported"]), `"`+cibaGrantType+`"`) {
+		d["backchannel_user_code_parameter_supported"] != true || !strings.Contains(mustJSON(d["grant_types_supported"]), `"`+cibaGrantType+`"`) {
 		t.Errorf("%s: %v %v %v %v", what, d["backchannel_authentication_endpoint"], d["backchannel_token_delivery_modes_supported"],
 			d["backchannel_user_code_parameter_supported"], d["grant_types_supported"])
 	}

@@ -175,6 +175,16 @@ func applyUserSeed(u *store.User, us config.UserSeed) error {
 		}
 		u.PasswordHash = h
 	}
+	switch {
+	case us.CIBAUserCode == "":
+		u.CIBAUserCodeHash = ""
+	case u.CIBAUserCodeHash == "" || !store.CheckPassword(u.CIBAUserCodeHash, us.CIBAUserCode):
+		h, err := store.HashPassword(us.CIBAUserCode)
+		if err != nil {
+			return err
+		}
+		u.CIBAUserCodeHash = h
+	}
 	if u.TOTPSecret != us.TOTPSecret || !u.TOTPEnabled {
 		u.TOTPLastStep, u.TOTPEnrolledAt = 0, time.Time{}
 		if us.TOTPSecret != "" {
@@ -206,6 +216,8 @@ func (s *Server) seedClient(st *store.Store, cs config.ClientSeed, overwrite boo
 		UserinfoAlg: cs.UserinfoAlg, IDTokenEncAlg: cs.IDTokenEncAlg, IDTokenEncEnc: cs.IDTokenEncEnc,
 		AllowedOrigins: cs.AllowedOrigins, AllowAnyOrigin: cs.AllowAnyOrigin, EmptyGroups: cs.EmptyGroups,
 		BackchannelTokenDeliveryMode:          normalizeDeliveryMode(cs.BackchannelTokenDeliveryMode),
+		BackchannelUserCodeParameter:          cs.BackchannelUserCodeParameter,
+		BackchannelAuthRequestSigningAlg:      cs.BackchannelAuthRequestSigningAlg,
 		BackchannelClientNotificationEndpoint: cs.BackchannelClientNotificationEndpoint}
 	c.JWKSURI = cs.JWKSURI
 	c.RequestURIs = slices.Clone(cs.RequestURIs)

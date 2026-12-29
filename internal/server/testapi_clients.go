@@ -60,6 +60,8 @@ type testClient struct {
 	EmptyGroups                           *bool            `json:"empty_groups"`
 	BackchannelTokenDeliveryMode          *string          `json:"backchannel_token_delivery_mode"`
 	BackchannelClientNotificationEndpoint *string          `json:"backchannel_client_notification_endpoint"`
+	BackchannelUserCodeParameter          *bool            `json:"backchannel_user_code_parameter"`
+	BackchannelAuthRequestSigningAlg      *string          `json:"backchannel_authentication_request_signing_alg"`
 }
 
 func set[T any](dst *T, v *T) {
@@ -111,6 +113,8 @@ func (t testClient) apply(c *store.Client) (mode, jwksText string) {
 	set(&c.AllowAnyOrigin, t.AllowAnyOrigin)
 	set(&c.EmptyGroups, t.EmptyGroups)
 	set(&c.BackchannelClientNotificationEndpoint, t.BackchannelClientNotificationEndpoint)
+	set(&c.BackchannelUserCodeParameter, t.BackchannelUserCodeParameter)
+	set(&c.BackchannelAuthRequestSigningAlg, t.BackchannelAuthRequestSigningAlg)
 	mode = deliveryModeOr(c.BackchannelTokenDeliveryMode)
 	if t.BackchannelTokenDeliveryMode != nil {
 		mode = *t.BackchannelTokenDeliveryMode

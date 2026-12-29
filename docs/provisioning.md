@@ -64,7 +64,7 @@ Only string claims are sent, and empty values are left out. The manager is sent 
 
 | Endpoint | Does |
 |---|---|
-| `POST /test/users`, `PATCH /test/users/{username}`, `DELETE /test/users/{username}` | Creates, changes or deletes a user (JSON body: `username`, `password`, `email`, `name`, `groups`, `claims`, `disabled`, `admin`; a change applies only the fields given) and provisions it. Answers `{"id", "username", "provisioning": [{"target", "succeeded", "failed"}]}`. The configured admin can't be changed or deleted (400). |
+| `POST /test/users`, `PATCH /test/users/{username}`, `DELETE /test/users/{username}` | Creates, changes or deletes a user (JSON body: `username`, `password`, `email`, `name`, `groups`, `claims`, `disabled`, `admin`, `ciba_user_code` (at least 4 characters; `""` removes it); a change applies only the fields given) and provisions it. Answers `{"id", "username", "provisioning": [{"target", "succeeded", "failed"}]}`. The configured admin can't be changed or deleted (400). |
 | `POST /test/provisioning/{target}/sync` | Provision now; with `{"restart": true}`, Restart provisioning. Answers `{"target", "succeeded", "failed"}`. |
 | `POST /test/provisioning/{target}/users/{username}` | Provisions one user on demand. `DELETE` deprovisions the user at that app. |
 | `PATCH /test/provisioning/{target}` | `{"enabled": false}` or `true` switches the target off or on; sends nothing. |

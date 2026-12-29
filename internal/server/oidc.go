@@ -242,7 +242,8 @@ func (s *Server) discoveryDoc(issuer, authorize, token, logout, jwks, device str
 		// One endpoint for every document: CIBA has no tenant alias.
 		doc["backchannel_authentication_endpoint"] = iss + "/bc-authorize"
 		doc["backchannel_token_delivery_modes_supported"] = []string{config.CIBAPoll, config.CIBAPing}
-		doc["backchannel_user_code_parameter_supported"] = false
+		doc["backchannel_user_code_parameter_supported"] = true
+		doc["backchannel_authentication_request_signing_alg_values_supported"] = jose.ClientAlgs
 	}
 	return doc
 }

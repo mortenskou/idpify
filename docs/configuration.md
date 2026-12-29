@@ -81,6 +81,7 @@ Everything is in one JSON file (or in [one environment variable](#configuration-
 | `admin` | Give the user access to the admin UI. |
 | `mfa` | `required` forces a second factor for this user; `optional` (or empty) does not. |
 | `totp_secret` | Pre-enroll TOTP with a fixed base32 seed. |
+| `ciba_user_code` | The user's [CIBA user code](oidc.md#ciba), which clients with `backchannel_user_code_parameter` must send. At least 4 characters; stored hashed. |
 
 ## Clients
 
@@ -121,7 +122,8 @@ Everything is in one JSON file (or in [one environment variable](#configuration-
 | `allow_any_origin` | `true` lets every origin except `null` call this client's endpoints from the browser; the origin is echoed, never `*`. For quick local tests. Off by default. |
 | `backchannel_token_delivery_mode` | [CIBA](oidc.md#ciba) delivery mode: `poll` (default) or `ping`. `push` is not supported. |
 | `backchannel_client_notification_endpoint` | Where a `ping` client is told that the user has answered. Absolute `http` or `https`, no fragment; required for `ping`, kept and ignored for `poll`. |
-| `backchannel_user_code_parameter` | Only `false` (or absent): CIBA user codes are not supported. |
+| `backchannel_user_code_parameter` | `true`: the client's CIBA requests must carry the user's `ciba_user_code` as `user_code`. |
+| `backchannel_authentication_request_signing_alg` | The client signs its CIBA requests with this algorithm (`RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384` or `EdDSA`) and its `jwks` or `jwks_uri`; unsigned requests are then refused. Absent: signed requests are accepted, not required. |
 
 ## Service providers
 
