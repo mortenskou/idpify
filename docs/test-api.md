@@ -39,6 +39,7 @@ It follows the sign-in rules: a disabled user, and any sign-in that would ask fo
 | `DELETE /test/rate-limits/{id}` | Removes a rate limit. Answers 204; an unknown `id`: 404. |
 | `DELETE /test/rate-limits` | Removes every rate limit. Answers 204. |
 | `POST /test/token` | Tokens for a configured client and user without signing in. JSON body: `client_id` and `username` (required), `scope` (default `openid`), `amr` (default `["pwd"]`; any of `pwd`, `otp`, `hwk`, `user`), `nonce`, `dpop_jkt` (a [DPoP](oidc.md#dpop) key's thumbprint: the access token is bound to that key, with `token_type` `DPoP`), `x5t_s256` (a TLS client certificate's SHA-256 thumbprint: the access token is bound to that certificate, `cnf.x5t#S256`; see [Mutual TLS](oidc.md#mutual-tls)), `audience` (only with the [Auth0 profile](profiles.md#replacing-auth0): the API, as Auth0's `audience` parameter). The response is the token endpoint's, with a refresh token when `scope` includes `offline_access` (the default `openid` gives none); two factors in `amr` give `acr: "mfa"`. The client's `fault` applies. Unknown client or user: 404; disabled user, unknown `amr`, a `dpop_jkt` or `x5t_s256` that is not 43 base64url characters, `audience` without the Auth0 profile or bad JSON: 400. |
+| `POST /test/users/{username}/sign-in` | A one-time link that signs a browser in as the user, for [browser tests that skip the sign-in pages](#browser-sign-in). JSON body (optional): `amr` (as for `/test/token`, default `["pwd"]`) and `return_to` (a local path, default `/account`). Answers 200 with `{"url": "<issuer>/test/sign-in/<token>", "expires_in": 60}`. Unknown user: 404; disabled user, unknown `amr`, a `return_to` that is not a local path starting with one `/`, or bad JSON: 400. |
 | `GET /test/clock` | IdPify's time and how far the [test clock](#test-clock) is moved: `{"now": "<RFC 3339>", "offset": "1h30m0s", "offset_seconds": 5400}`. |
 | `POST /test/clock` | Moves the [test clock](#test-clock) forward. JSON body: `advance`, a duration such as `"1h"`, `"90m"` or `"25h"` (more than zero; at most 87600 hours in all). Moves add up. Answers 200 like `GET`; a missing, zero, negative or unreadable `advance`, too much in all, or another member: 400 naming the problem, and the clock does not move. |
 | `DELETE /test/clock` | Returns the [test clock](#test-clock) to real time. Answers 204. `/test/reset` and a restart do the same. |
@@ -63,6 +64,24 @@ curl -s -X PUT -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: ap
   -d '{"attempts": 3, "duration": "1m"}' http://localhost:8080/test/lockout
 curl -s -X POST -H "Authorization: Bearer $IDP_TEST_API_KEY" http://localhost:8080/test/users/alice/lock
 ```
+
+## Browser sign-in
+
+Browser tests of an app (Playwright, Cypress, Selenium) mostly test the app, not IdPify's sign-in form. `POST /test/users/{username}/sign-in` gives a one-time link; the browser opens it and is signed in, with a normal session, and goes on to `return_to`. Point `return_to` at the app's own authorization request, or open the app after the link, and the app's real authorization code flow runs without the form:
+
+```js
+// Playwright
+const res = await request.post(`${idp}/test/users/alice/sign-in`, {
+  headers: { Authorization: `Bearer ${process.env.IDP_TEST_API_KEY}` },
+  data: { amr: ["pwd", "otp"] },
+});
+await page.goto((await res.json()).url);   // signed in to IdPify, now at /account
+await page.goto("http://localhost:3000/"); // the app's sign-in goes through IdPify without a form
+```
+
+- **The link** works once, within 60 seconds of IdPify's clock (the [test clock](#test-clock) moves it), without the API key: the random token in it is the credential. A used, unknown or expired link, or one whose user was disabled or deleted meanwhile, gets a 400 page and no session. `/test/reset` forgets unused links.
+- **The session** is like one from the sign-in pages: `amr` as asked (`mfa` added for two factors, so MFA policies are met without a second-factor page), `auth_time` now, a `sid` in the app's tokens, sign-out with back- and front-channel logout, revocation, and [`sessions.persist`](configuration.md#sessions-across-restarts). A browser that was signed in as another user is signed in as this one (under the Entra and Google profiles the earlier account stays on the account picker). Consent pages, a client's own MFA step-up rules and everything after sign-in stay as they are.
+- **Mind the key:** whoever holds the API key can sign any browser in to any test account. Keep the key and the test API out of shared environments.
 
 ## Test clock
 

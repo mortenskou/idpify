@@ -114,6 +114,7 @@ Example: [`examples/run-https-self-signed`](../examples/run-https-self-signed/).
 
 ## Testing tips
 
+- **Skip the sign-in form in browser tests:** with the test API on, [`POST /test/users/{username}/sign-in`](test-api.md#browser-sign-in) gives a one-time link that signs the browser in; the app's own flow then runs without the form. Keep one test that goes through the form.
 - **TOTP in automated tests:** give a user a fixed `totp_secret` in the config and compute the code in your test, or set `test_mode.magic_otp`.
 - **Passkeys in automated tests:** use Chrome's virtual authenticator (`WebAuthn.addVirtualAuthenticator` over CDP, or Playwright's CDP session). The full ceremony then runs headlessly against real browser code.
 - **WebAuthn needs a secure context:** use `http://localhost` or https. Passkeys are bound to `rp_id`, so pick your hostname early, e.g. `idp.localtest.me` with `tls.self_signed`.
