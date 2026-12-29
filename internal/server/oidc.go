@@ -147,6 +147,12 @@ const (
 	faultLogoutWrongIssuer   = "logout_wrong_issuer"
 	faultLogoutBadSignature  = "logout_bad_signature"
 	faultLogoutNonce         = "logout_nonce"
+	// Faults of the JARM response JWT only (jarm.go).
+	faultJARMExpired       = "jarm_expired"
+	faultJARMWrongAudience = "jarm_wrong_audience"
+	faultJARMWrongIssuer   = "jarm_wrong_issuer"
+	faultJARMBadSignature  = "jarm_bad_signature"
+	faultJARMAlgNone       = "jarm_alg_none"
 	// Faults of the front-channel logout frame URL only (frontchannel.go).
 	faultFrontchannelWrongIss = "frontchannel_wrong_iss"
 	faultFrontchannelWrongSid = "frontchannel_wrong_sid"
@@ -191,7 +197,8 @@ func (s *Server) discoveryDoc(issuer, authorize, token, logout, jwks, device str
 		"introspection_endpoint":                           iss + "/introspect",
 		"revocation_endpoint":                              iss + "/revoke",
 		"response_types_supported":                         []string{"code", "id_token", "id_token token", "code id_token", "code token", "code id_token token"},
-		"response_modes_supported":                         append([]string{"query", "fragment", "form_post"}, s.prof.responseModes...),
+		"response_modes_supported":                         append(append([]string{"query", "fragment", "form_post"}, jarmModes...), s.prof.responseModes...),
+		"authorization_signing_alg_values_supported":       s.cfg.ClientAlgorithms(),
 		"grant_types_supported":                            slices.Insert(s.grantTypes(), 1, "implicit"),
 		"subject_types_supported":                          []string{"public"},
 		"id_token_signing_alg_values_supported":            s.cfg.IDTokenAlgorithms(),
@@ -289,6 +296,9 @@ type authzSource struct {
 	// object: the parameters of a verified request object, which replace
 	// the request's own (RFC 9101 section 6.3).
 	object bool
+	// provider: received at the provider surface, whose provider lacks
+	// JARM.
+	provider bool
 	// pushed: the parameters of a pushed request, used by its request_uri
 	// (RFC 9126 section 4); object as well when it held a request object.
 	pushed bool
@@ -309,7 +319,7 @@ type authzError struct {
 // a browser: it validates them, then stores the request and signs the user
 // in, or reports the error.
 func (s *Server) authorizeWith(w http.ResponseWriter, r *http.Request, q url.Values) {
-	p, _, aerr := s.validateAuthorization(q, authzSource{})
+	p, _, aerr := s.validateAuthorization(q, authzSource{provider: s.onProviderSurface(r)})
 	if aerr != nil {
 		if aerr.page {
 			s.renderError(w, r, 400, aerr.title, aerr.desc)
@@ -338,7 +348,7 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	if !src.pushed && !src.object && strings.HasPrefix(q.Get("request_uri"), requestURIPrefix) {
 		mine := func(pr *pushedRequest) bool { return pr.ClientID == client.ID }
 		if pr, ok := s.pushed.takeIf(q.Get("request_uri"), mine); ok {
-			return s.validateAuthorization(pr.Params, authzSource{pushed: true, object: pr.SignedObject})
+			return s.validateAuthorization(pr.Params, authzSource{pushed: true, object: pr.SignedObject, provider: src.provider})
 		}
 	}
 	redirectURI, provided := q.Get("redirect_uri"), q.Get("redirect_uri") != ""
@@ -381,6 +391,22 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	case "":
 	case "fragment", "form_post":
 		p.ResponseMode = mode
+	case jarmQuery, jarmFragment, jarmFormPost, jarmDefault:
+		if src.provider {
+			return fail("invalid_request", "unsupported response_mode")
+		}
+		// JARM: the transport is the mode without ".jwt"; jwt alone is
+		// the response type's default (JARM section 2.3.4).
+		p.JARM = true
+		if mode != jarmDefault {
+			p.ResponseMode = strings.TrimSuffix(mode, ".jwt")
+		}
+		// Signed is not encrypted: tokens stay out of the query, and the
+		// error goes where they would have gone.
+		if mode == jarmQuery && rt.tokens() {
+			p.ResponseMode = "fragment"
+			return fail("invalid_request", "response_mode=query.jwt is not allowed for a response type that returns tokens; use fragment.jwt or form_post.jwt")
+		}
 	case webMessage:
 		if !slices.Contains(s.prof.responseModes, mode) {
 			return fail("invalid_request", "unsupported response_mode")
@@ -638,6 +664,14 @@ func (s *Server) oidcRespond(w http.ResponseWriter, r *http.Request, p *Pending,
 	params["iss"] = s.oidcIssuer
 	if p.State != "" {
 		params["state"] = p.State
+	}
+	if p.JARM {
+		tok, err := s.jarmResponse(p, params)
+		if err != nil {
+			s.renderError(w, r, http.StatusInternalServerError, "Could not sign the response", err.Error())
+			return
+		}
+		params = map[string]string{"response": tok}
 	}
 	if p.ResponseMode == "form_post" {
 		s.render(w, 200, "form_post", page{Title: "Continuing…", D: map[string]any{"Action": p.RedirectURI, "Fields": params}})

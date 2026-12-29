@@ -25,6 +25,7 @@ Everything IdPify does at a glance, its endpoints, and the specifications it imp
 - [Refresh tokens only with `offline_access`](oidc.md#refresh-tokens), as in Entra ID, Okta and Auth0
 - [Key-based clients](oidc.md#key-based-clients): `private_key_jwt` and [`client_secret_jwt`](oidc.md#secret-signed-assertions) client authentication (RFC 7523) and [signed request objects](oidc.md#signed-request-objects) (JAR, RFC 9101) with RS256, PS256 or ES256 keys registered per client
 - [Pushed authorization requests](oidc.md#pushed-authorization-requests) (PAR, RFC 9126): the request goes to `/par` over the back-channel and the browser brings only a one-time `request_uri`
+- [Signed authorization responses](oidc.md#signed-authorization-responses-jarm) (JARM): `response_mode` `query.jwt`, `fragment.jwt`, `form_post.jwt` and `jwt`, signed per client, with faults
 - [Device flow](oidc.md#device-flow) (RFC 8628) for command-line tools and devices, when enabled
 - [CIBA](oidc.md#ciba) (Client-Initiated Backchannel Authentication) in poll and ping mode, approved on the user's account page or through the test API, when enabled
 - [DPoP](oidc.md#dpop) (RFC 9449): access tokens, and public clients' refresh tokens, bound to a key the client holds, at every grant and at userinfo, with optional server nonces
@@ -130,6 +131,7 @@ IdPify implements these specifications, or the parts listed. It is not certified
 - [RFC 8693](https://rfc.dk/rfc8693): Token exchange
 - [RFC 9101](https://rfc.dk/rfc9101): Signed request objects (`request`)
 - [RFC 9126](https://rfc.dk/rfc9126): Pushed authorization requests (`/par`)
+- [JARM](https://openid.net/specs/oauth-v2-jarm.html): JWT Secured Authorization Response Mode for OAuth 2.0
 - [RFC 9449](https://rfc.dk/rfc9449): DPoP, sender-constrained access and refresh tokens
 - [RFC 7638](https://rfc.dk/rfc7638): JWK thumbprints, for DPoP key binding (`cnf.jkt`, `dpop_jkt`)
 - [RFC 9207](https://rfc.dk/rfc9207): The `iss` authorization response parameter

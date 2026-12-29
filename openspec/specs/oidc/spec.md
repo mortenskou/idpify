@@ -22,12 +22,12 @@ The system SHALL serve the same JSON metadata document at `/.well-known/openid-c
 - **THEN** the `issuer` is `{issuer}/T/v2.0` and the endpoint URLs are unchanged
 
 ### Requirement: Metadata states what is supported
-The metadata SHALL list exactly what is implemented: response types `code` and the five implicit and hybrid ones; modes `query`, `fragment`, `form_post`; grants `authorization_code`, `implicit`, `refresh_token`, `client_credentials` and each optional grant that is on; enabled algorithms; PKCE `S256`, `plain`; client auth `client_secret_basic`, `client_secret_post`, `none`, `private_key_jwt`, `client_secret_jwt`; ACR `1fa`, `mfa`; the `iss` parameter; request objects by value only.
+The metadata SHALL list exactly what is implemented: response types `code` and the five implicit and hybrid ones; modes `query`, `fragment`, `form_post` and the four JARM modes; grants `authorization_code`, `implicit`, `refresh_token`, `client_credentials` and each optional grant; enabled algorithms; PKCE `S256`, `plain`; client auth `client_secret_basic`, `client_secret_post`, `none`, `private_key_jwt`, `client_secret_jwt`; ACR `1fa`, `mfa`; the `iss` parameter; request objects by value only.
 
 #### Scenario: Supported features
 - **GIVEN** the password grant is off
 - **WHEN** a client reads the metadata
-- **THEN** `response_types_supported` is `["code","id_token","id_token token","code id_token","code token","code id_token token"]`, `response_modes_supported` is `["query","fragment","form_post"]`, `grant_types_supported` holds the four grants, `id_token_signing_alg_values_supported` is `["RS256"]`, `code_challenge_methods_supported` is `["S256","plain"]`, `token_endpoint_auth_methods_supported` holds the three methods, `private_key_jwt` and `client_secret_jwt`, and `acr_values_supported` is `["1fa","mfa"]`
+- **THEN** `response_types_supported` is `["code","id_token","id_token token","code id_token","code token","code id_token token"]`, `response_modes_supported` is `["query","fragment","form_post","jwt","query.jwt","fragment.jwt","form_post.jwt"]`, `authorization_signing_alg_values_supported` is `["RS256"]`, `grant_types_supported` holds the four grants, `id_token_signing_alg_values_supported` is `["RS256"]`, `code_challenge_methods_supported` is `["S256","plain"]`, `token_endpoint_auth_methods_supported` holds the three methods, `private_key_jwt` and `client_secret_jwt`, and `acr_values_supported` is `["1fa","mfa"]`
 
 #### Scenario: Capability flags
 - **WHEN** a client reads the metadata
@@ -108,7 +108,7 @@ Once client and redirect URI are known, the system SHALL report a bad request to
 - **THEN** the client receives `error=unsupported_response_type`
 
 #### Scenario: Unsupported response mode
-- **WHEN** a request with `response_type=code` has a `response_mode` other than `query`, `fragment` or `form_post`
+- **WHEN** a request with `response_type=code` has a `response_mode` other than `query`, `fragment`, `form_post`, `jwt`, `query.jwt`, `fragment.jwt` or `form_post.jwt`
 - **THEN** the client receives `error=invalid_request` by query redirect
 
 #### Scenario: Request object
@@ -1435,3 +1435,73 @@ A client's `required_scopes` SHALL be shown on the consent page, the device conf
 #### Scenario: Invalid required scope
 - **WHEN** the server loads a config file whose client `spa` has `required_scopes` `["a b"]`
 - **THEN** loading fails with a message naming client `spa` and the value
+
+### Requirement: Authorization responses as signed JWTs (JARM)
+With `response_mode` `query.jwt`, `fragment.jwt` or `form_post.jwt` the system SHALL deliver the authorization response as one parameter `response` in the query, the fragment, or a posting page: a JWT signed with the client's authorization response algorithm, with claims `iss`, `aud` (the client ID), `exp` (ten minutes on) and the response parameters. `jwt` SHALL mean `query.jwt` for `response_type=code` and `fragment.jwt` otherwise.
+
+#### Scenario: Code in a signed response
+- **GIVEN** a signed-in browser and client `web`
+- **WHEN** it sends a request with `response_type=code`, `state=s1` and `response_mode=query.jwt`
+- **THEN** the browser is redirected to the redirect URI with only `response` in the query, a JWT whose header has `alg` `RS256` and the `kid` of the published RS256 key, which verifies with that key, and whose claims are `iss`, `aud` `web`, an `exp` ten minutes after now, `code` and `state` `s1`; and that code can be redeemed
+
+#### Scenario: Default JARM mode per response type
+- **GIVEN** a signed-in browser and client `spa` allowed the implicit and hybrid response types
+- **WHEN** it sends one request with `response_type=code` and one with `response_type=code id_token token`, both with `response_mode=jwt`
+- **THEN** the first answer carries `response` in the query, and the second in the fragment, with `code`, `access_token`, `token_type`, `expires_in` and `id_token` among its claims
+
+#### Scenario: Posted signed response
+- **WHEN** a signed-in browser sends a request with `response_type=code` and `response_mode=form_post.jwt`
+- **THEN** the answer is 200 with a page that posts exactly one field, `response`, to the redirect URI, holding a signed JWT with the `code`
+
+#### Scenario: Tampered signed response
+- **GIVEN** a signed response JWT from `query.jwt`
+- **WHEN** a verifier changes one bit of its signature, or changes `code` in its payload
+- **THEN** it no longer verifies with the published key
+
+### Requirement: JARM errors are signed too
+When a request asking for a JARM mode fails after its client and redirect URI are known, the system SHALL deliver the error (`error`, `error_description`, `state`) in a signed `response` in the requested JARM mode. `query.jwt` MUST be refused with `invalid_request` for a response type that returns tokens, as the JWT is not encrypted; that error is delivered with `fragment.jwt`.
+
+#### Scenario: Error in a signed response
+- **GIVEN** client `web`
+- **WHEN** a signed-in browser sends `response_type=bogus`, `response_mode=query.jwt` and `state=s1`, and a browser without a session sends `response_type=code` with `prompt=none`
+- **THEN** each redirect carries only `response`, whose claims hold `error` (`unsupported_response_type`, `login_required`), `state` `s1`, `iss` and `aud` `web`, and no `code`
+
+#### Scenario: Tokens refused in the query
+- **GIVEN** client `spa` allowed the implicit response types
+- **WHEN** a signed-in browser sends `response_type=id_token token` with `response_mode=query.jwt`
+- **THEN** the redirect has no query, and its fragment carries only `response`, whose claims hold `error` `invalid_request` and no token
+
+#### Scenario: Unknown or bad client stays a page
+- **WHEN** a browser sends `response_mode=query.jwt` with an unknown `client_id`, or with a `redirect_uri` that is not registered
+- **THEN** the answer is the 400 error page and nothing is sent to the redirect URI
+
+### Requirement: The JARM algorithm is chosen per client
+A client SHALL accept `authorization_signed_response_alg` from the configuration, the admin client form, the test API's client call and dynamic registration, which SHALL return it. It defaults to RS256 and MUST be an algorithm a client's access tokens may use (an enabled asymmetric algorithm, RS256 only under the Google and Firebase profiles); anything else MUST be refused naming the enabled algorithms.
+
+#### Scenario: Algorithm chosen
+- **GIVEN** ES256 enabled and client `web` with `authorization_signed_response_alg` `ES256`
+- **WHEN** a signed-in browser sends a request with `response_mode=query.jwt`
+- **THEN** the `response` JWT has `alg` `ES256` and the `kid` of the ES256 key, and verifies with it
+
+#### Scenario: Algorithm refused
+- **GIVEN** only RS256 enabled, and registration on
+- **WHEN** a configured client has `authorization_signed_response_alg` `ES256`, `HS256` or `none`, an administrator saves a client with `ES256`, and an app registers with `ES256`
+- **THEN** loading fails naming the client and the setting, the form answers 400 and saves nothing, and registration answers 400 `invalid_client_metadata`
+
+#### Scenario: Registration returns the algorithm
+- **GIVEN** registration on and PS256 enabled
+- **WHEN** an app registers with `authorization_signed_response_alg` `PS256`, and another without it
+- **THEN** the answers are 201 carrying `PS256` and `RS256`
+
+### Requirement: Providers without JARM refuse it at their paths
+At the authorization paths and discovery documents of an emulated provider (Entra, Cognito, Okta, Auth0, Google, Firebase), none of which offers JARM, the system SHALL refuse the JARM modes as unsupported response modes and leave them and `authorization_signing_alg_values_supported` out of discovery. IdPify's own root paths SHALL keep them under every profile.
+
+#### Scenario: Entra tenant path
+- **GIVEN** the Entra profile with tenant `T` and a signed-in browser
+- **WHEN** it sends `/T/oauth2/v2.0/authorize` with `response_type=code` and `response_mode=query.jwt`, and reads the tenant discovery
+- **THEN** the redirect carries `error=invalid_request` in the query and no `response`, and discovery lists no JARM mode and no `authorization_signing_alg_values_supported`
+
+#### Scenario: Root path under a profile
+- **GIVEN** the Entra profile and a signed-in browser
+- **WHEN** it sends `/authorize` with `response_mode=query.jwt`
+- **THEN** the redirect carries a signed `response` with the code

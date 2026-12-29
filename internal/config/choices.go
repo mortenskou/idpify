@@ -23,6 +23,7 @@ var (
 	userMFA    = choice{field: "mfa", accepted: []string{"optional", "required"}}
 	oidcFaults = choice{field: "fault", accepted: []string{"expired", "wrong_audience", "wrong_issuer", "bad_signature", "missing_nonce", "wrong_nonce", "unknown_kid", "wrong_hash",
 		"alg_none", "alg_hs256", "alg_hs256_secret", "wrong_alg", "dpop_wrong_jkt", "dpop_no_cnf", "logout_expired", "logout_wrong_audience", "logout_wrong_issuer", "logout_bad_signature", "logout_nonce",
+		"jarm_expired", "jarm_wrong_audience", "jarm_wrong_issuer", "jarm_bad_signature", "jarm_alg_none",
 		"frontchannel_wrong_iss", "frontchannel_wrong_sid", "ciba_ping_wrong_token", "ciba_ping_missing", "cognito_wrong_token_use", "okta_scp_string", "okta_missing_groups",
 		"auth0_missing_audience", "auth0_missing_permission", "auth0_wrong_org", "google_wrong_hd", "google_email_unverified", "google_issuer_without_scheme",
 		"google_no_refresh_token", "firebase_wrong_project", "entra_groups_overage"}}

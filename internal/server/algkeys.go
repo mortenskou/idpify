@@ -212,7 +212,7 @@ func algOr(alg string) string {
 // tokens must never quietly fall back to RS256.
 func (s *Server) checkStoredClientAlgs() error {
 	for _, c := range s.store.Clients() {
-		for _, a := range [][2]string{{"id_token_signed_response_alg", c.IDTokenAlg}, {"access_token_signed_response_alg", c.AccessTokenAlg}} {
+		for _, a := range [][2]string{{"id_token_signed_response_alg", c.IDTokenAlg}, {"access_token_signed_response_alg", c.AccessTokenAlg}, {"authorization_signed_response_alg", c.AuthorizationAlg}} {
 			if !s.cfg.AlgorithmEnabled(a[1]) {
 				return fmt.Errorf("client %q has %s %s, which is not enabled: enable %s in signing.algorithms, or change the client (in the admin UI while %s is enabled, or in store.json)",
 					c.ID, a[0], a[1], a[1], a[1])

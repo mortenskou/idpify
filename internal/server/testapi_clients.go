@@ -50,6 +50,7 @@ type testClient struct {
 	DPoPNonce                             *bool            `json:"dpop_nonce"`
 	IDTokenAlg                            *string          `json:"id_token_signed_response_alg"`
 	AccessTokenAlg                        *string          `json:"access_token_signed_response_alg"`
+	AuthorizationAlg                      *string          `json:"authorization_signed_response_alg"`
 	AllowedOrigins                        *[]string        `json:"allowed_origins"`
 	AllowAnyOrigin                        *bool            `json:"allow_any_origin"`
 	EmptyGroups                           *bool            `json:"empty_groups"`
@@ -92,6 +93,9 @@ func (t testClient) apply(c *store.Client) (mode, jwksText string) {
 	}
 	if t.AccessTokenAlg != nil {
 		c.AccessTokenAlg = normalizeAlg(*t.AccessTokenAlg)
+	}
+	if t.AuthorizationAlg != nil {
+		c.AuthorizationAlg = normalizeAlg(*t.AuthorizationAlg)
 	}
 	set(&c.AllowedOrigins, t.AllowedOrigins)
 	set(&c.AllowAnyOrigin, t.AllowAnyOrigin)

@@ -9,6 +9,7 @@ The OpenID Connect and OAuth 2.0 features that have settings or rules worth know
   - [Keys from a URL](#keys-from-a-url)
 - [Signed request objects](#signed-request-objects)
 - [Pushed authorization requests](#pushed-authorization-requests)
+- [Signed authorization responses (JARM)](#signed-authorization-responses-jarm)
 - [DPoP](#dpop)
 - [Browser apps (CORS)](#browser-apps-cors)
 - [APIs and token exchange](#apis-and-token-exchange)
@@ -176,6 +177,26 @@ curl -s -u web:web-secret http://localhost:8080/par -d response_type=code \
 
 Discovery lists `pushed_authorization_request_endpoint` (`{issuer}/par`, also under the Entra profile, which has no tenant path for it) and `require_pushed_authorization_requests: false`. `request_uri_parameter_supported` stays `false`: that is about fetching requests by reference, which IdPify does not do.
 
+## Signed authorization responses (JARM)
+
+FAPI apps and some OAuth libraries ask for the authorization response as a signed JWT (JARM, "JWT Secured Authorization Response Mode"), so the redirect back from IdPify cannot be forged or swapped:
+
+```sh
+# The browser goes to:
+http://localhost:8080/authorize?client_id=web&redirect_uri=http://localhost:3000/callback&response_type=code&scope=openid&state=xyz&response_mode=query.jwt
+# and comes back with one parameter:
+http://localhost:3000/callback?response=eyJhbGciOiJSUzI1NiIsImtpZCI6...
+# whose claims are {"iss": "http://localhost:8080", "aud": "web", "exp": ..., "iat": ..., "code": "...", "state": "xyz"}
+```
+
+- **Modes:** `query.jwt`, `fragment.jwt` and `form_post.jwt` put `response` in the query, the fragment, or a page that posts it; `jwt` is `query.jwt` for `response_type=code` and `fragment.jwt` for the [implicit and hybrid types](#implicit-and-hybrid-flows). `query.jwt` with a type that returns tokens is refused (`invalid_request`, sent as `fragment.jwt`), as the JWT is signed but not encrypted.
+- **Claims:** `iss`, `aud` (the client ID), `iat`, `exp` (ten minutes later) and the response parameters as they would otherwise be sent (`code`, `state`, `access_token`, `token_type`, `expires_in` as a string, `id_token`, `scope`). Check the signature with the JWKS, then `iss`, `aud` and `exp`, before you read the code.
+- **Errors** are signed too (`error`, `error_description`, `state`), once the client and redirect URI are known. An unknown client or unregistered redirect URI is a 400 page, as without JARM.
+- **Algorithm:** `authorization_signed_response_alg` per client (config, admin form "Authorization response algorithm", [registration](#dynamic-client-registration), the test API), RS256 by default, any [enabled algorithm](signing-keys.md#signing-algorithms) but HS256. `/par` and [request objects](#signed-request-objects) take the modes as `/authorize` does.
+- **Faults:** `jarm_expired`, `jarm_wrong_audience`, `jarm_wrong_issuer`, `jarm_bad_signature` and `jarm_alg_none` break only the response JWT; see [Faults](faults.md#faults-and-what-your-app-must-do).
+
+Discovery lists the four modes in `response_modes_supported` and `authorization_signing_alg_values_supported` (the enabled algorithms but HS256). No emulated provider offers JARM, so their paths (Entra's tenant paths, Okta's, Cognito's, Google's) refuse the modes as an unsupported `response_mode`, and their discovery documents leave both out; IdPify's own `/authorize` keeps them under every profile.
+
 ## DPoP
 
 DPoP (RFC 9449) binds an access token to a key the client holds, so a stolen token is useless without the key. Clients that send a `DPoP` header get bound tokens; clients that don't see no change at all.
@@ -340,6 +361,7 @@ curl -s -X DELETE -H "Authorization: Bearer $RAT" http://localhost:8080/register
 - **Browser apps:** `allowed_origins` and `allow_any_origin`, checked like the [configuration settings](#browser-apps-cors) (400 `invalid_client_metadata` for a value that is not an origin, or `*` without `allow_any_origin`). Reads return them.
 - **CIBA:** `backchannel_token_delivery_mode` (`poll` or `ping`; `push` is refused), `backchannel_client_notification_endpoint` (required for `ping`), and `backchannel_user_code_parameter` (only `false`). With CIBA on, `grant_types` may list `urn:openid:params:grant-type:ciba` (not for a public client). `backchannel_authentication_request_signing_alg` is refused: signed CIBA requests are not supported. Reads return them. See [CIBA](#ciba).
 - **Keys:** `jwks` (inline public keys, checked like the `jwks` setting) or `jwks_uri` ([fetched](#keys-from-a-url); not both), `token_endpoint_auth_method` `private_key_jwt` (needs one of them; no secret is issued) or `client_secret_jwt` (a secret is issued, for [HS256 assertions](#secret-signed-assertions)), `require_signed_request_object`, `require_pushed_authorization_requests` and `dpop_bound_access_tokens` (see [DPoP](#dpop); `dpop_nonce` is not registration metadata and is ignored). Reads return them.
+- **Authorization response algorithm:** `authorization_signed_response_alg` for [JARM](#signed-authorization-responses-jarm), any enabled algorithm allowed for the profile but HS256; reads return it (RS256 when not given).
 - **ID token algorithm:** `id_token_signed_response_alg`, any enabled algorithm allowed for the profile (see [Signing algorithms](signing-keys.md#signing-algorithms)); reads return it. `HS256` needs a client with a secret (not `none` or `private_key_jwt`), and the issued secret is long enough for it.
 - **Not supported:** software statements, and per-client restrictions: `grant_types` is checked and echoed, but a client can use every grant, like any other client.
 - **Open registration** lets anyone who can reach IdPify create clients. The server logs a warning at start. Outside a private test network, set `registration.initial_access_token`.

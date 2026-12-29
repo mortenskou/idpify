@@ -289,3 +289,20 @@ The configuration file MAY list rate limits under a top-level `rate_limits` arra
 #### Scenario: Invalid configured rate limit
 - **WHEN** the configuration has a rate limit with `window` `0s`
 - **THEN** loading fails naming `rate_limits[0]` and `window`
+
+### Requirement: JARM responses can be broken on purpose
+A client with fault `jarm_expired`, `jarm_wrong_audience`, `jarm_wrong_issuer`, `jarm_bad_signature` or `jarm_alg_none` SHALL receive, for a JARM response mode, a `response` JWT that is already expired, addressed to another audience, from another issuer, with a signature that does not verify, or unsigned (`alg` `none`, empty signature). The response parameters and the tokens MUST stay correct, and responses without a JARM mode MUST not change.
+
+#### Scenario: Broken signed responses
+- **GIVEN** client `web` with each of the five JARM faults in turn
+- **WHEN** a signed-in browser sends a request with `response_mode=query.jwt`
+- **THEN** the `response` JWT has an `exp` in the past, an `aud` other than `web`, an `iss` other than the issuer, a signature that does not verify with the published key, or `alg` `none` and an empty third part, its `code` can still be redeemed, and the tokens are correct
+
+#### Scenario: Other response modes unchanged
+- **GIVEN** client `web` with the fault `jarm_bad_signature`
+- **WHEN** a signed-in browser sends a request without `response_mode`
+- **THEN** the redirect carries a plain `code`, and the tokens verify
+
+#### Scenario: JARM fault names checked
+- **WHEN** the configuration sets a client's fault to `jarm_unsigned`
+- **THEN** loading fails naming the fault and the accepted values

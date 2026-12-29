@@ -51,6 +51,11 @@ var (
 		{faultLogoutWrongIssuer, "Logout token with wrong issuer (iss)"},
 		{faultLogoutBadSignature, "Logout token with invalid signature"},
 		{faultLogoutNonce, "Logout token with a nonce"},
+		{faultJARMExpired, "JARM response expired"},
+		{faultJARMWrongAudience, "JARM response with wrong audience (aud)"},
+		{faultJARMWrongIssuer, "JARM response with wrong issuer (iss)"},
+		{faultJARMBadSignature, "JARM response with invalid signature"},
+		{faultJARMAlgNone, "JARM response unsigned (alg none)"},
 		{faultFrontchannelWrongIss, "Front-channel logout with wrong issuer (iss)"},
 		{faultFrontchannelWrongSid, "Front-channel logout with unknown session (sid)"},
 		{faultCIBAPingWrongToken, "CIBA ping with another bearer token"},
@@ -534,6 +539,7 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		DPoPNonce:                             form.Get("dpop_nonce") == "on",
 		IDTokenAlg:                            normalizeAlg(form.Get("id_token_signed_response_alg")),
 		AccessTokenAlg:                        normalizeAlg(form.Get("access_token_signed_response_alg")),
+		AuthorizationAlg:                      normalizeAlg(form.Get("authorization_signed_response_alg")),
 		BackchannelClientNotificationEndpoint: strings.TrimSpace(form.Get("backchannel_client_notification_endpoint")),
 		AllowedOrigins:                        splitList(form.Get("allowed_origins")),
 		AllowAnyOrigin:                        form.Get("allow_any_origin") == "on",
@@ -656,7 +662,7 @@ func (s *Server) checkClient(c *store.Client, typ, jwksText, mode, storedFault s
 			errMsg = "CIBA notification endpoint must be an absolute http or https URL without a fragment."
 		}
 	}
-	for _, a := range [][3]string{{"ID token algorithm", "id_token_signed_response_alg", c.IDTokenAlg}, {"Access token algorithm", "access_token_signed_response_alg", c.AccessTokenAlg}} {
+	for _, a := range [][3]string{{"ID token algorithm", "id_token_signed_response_alg", c.IDTokenAlg}, {"Access token algorithm", "access_token_signed_response_alg", c.AccessTokenAlg}, {"Authorization response algorithm", "authorization_signed_response_alg", c.AuthorizationAlg}} {
 		switch {
 		case !s.cfg.AlgorithmEnabled(a[2]):
 			errMsg = fmt.Sprintf("%s %s is not enabled. Choose one of %s, or enable it in signing.algorithms.", a[0], a[2], strings.Join(s.cfg.SigningAlgorithms(), ", "))

@@ -351,6 +351,35 @@ def check_jwt_algs(jwtdir):
             (lambda s: s[0] == 0 or s[size] == 0)(b64u(t["Token"].split(".")[2])) for t in padded))
 
 
+def check_jarm(sdir):
+    """JARM authorization responses: each verifies under its alg with the
+    published key its kid names, with iss, aud, a future exp, the state and a
+    code; the jarm_bad_signature and jarm_alg_none ones verify with no key."""
+    keys = json.load(open(os.path.join(sdir, "jwks.json")))["keys"]
+    by_kid = {k["kid"]: k for k in keys}
+    toks = json.load(open(os.path.join(sdir, "jarm.json")))
+    report("jarm: responses written", len(toks) == 5, str(len(toks)))
+    now = __import__("time").time()
+    for t in toks:
+        tok, h = t["Token"], jws_header(t["Token"])
+        claims = json.loads(b64u(tok.split(".")[1]))
+        label = f"jarm: {t['Client']} {t['Alg']}{' fault ' + t['Fault'] if t['Fault'] else ''}"
+        if not t["Fault"]:
+            k = by_kid.get(h.get("kid"))
+            report(f"{label}: verifies with its JWKS key",
+                   k is not None and h["alg"] == t["Alg"] == k["alg"] and jws_verifies(tok, h["alg"], jwk_public_key(k)))
+            report(f"{label}: iss, aud, exp, state and code",
+                   claims.get("iss") == t["Issuer"] and claims.get("aud") == t["Client"] and claims.get("exp", 0) > now
+                   and claims.get("state") == "s1" and bool(claims.get("code")))
+            report(f"{label}: with one signature bit changed it does not verify",
+                   k is not None and not jws_verifies(flip(tok), h["alg"], jwk_public_key(k)))
+        else:
+            report(f"{label}: verifies with no published key",
+                   not any(jws_verifies(tok, a, jwk_public_key(x)) for x in keys for a in ALL_ALGS))
+            if t["Fault"] == "jarm_alg_none":
+                report(f"{label}: alg none and an empty signature", h.get("alg") == "none" and tok.endswith("."))
+
+
 def check_jwt_server(sdir):
     """Tokens issued by the server with every algorithm enabled, and the
     algorithm fault tokens: each is checked the way an app's verifier sees it.
@@ -421,6 +450,7 @@ if __name__ == "__main__":
     check_soap(os.path.join(out, "soap"))
     check_jwt_algs(os.path.join(out, "jwt"))
     check_jwt_server(os.path.join(out, "jwt", "server"))
+    check_jarm(os.path.join(out, "jwt", "server"))
     check_qr(os.path.join(out, "qr"))
     print(f"\n{'all checks passed' if failures == 0 else f'{failures} check(s) FAILED'}")
     sys.exit(1 if failures else 0)
