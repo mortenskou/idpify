@@ -182,6 +182,11 @@ type Registration struct {
 	GrantTypes  []string `json:"grant_types"`
 	// ResponseTypes as registered; empty means ["code"].
 	ResponseTypes []string `json:"response_types,omitempty"`
+	// SoftwareStatement is the verified software statement registered
+	// with, returned unchanged; SoftwareID and SoftwareVersion as given.
+	SoftwareStatement string `json:"software_statement,omitempty"`
+	SoftwareID        string `json:"software_id,omitempty"`
+	SoftwareVersion   string `json:"software_version,omitempty"`
 }
 
 type ServiceProvider struct {

@@ -126,6 +126,13 @@ type Config struct {
 	Registration struct {
 		Enabled            bool   `json:"enabled"`
 		InitialAccessToken string `json:"initial_access_token"`
+		// SoftwareStatements are the issuers whose software statements
+		// (RFC 7591 section 2.3) registration trusts.
+		SoftwareStatements struct {
+			Issuers []SoftwareStatementIssuer `json:"issuers"`
+			// Required refuses registrations without a statement.
+			Required bool `json:"required"`
+		} `json:"software_statements"`
 	} `json:"registration"`
 
 	// DeviceFlow turns on the OAuth 2.0 Device Authorization Grant
@@ -734,6 +741,9 @@ func (c *Config) applyDefaults() error {
 			return fmt.Errorf("registration.initial_access_token must be at least 16 characters, got %d", len(k))
 		}
 	}
+	if err := c.checkSoftwareStatements(); err != nil {
+		return err
+	}
 	if c.Sessions.Persist && c.InMemory {
 		return errors.New("sessions.persist needs a data directory; remove in_memory or turn persistence off")
 	}
@@ -1263,3 +1273,35 @@ const (
 	AuthClientSecretJWT = "client_secret_jwt"
 	MinSecretJWTLength  = 32
 )
+
+// SoftwareStatementIssuer is a party whose software statements registration
+// trusts: its iss value and its public signing keys.
+type SoftwareStatementIssuer struct {
+	Issuer string          `json:"issuer"`
+	JWKS   json.RawMessage `json:"jwks"`
+}
+
+func (c *Config) checkSoftwareStatements() error {
+	ss := c.Registration.SoftwareStatements
+	if ss.Required && len(ss.Issuers) == 0 {
+		return errors.New("registration.software_statements.required needs at least one issuer in registration.software_statements.issuers")
+	}
+	seen := map[string]bool{}
+	for _, is := range ss.Issuers {
+		switch {
+		case is.Issuer == "":
+			return errors.New("registration.software_statements.issuers: every issuer needs an issuer value")
+		case seen[is.Issuer]:
+			return fmt.Errorf("registration.software_statements.issuers: issuer %q is listed twice", is.Issuer)
+		}
+		seen[is.Issuer] = true
+		ks, err := jose.ParseClientKeys(is.JWKS)
+		if err == nil && ks.Len() == 0 {
+			err = errors.New("the key set has no keys")
+		}
+		if err != nil {
+			return fmt.Errorf("registration.software_statements.issuers: issuer %q: jwks: %w", is.Issuer, err)
+		}
+	}
+	return nil
+}

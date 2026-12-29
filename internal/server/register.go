@@ -103,6 +103,9 @@ type clientMetadata struct {
 	// DeliveryMode ("" for poll, or "ping") and NotificationEndpoint are
 	// the client's CIBA settings.
 	DeliveryMode, NotificationEndpoint string
+	// SoftwareStatement is the verified statement, "" for none;
+	// SoftwareID and SoftwareVersion are the metadata of those names.
+	SoftwareStatement, SoftwareID, SoftwareVersion string
 }
 
 type metadataError struct{ code, desc string }
@@ -114,7 +117,9 @@ func badMetadata(desc string) error { return &metadataError{"invalid_client_meta
 // parseMetadata reads registration metadata. Unknown fields are ignored, as
 // RFC 7591 asks; known ones are checked one by one.
 // With ciba, the CIBA grant type may be registered.
-func parseMetadata(r *http.Request, algs, clientAlgs []string, ciba bool) (*clientMetadata, error) {
+// statement, when not nil, handles a software statement: it verifies it
+// and writes its metadata over the members.
+func parseMetadata(r *http.Request, algs, clientAlgs []string, ciba bool, statement func(map[string]json.RawMessage) (string, error)) (*clientMetadata, error) {
 	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 64<<10))
 	if err != nil {
 		return nil, badMetadata("the request body could not be read: " + err.Error())
@@ -147,6 +152,17 @@ func parseMetadata(r *http.Request, algs, clientAlgs []string, ciba bool) (*clie
 	}
 
 	m := &clientMetadata{}
+	if statement != nil {
+		if m.SoftwareStatement, err = statement(in); err != nil {
+			return nil, err
+		}
+	}
+	if m.SoftwareID, err = str("software_id"); err != nil {
+		return nil, err
+	}
+	if m.SoftwareVersion, err = str("software_version"); err != nil {
+		return nil, err
+	}
 	redirects, _, err := list("redirect_uris")
 	if err != nil {
 		return nil, &metadataError{"invalid_redirect_uri", err.Error()}
@@ -394,6 +410,7 @@ func (m *clientMetadata) apply(c *store.Client) {
 	}
 	c.Registration.AuthMethod, c.Registration.GrantTypes = m.AuthMethod, m.GrantTypes
 	c.Registration.ResponseTypes = m.ResponseTypes
+	c.Registration.SoftwareStatement, c.Registration.SoftwareID, c.Registration.SoftwareVersion = m.SoftwareStatement, m.SoftwareID, m.SoftwareVersion
 	c.ImplicitIDToken, c.ImplicitAccessToken = m.switches()
 }
 
@@ -418,6 +435,12 @@ func (s *Server) registrationResponse(c *store.Client) map[string]any {
 	}
 	if len(c.RequestURIs) > 0 {
 		out["request_uris"] = c.RequestURIs
+	}
+	for name, v := range map[string]string{"software_statement": c.Registration.SoftwareStatement,
+		"software_id": c.Registration.SoftwareID, "software_version": c.Registration.SoftwareVersion} {
+		if v != "" {
+			out[name] = v
+		}
 	}
 	if c.BackchannelLogoutURI != "" {
 		out["backchannel_logout_uri"] = c.BackchannelLogoutURI
@@ -470,7 +493,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m, err := parseMetadata(r, s.cfg.IDTokenAlgorithms(), s.cfg.ClientAlgorithms(), s.cfg.CIBA.Enabled)
+	m, err := parseMetadata(r, s.cfg.IDTokenAlgorithms(), s.cfg.ClientAlgorithms(), s.cfg.CIBA.Enabled, s.softwareStatement)
 	if err != nil {
 		s.metadataFailed(w, err)
 		return
@@ -537,7 +560,7 @@ func (s *Server) handleRegistrationRead(w http.ResponseWriter, r *http.Request, 
 var errRegistrationGone = errors.New("the registration changed")
 
 func (s *Server) handleRegistrationUpdate(w http.ResponseWriter, r *http.Request, c *store.Client) {
-	m, err := parseMetadata(r, s.cfg.IDTokenAlgorithms(), s.cfg.ClientAlgorithms(), s.cfg.CIBA.Enabled)
+	m, err := parseMetadata(r, s.cfg.IDTokenAlgorithms(), s.cfg.ClientAlgorithms(), s.cfg.CIBA.Enabled, s.softwareStatement)
 	if err != nil {
 		s.metadataFailed(w, err)
 		return

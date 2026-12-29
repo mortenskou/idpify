@@ -397,8 +397,27 @@ curl -s -X DELETE -H "Authorization: Bearer $RAT" http://localhost:8080/register
 - **Userinfo and ID token encryption:** `userinfo_signed_response_alg`, `id_token_encrypted_response_alg` and `id_token_encrypted_response_enc` (see [Encrypted ID tokens and signed userinfo](#encrypted-id-tokens-and-signed-userinfo)), checked like the configuration settings; reads return them when set, the content encryption with its default.
 - **Authorization response algorithm:** `authorization_signed_response_alg` for [JARM](#signed-authorization-responses-jarm), any enabled algorithm allowed for the profile but HS256; reads return it (RS256 when not given).
 - **ID token algorithm:** `id_token_signed_response_alg`, any enabled algorithm allowed for the profile (see [Signing algorithms](signing-keys.md#signing-algorithms)); reads return it. `HS256` needs a client with a secret (not `none` or `private_key_jwt`), and the issued secret is long enough for it.
-- **Not supported:** software statements, and per-client restrictions: `grant_types` is checked and echoed, but a client can use every grant, like any other client.
+- **Software statements:** see [below](#software-statements).
+- **Not supported:** per-client restrictions: `grant_types` is checked and echoed, but a client can use every grant, like any other client.
 - **Open registration** lets anyone who can reach IdPify create clients. The server logs a warning at start. Outside a private test network, set `registration.initial_access_token`.
+
+### Software statements
+
+A software statement (RFC 7591 section 2.3) is a JWT from a party the server trusts, a software publisher or a directory, holding client metadata. Name the issuers registration trusts, with their public keys:
+
+```json
+"registration": {
+  "enabled": true,
+  "software_statements": {
+    "issuers": [{"issuer": "https://directory.example", "jwks": {"keys": [{"kty": "RSA", "kid": "dir-1", "n": "...", "e": "AQAB"}]}}],
+    "required": false
+  }
+}
+```
+
+- **Verifying:** the statement's `iss` chooses the issuer; it must be signed with one of that issuer's keys, under the same algorithm and header rules as [client assertions](#key-based-clients), and its `exp` and `nbf`, when present, must be valid. `aud` and `jti` are not checked.
+- **Metadata:** every claim but the JWT ones (`iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`) replaces the request's member of the same name, as RFC 7591 asks, and is then checked like any other metadata. The response, and later reads, return `software_statement` unchanged, with `software_id` and `software_version` when given. An update (`PUT`) is checked the same way and replaces them.
+- **Refusals:** a statement that is not a JWT, is signed with another key, has no `iss`, has expired or is not valid yet is `invalid_software_statement`; one whose issuer is not listed, or any statement when none is listed, is `unapproved_software_statement`. With `required`, a registration or update without a statement is `invalid_software_statement`.
 
 ## Device flow
 

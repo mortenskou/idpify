@@ -976,3 +976,46 @@ At a profile's authorization paths, a `request_uri` that the pushed authorizatio
 - **GIVEN** the Entra profile with tenant `T`, and then the Google profile
 - **WHEN** a client reads `/T/v2.0/.well-known/openid-configuration`, and under Google the root discovery document
 - **THEN** each has `request_uri_parameter_supported` `false` and no `require_request_uri_registration`
+
+### Requirement: Trusted software statement issuers
+The configuration SHALL name the issuers whose software statements registration trusts, as `registration.software_statements.issuers`, each an `issuer` string and a `jwks` key set read like a client's keys, and MAY require a statement for every registration (`registration.software_statements.required`). An empty or repeated issuer, an unusable key set, or `required` without issuers MUST stop startup with an error naming the setting.
+
+#### Scenario: Invalid issuer settings
+- **WHEN** a configuration names two issuers `https://dir.test`, or an issuer with an empty key set, or sets `required` with no issuers
+- **THEN** startup stops with an error naming `registration.software_statements`
+
+### Requirement: A trusted software statement registers its metadata
+A registration or update SHALL accept a `software_statement` that is a JWT signed with a key of the trusted issuer its `iss` names (the client JWT rules), with valid `exp` and `nbf` when present. Its claims, but the JWT ones (`iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`), SHALL replace the request's members of the same names, then be checked as metadata. Responses and reads SHALL return the statement unchanged, and `software_id` and `software_version` when given.
+
+#### Scenario: Statement accepted
+- **GIVEN** registration is enabled and trusts issuer `https://dir.test` with an RSA key
+- **WHEN** an app registers with `client_name` `Body` and redirect URI `http://a.test/cb`, and a statement signed by that key holding `iss` `https://dir.test`, `software_id` `app-1`, `client_name` `Directory app` and `redirect_uris` `["http://b.test/cb"]`
+- **THEN** the response is 201 with `client_name` `Directory app`, `redirect_uris` `["http://b.test/cb"]`, `software_id` `app-1` and the statement unchanged in `software_statement`, and a read of the registration returns the same
+
+#### Scenario: Statement metadata checked
+- **GIVEN** registration trusts issuer `https://dir.test`
+- **WHEN** an app registers with a valid statement whose `redirect_uris` holds a URI with a fragment
+- **THEN** the response is 400 `invalid_redirect_uri` and no client is stored
+
+#### Scenario: Statement in an update
+- **GIVEN** a client registered without a statement, and registration trusting issuer `https://dir.test`
+- **WHEN** the client updates its registration with a valid statement holding `client_name` `Renamed`
+- **THEN** the response is 200 with `client_name` `Renamed` and the statement in `software_statement`
+
+### Requirement: Untrusted or invalid software statements are refused
+A registration or update with a `software_statement` that is not a JWT signed by a key of its issuer, has no `iss`, has expired or is not valid yet MUST get 400 `invalid_software_statement`. A statement whose `iss` is not a trusted issuer, or any statement when no issuer is trusted, MUST get 400 `unapproved_software_statement`. With `required`, a registration or update without a statement MUST get 400 `invalid_software_statement`. No client is stored or changed.
+
+#### Scenario: Invalid statements
+- **GIVEN** registration trusts issuer `https://dir.test` with an RSA key
+- **WHEN** apps register with statements signed by another key, with `alg` `none`, without `iss`, with an `exp` in the past, and with `iss` `https://other.test`
+- **THEN** the answers are 400 `invalid_software_statement` four times and `unapproved_software_statement` once, and no client is stored
+
+#### Scenario: No trusted issuers
+- **GIVEN** registration is enabled without software statement issuers
+- **WHEN** an app registers with a software statement
+- **THEN** the response is 400 `unapproved_software_statement`
+
+#### Scenario: Statement required
+- **GIVEN** registration trusts issuer `https://dir.test` and requires statements
+- **WHEN** an app registers without a statement, and then with a valid one
+- **THEN** the first answer is 400 `invalid_software_statement` and the second 201

@@ -50,6 +50,7 @@ Everything is in one JSON file (or in [one environment variable](#configuration-
 | `tls.cert`, `tls.key` | Certificate and key files to serve https. |
 | `tls.self_signed` | Generate a self-signed certificate for the issuer's host instead. |
 | `registration.enabled` | Turn on [dynamic client registration](oidc.md#dynamic-client-registration) at `/register`. Off by default. |
+| `registration.software_statements` | The issuers whose [software statements](oidc.md#software-statements) registration trusts (`issuers`: each an `issuer` and its `jwks`), and whether every registration needs one (`required`). |
 | `registration.initial_access_token` | Require this token (16 characters or more) as a bearer token to register. Without it anyone who can reach the server can register a client. Needs `registration.enabled`. |
 | `device_flow.enabled` | Turn on the [device flow](oidc.md#device-flow) (RFC 8628) for every client. Off by default. |
 | `device_flow.interval`, `code_lifetime` | How long a device must wait between polls (default `5s`, at least `1s`) and how long a device code lasts (default `15m`, longer than the interval). Shorten them to reach `slow_down` and `expired_token` quickly in tests. |
