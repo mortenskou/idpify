@@ -236,24 +236,29 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	}
 	// Generated keys on disk keep their rotation state in the data
 	// directory; configured and in-memory keys rotate until the next start.
-	var previous *signingKey
+	var previous []*signingKey
+	var replaced []time.Time
+	cut := false // more previous keys stored than signing.previous_keys keeps
 	keyDir := ""
 	rotated := time.Now()
 	if cfg.Signing.Key == "" && dataDir != "" {
 		keyDir = dataDir
-		if previous, err = loadPreviousKey(dataDir, u.Hostname(), key); err != nil {
+		var c bool
+		if previous, c, err = loadPreviousKeys(dataDir, u.Hostname(), key, cfg.PreviousKeys()); err != nil {
 			return nil, err
 		}
-		if at, ok, err := loadRotated(dataDir); err != nil {
+		cut = c
+		if rec, ok, err := loadRotated(dataDir); err != nil {
 			return nil, err
 		} else if ok {
-			rotated = at
+			rotated, replaced = rec.Rotated, rec.Replaced
 		}
 	}
-	others, algConfigured, err := loadAlgKeys(cfg, dataDir)
+	others, algConfigured, algCut, err := loadAlgKeys(cfg, dataDir)
 	if err != nil {
 		return nil, err
 	}
+	cut = cut || algCut
 	prof := profileFor(cfg)
 	if cfg.LegacyEntra() {
 		log.Warn(`entra.tenant_id is deprecated and will be removed in the next major version; use emulate.profile "entra" with emulate.entra.tenant_id`)
@@ -272,6 +277,13 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	}
 	snap := newKeySnapshot(current, previous, others)
 	snap.rotated = rotated
+	snap.replaced = replaced[:min(len(replaced), snap.depth())]
+	if cut {
+		// A smaller signing.previous_keys: the oldest stored keys go.
+		if err := s.saveKeys(snap); err != nil {
+			return nil, fmt.Errorf("dropping previous signing keys beyond signing.previous_keys: %w", err)
+		}
+	}
 	s.keySnap.Store(snap)
 	s.bclTimeout.Store(int64(defaultBCLTimeout))
 	s.soapTimeout.Store(int64(defaultSOAPTimeout))

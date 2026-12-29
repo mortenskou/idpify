@@ -194,6 +194,15 @@ def check_rotation(rotdir):
     a = etree.fromstring(open(os.path.join(rotdir, "response.xml"), "rb").read()).find(f"{{{SAML}}}Assertion")
     report("rotation: assertion verifies with the first certificate", a is not None and verify_enveloped(a, keys[0]) == "ok")
     report("rotation: assertion does not verify with the second", a is not None and verify_enveloped(a, keys[1]) == "bad signature")
+    # With signing.previous_keys 3 and two rotations: three certificates,
+    # the assertion verifying with the first only.
+    md = etree.fromstring(open(os.path.join(rotdir, "metadata3.xml"), "rb").read())
+    certs = md.findall(f"{{{MD}}}IDPSSODescriptor/{{{MD}}}KeyDescriptor[@use='signing']/{{{DS}}}KeyInfo/{{{DS}}}X509Data/{{{DS}}}X509Certificate")
+    report("rotation: metadata with previous_keys 3 lists three signing certificates", len(certs) == 3)
+    keys = [x509.load_der_x509_certificate(base64.b64decode(c.text)).public_key() for c in certs]
+    a = etree.fromstring(open(os.path.join(rotdir, "response3.xml"), "rb").read()).find(f"{{{SAML}}}Assertion")
+    report("rotation: with three certificates the assertion verifies with the first only",
+           a is not None and len(keys) == 3 and [verify_enveloped(a, k) for k in keys] == ["ok", "bad signature", "bad signature"])
 
 
 SOAP = "http://schemas.xmlsoap.org/soap/envelope/"

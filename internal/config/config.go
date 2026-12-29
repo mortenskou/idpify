@@ -70,6 +70,9 @@ type Config struct {
 		Keys        map[string]string `json:"keys"`
 		// Rotation rotates the keys on a schedule; nil: only by hand.
 		Rotation *KeyRotation `json:"rotation"`
+		// PreviousKeys is how many replaced keys each algorithm keeps
+		// published, 1 to MaxPreviousKeys; nil means 1.
+		PreviousKeys *int `json:"previous_keys"`
 	} `json:"signing"`
 
 	TLS struct {
@@ -1008,13 +1011,27 @@ func (c *Config) KeyRotation() (every, keep time.Duration) {
 	}
 	every, keep = r.Every.Duration, r.KeepPrevious.Duration
 	if keep == 0 {
-		keep = max(c.Tokens.AccessTokenTTL.Duration, c.Tokens.IDTokenTTL.Duration)
+		keep = min(max(c.Tokens.AccessTokenTTL.Duration, c.Tokens.IDTokenTTL.Duration), every)
 	}
-	return every, min(keep, every)
+	return every, keep
+}
+
+// MaxPreviousKeys is the largest signing.previous_keys.
+const MaxPreviousKeys = 5
+
+// PreviousKeys is how many replaced keys each algorithm keeps published.
+func (c *Config) PreviousKeys() int {
+	if c.Signing.PreviousKeys == nil {
+		return 1
+	}
+	return *c.Signing.PreviousKeys
 }
 
 // checkRotation checks signing.rotation.
 func (c *Config) checkRotation() error {
+	if n := c.PreviousKeys(); n < 1 || n > MaxPreviousKeys {
+		return fmt.Errorf("signing.previous_keys must be from 1 to %d, got %d", MaxPreviousKeys, n)
+	}
 	r := c.Signing.Rotation
 	if r == nil {
 		return nil
@@ -1022,8 +1039,8 @@ func (c *Config) checkRotation() error {
 	if r.Every.Duration < MinRotation {
 		return fmt.Errorf("signing.rotation.every must be at least %s, such as \"24h\"", MinRotation)
 	}
-	if r.KeepPrevious.Duration > r.Every.Duration {
-		return fmt.Errorf("signing.rotation.keep_previous (%s) must not be longer than every (%s): a rotation would drop a previous key that is still kept", r.KeepPrevious.Duration, r.Every.Duration)
+	if n := c.PreviousKeys(); r.KeepPrevious.Duration > time.Duration(n)*r.Every.Duration {
+		return fmt.Errorf("signing.rotation.keep_previous (%s) must not be longer than every (%s) times signing.previous_keys (%d): a rotation would drop a previous key that is still kept", r.KeepPrevious.Duration, r.Every.Duration, n)
 	}
 	return nil
 }

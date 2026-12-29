@@ -183,8 +183,8 @@ func (s *Server) handleLongJWKS(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCertMap(w http.ResponseWriter, r *http.Request) {
 	ks := s.keys()
 	out := map[string]string{ks.current.signer.KID: string(certPEM(ks.current.certDER))}
-	if ks.previous != nil {
-		out[ks.previous.signer.KID] = string(certPEM(ks.previous.certDER))
+	for _, p := range ks.previous {
+		out[p.signer.KID] = string(certPEM(p.certDER))
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", keyCacheControl)
