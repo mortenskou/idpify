@@ -2,6 +2,12 @@
 
 What changed in each IdPify release, newest first. IdPify follows semantic versioning from 1.0.0: what counts as a breaking change is in [Versions and upgrades](https://idpify.net/docs/versioning). Each release's files, checksums and container images are on the [releases page](https://github.com/mortenskou/idpify/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- **Loopback redirect URIs with any port:** as RFC 8252 section 7.3 requires, a registered `http` redirect URI on `127.0.0.1` or `[::1]` now matches the same URI with any port, so native and command-line apps that listen on a port the system picks can sign in. Everything else about the URI still matches exactly, and `localhost` keeps its port. The emulated providers' paths follow each provider: Entra also ignores the port of `localhost`, Google follows RFC 8252, and Okta, Auth0 and Cognito need the registered port. See [Redirect URIs](https://idpify.net/docs/oidc#redirect-uris).
+
 ## [1.4.0] - 2026-12-29
 
 IdPify 1.4.0 adds more signing algorithms and HS256 ID tokens, encrypted ID tokens, signed userinfo and signed authorization responses (JARM), request objects by reference, software statements, token exchange with actor tokens and resource indicators, CIBA user codes and signed requests, Firebase sign-up, and each provider's device flow, so apps can be tested against more of what real providers send and expect.

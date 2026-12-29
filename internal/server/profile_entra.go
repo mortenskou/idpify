@@ -25,6 +25,8 @@ var entraProfile = profile{
 	lockedGrant: entraLockedGrant,
 	name:        config.ProfileEntra,
 	label:       "Entra ID",
+	// Entra ignores the port of localhost and loopback redirect URIs.
+	loopback: loopbackWithLocalhost,
 	issuer: func(cfg *config.Config) string {
 		return cfg.Issuer + "/" + cfg.EntraTenantID() + "/v2.0"
 	},

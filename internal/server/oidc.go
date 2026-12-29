@@ -315,6 +315,9 @@ type authzSource struct {
 	// par: posted to the pushed authorization request endpoint, to be
 	// stored rather than run.
 	par bool
+	// loopback: how a loopback redirect URI's port may differ at the path
+	// the request came in at (loopbackFor).
+	loopback loopbackRule
 }
 
 // authzError is a refused authorization request. With page set there is no
@@ -329,7 +332,7 @@ type authzError struct {
 // a browser: it validates them, then stores the request and signs the user
 // in, or reports the error.
 func (s *Server) authorizeWith(w http.ResponseWriter, r *http.Request, q url.Values) {
-	p, _, aerr := s.validateAuthorization(q, authzSource{provider: s.onProviderSurface(r)})
+	p, _, aerr := s.validateAuthorization(q, authzSource{provider: s.onProviderSurface(r), loopback: s.loopbackFor(r)})
 	if aerr != nil {
 		if aerr.page {
 			s.renderError(w, r, 400, aerr.title, aerr.desc)
@@ -358,7 +361,7 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	if !src.pushed && !src.object && strings.HasPrefix(q.Get("request_uri"), requestURIPrefix) {
 		mine := func(pr *pushedRequest) bool { return pr.ClientID == client.ID }
 		if pr, ok := s.pushed.takeIf(q.Get("request_uri"), mine); ok {
-			return s.validateAuthorization(pr.Params, authzSource{pushed: true, object: pr.SignedObject, provider: src.provider})
+			return s.validateAuthorization(pr.Params, authzSource{pushed: true, object: pr.SignedObject, provider: src.provider, loopback: src.loopback})
 		}
 	}
 	redirectURI, provided := q.Get("redirect_uri"), q.Get("redirect_uri") != ""
@@ -381,7 +384,7 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	if !provided && len(client.RedirectURIs) == 1 {
 		redirectURI = client.RedirectURIs[0]
 	}
-	if !slices.Contains(client.RedirectURIs, redirectURI) {
+	if !redirectMatches(client.RedirectURIs, redirectURI, src.loopback) {
 		return nil, nil, &authzError{page: true, title: "Invalid redirect_uri",
 			desc: fmt.Sprintf("redirect_uri %q is not registered for client %q. Registered: %s", redirectURI, client.ID, strings.Join(client.RedirectURIs, ", "))}
 	}
@@ -390,7 +393,7 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 		ClientID: client.ID, RedirectURI: redirectURI, RedirectURIProvided: provided, State: q.Get("state"),
 		Scope: q.Get("scope"), Nonce: q.Get("nonce"), Prompt: q.Get("prompt"), LoginHint: q.Get("login_hint"),
 		ResponseMode: q.Get("response_mode"), CodeChallenge: q.Get("code_challenge"), CodeChallengeMethod: q.Get("code_challenge_method"),
-		Provider: src.provider,
+		Provider: src.provider, Loopback: src.loopback,
 	}
 	fail := func(code, desc string) (*Pending, url.Values, *authzError) {
 		return p, nil, &authzError{code: code, desc: desc}
@@ -677,7 +680,7 @@ func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Reque
 // (the check validateAuthorization made then is not enough now).
 func (s *Server) redirectRegistered(w http.ResponseWriter, r *http.Request, p *Pending) bool {
 	c, err := s.store.Client(p.ClientID)
-	if err == nil && slices.Contains(c.RedirectURIs, p.RedirectURI) {
+	if err == nil && redirectMatches(c.RedirectURIs, p.RedirectURI, p.Loopback) {
 		return true
 	}
 	s.pending.del(p.ID)
