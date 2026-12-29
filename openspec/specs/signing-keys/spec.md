@@ -100,7 +100,7 @@ A back-channel logout token SHALL be signed with the receiving client's ID token
 - **THEN** the logout token has `alg` `RS256`
 
 ### Requirement: Rotation covers every enabled algorithm
-Rotating SHALL give every enabled algorithm a new current key and keep its replaced key as the previous one; retiring SHALL remove the previous key of every algorithm that has one, also when RS256 has none. Retiring when no algorithm has one MUST change nothing. The test API answers SHALL keep `current` and `previous` for the RS256 key and add `keys`, mapping each algorithm to its `current` and `previous` key IDs. The admin overview SHALL show the key IDs per algorithm.
+Rotating SHALL give every enabled algorithm a new current key and keep the replaced one as a previous key; retiring SHALL remove the previous keys of every algorithm, also when RS256 has none, and MUST change nothing when none has any. Test API answers SHALL give the RS256 key IDs as `current`, `previous` (newest previous) and `older` (the rest, newest first), and `keys` the same per algorithm. The admin overview SHALL show the key IDs per algorithm.
 
 #### Scenario: Rotate with three algorithms
 - **GIVEN** the test API on and RS256, PS256 and ES256 enabled
@@ -186,7 +186,7 @@ SAML assertions, responses, logout messages and metadata SHALL keep using the RS
 - **THEN** the metadata lists exactly the new and the old RS256 certificates
 
 ### Requirement: A rotation publishes both keys and signs with the new one
-A rotation SHALL make a newly generated key the signing key of each enabled algorithm, an RSA key of at least 2048 bits for RS256, and keep the key it replaces published as its previous key. The JWKS, and for RS256 the SAML metadata, MUST then list both, the current key first. Tokens, assertions, SAML responses and logout messages MUST be signed with the current key of their algorithm. At most two keys per algorithm SHALL exist: rotating with a previous key present MUST drop that previous key.
+A rotation SHALL make a newly generated key (RSA of at least 2048 bits for RS256) each enabled algorithm's signing key and keep the replaced key published as a previous key. The JWKS, and for RS256 the SAML metadata, MUST list both, the current key first. Tokens, assertions, SAML responses and logout messages MUST be signed with the current key of their algorithm. Each algorithm SHALL keep at most `signing.previous_keys` previous keys (default one); a rotation beyond that MUST drop the oldest.
 
 #### Scenario: Rotation
 - **GIVEN** a server with signing key `K1`
@@ -275,7 +275,7 @@ The admin overview SHALL show the current and previous key IDs and let an admini
 - **THEN** the responses are 403 and the JWKS is unchanged
 
 ### Requirement: Rotation state persists like the key
-With a generated key and on-disk storage, the current and previous keys SHALL survive a restart, the previous key and certificate stored owner-readable next to the current ones. With in-memory storage, or with a configured `signing.key`, rotation SHALL last until the next start, and nothing MUST be written to the data directory. An unusable stored previous key MUST stop startup.
+With a generated key and on-disk storage, the current and previous keys SHALL survive a restart, the previous keys and certificates stored owner-readable next to the current ones, with the time each was replaced. With in-memory storage, or with a configured `signing.key`, rotation SHALL last until the next start, and nothing MUST be written to the data directory. An unusable stored previous key MUST stop startup.
 
 #### Scenario: Restart after rotation on disk
 - **GIVEN** on-disk storage with a generated key that was rotated
@@ -306,7 +306,7 @@ A client with the fault `unknown_kid` SHALL receive ID and access tokens validly
 - **THEN** the response is 401 `invalid_token`
 
 ### Requirement: Keys rotate on a schedule
-With `signing.rotation.every` set, the system SHALL rotate every algorithm's key once that much time has passed since the last rotation (or since startup when there was none), exactly as a manual rotation does, and SHALL retire the previous keys `signing.rotation.keep_previous` after each rotation. Without the setting, keys MUST NOT rotate or retire on their own.
+With `signing.rotation.every` set, the system SHALL rotate every algorithm's key once that much time has passed since the last rotation (or since startup when there was none), exactly as a manual rotation does, and SHALL retire each previous key `signing.rotation.keep_previous` after the rotation that replaced it. Without the setting, keys MUST NOT rotate or retire on their own.
 
 #### Scenario: Scheduled rotation
 - **GIVEN** `signing.rotation.every` `24h` and signing key `K1`
@@ -334,10 +334,10 @@ With `signing.rotation.every` set, the system SHALL rotate every algorithm's key
 - **THEN** there is no scheduled rotation after the 23 hours, and there is one after 24
 
 ### Requirement: The rotation setting is validated
-`signing.rotation` SHALL accept only `every` and `keep_previous`, durations such as `"24h"`. Loading MUST fail, naming the member, when `every` is missing or under one minute, or when `keep_previous` is not positive or longer than `every`.
+`signing.rotation` SHALL accept only `every` and `keep_previous`, durations such as `"24h"`. Loading MUST fail, naming the member, when `every` is missing or under one minute, or when `keep_previous` is not positive or longer than `every` times `signing.previous_keys`.
 
 #### Scenario: Invalid rotation settings
-- **GIVEN** configurations with `every` `30s`, with `keep_previous` `48h` and `every` `24h`, with `keep_previous` `0s`, with only `keep_previous`, and with an unknown member `at`
+- **GIVEN** configurations with `every` `30s`, with `keep_previous` `48h` and `every` `24h`, with `keep_previous` `73h`, `every` `24h` and `previous_keys` 3, with `keep_previous` `0s`, with only `keep_previous`, and with an unknown member `at`
 - **WHEN** each is loaded
 - **THEN** each fails with an error naming `signing.rotation` and the member
 
@@ -551,3 +551,43 @@ Tokens signed with RS384, RS512, ES384 and EdDSA SHALL verify with an independen
 - **GIVEN** four clients whose access tokens are signed with RS384, RS512, ES384 and EdDSA
 - **WHEN** each access token is sent to userinfo and introspection, and then each with one signature bit changed
 - **THEN** userinfo answers 200 and introspection `active` `true` for the first four, and 401 `invalid_token` and `active` `false` for the changed ones
+
+### Requirement: Several previous keys can be kept
+`signing.previous_keys` SHALL set how many replaced keys each algorithm keeps published, from 1 (the default) to 5; any other value MUST stop loading, naming the setting. The JWKS SHALL list the current keys first, then each algorithm's previous keys newest first. Retiring MUST remove all previous keys, and a smaller setting at the next start MUST drop the oldest stored keys.
+
+#### Scenario: Three previous keys
+- **GIVEN** `signing.previous_keys` 3, ES256 enabled, the test API on and an access token signed with the first RS256 key `K1`
+- **WHEN** a test rotates four times
+- **THEN** the last answer has `previous` `K4`, `older` `K3` and `K2` for RS256 and the same shape for ES256, the JWKS lists the two current keys then three previous keys of each algorithm, and the token signed with `K1` is refused at userinfo
+
+#### Scenario: Retire all previous keys
+- **GIVEN** `signing.previous_keys` 3 and three rotations
+- **WHEN** a test posts to `/test/keys/retire`
+- **THEN** the JWKS holds only the current keys and the answer has no `previous` and no `older`
+
+#### Scenario: Restart keeps the previous keys
+- **GIVEN** on-disk storage with generated keys, `signing.previous_keys` 3 and three rotations
+- **WHEN** the server restarts, and then restarts again with `signing.previous_keys` 1
+- **THEN** after the first restart the JWKS lists the same keys in the same order; after the second only the current keys and the newest previous key, and the older key files are gone
+
+#### Scenario: Each previous key retires on its own schedule
+- **GIVEN** `signing.previous_keys` 2, `every` `24h` and `keep_previous` `36h`
+- **WHEN** two scheduled rotations happen 24 hours apart, and 12 more hours pass
+- **THEN** after the second rotation two previous keys are published, and 12 hours later only the newest one is
+
+#### Scenario: Invalid number of previous keys
+- **WHEN** the configuration sets `signing.previous_keys` to 0 or 6
+- **THEN** loading fails naming `signing.previous_keys`
+
+#### Scenario: Admin overview lists them
+- **GIVEN** `signing.previous_keys` 3 and two rotations
+- **WHEN** an administrator opens the overview
+- **THEN** the signing keys card shows both previous key IDs of each algorithm
+
+### Requirement: Every published key is used
+With several previous keys, tokens and ID token hints signed with any published key SHALL be accepted, the SAML metadata SHALL list every published RS256 certificate, current first, and SAML logout decryption SHALL try every published RS256 key.
+
+#### Scenario: Older keys still work
+- **GIVEN** `signing.previous_keys` 3, an access token signed with `K1`, and an SP's LogoutRequest whose NameID is encrypted to `K1`'s certificate
+- **WHEN** the keys are rotated twice, the token is sent to userinfo, the SP reads the metadata and sends the LogoutRequest
+- **THEN** userinfo answers 200, the metadata lists three signing certificates with the newest first, and the logout finds the session

@@ -12,7 +12,7 @@ What IdPify does not do, by area.
 - Token exchange: no actor tokens, `resource` indicators or custom App ID URIs; a subject token whose `aud` is an array (as Auth0's can be) is not exchanged.
 - CORS: no credentialed requests (`Access-Control-Allow-Credentials`); `allowed_origins` takes a subdomain wildcard (`https://*.example.com`) but no other patterns. Silent sign-in in an iframe (`response_mode=web_message`) only under the Auth0 profile.
 - Account lockout: per account rather than per IP address, passwords only (no second-factor lockout), in memory.
-- Key rotation (by hand or on a schedule) keeps at most two keys per algorithm, and rotates every algorithm at once.
+- Key rotation (by hand or on a schedule) keeps at most six keys per algorithm (the current one and up to five previous ones), rotates every algorithm at once, and never publishes a key before it signs.
 - Provisioning: a fixed attribute mapping (no custom expressions), no scheduled cycles, quarantine or retries; groups are never deleted; IdPify is only a SCIM client (no `/scim` endpoint of its own); the request log is in memory.
 - Account picker: only under the Entra and Google profiles, only at the OIDC authorization endpoint; sign-out ends one account at a time; no `domain_hint` and no Google "Sign out of all accounts" (see [Account picker](profiles.md#account-picker-entra-and-google)).
 - One emulation profile per server, chosen in the config file (not in the admin UI, and not per client). An app that uses two providers is tested against two IdPify instances.

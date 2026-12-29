@@ -223,7 +223,7 @@ func threeAlgSet(t *testing.T, rotated bool) KeySet {
 	pair := func(alg string, gen func() crypto.Signer) Pair {
 		p := Pair{Current: mustSignerAlg(t, alg, gen())}
 		if rotated {
-			p.Previous = mustSignerAlg(t, alg, gen())
+			p.Previous = []*Signer{mustSignerAlg(t, alg, gen())}
 		}
 		return p
 	}
@@ -274,7 +274,7 @@ func TestKeySetSignersOrderAndJWKS(t *testing.T) {
 	}
 	for _, alg := range three {
 		p, _ := ks.Pair(alg)
-		want = append(want, p.Previous.KID)
+		want = append(want, p.Previous[0].KID)
 	}
 	var got []string
 	for _, s := range ks.Signers() {
@@ -360,7 +360,7 @@ func TestWriteAlgCrossCheck(t *testing.T) {
 			}
 			return newRSAKey(t)
 		}
-		ks.Others[alg] = Pair{Current: mustSignerAlg(t, alg, gen()), Previous: mustSignerAlg(t, alg, gen())}
+		ks.Others[alg] = Pair{Current: mustSignerAlg(t, alg, gen()), Previous: []*Signer{mustSignerAlg(t, alg, gen())}}
 	}
 	type tok struct {
 		Alg, Token string
@@ -369,7 +369,7 @@ func TestWriteAlgCrossCheck(t *testing.T) {
 	var toks []tok
 	for _, alg := range Algs {
 		p, _ := ks.Pair(alg)
-		for _, s := range []*Signer{p.Current, p.Previous} {
+		for _, s := range []*Signer{p.Current, p.Previous[0]} {
 			tk, err := s.Sign(map[string]any{"sub": "alice", "alg": alg}, "JWT")
 			if err != nil {
 				t.Fatal(err)

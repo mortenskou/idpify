@@ -18,14 +18,27 @@ curl -s -X POST -H "Authorization: Bearer $IDP_TEST_API_KEY" http://localhost:80
 curl -s -X POST -H "Authorization: Bearer $IDP_TEST_API_KEY" http://localhost:8080/test/keys/retire
 ```
 
-- **After a rotation** a new key signs every token, assertion, SAML response and logout message. The JWKS (`/jwks`) and the SAML metadata list both keys, the new one first, so tokens and responses signed just before still verify. Rotating again drops the oldest key: there are never more than two. With [several algorithms](#signing-algorithms) enabled, every algorithm gets a new key at once and keeps its old one as the previous key; the JWKS then lists the current keys first (RS256, PS256, ES256), then the previous ones. The SAML metadata only ever has the RS256 certificates.
-- **After retiring** only the current key of each algorithm is published. Every algorithm that still has a previous key loses it, also when another has none (after a restart with a configured `signing.key`, RS256 has lost its rotation while generated PS256 and ES256 keys kept theirs); only when no algorithm has a previous key does retiring change nothing. Access tokens and ID token hints signed with the retired key are refused (userinfo 401, introspection `active: false`), so you can test that your app refetches the JWKS or metadata and stops trusting the old key.
+- **After a rotation** a new key signs every token, assertion, SAML response and logout message. The JWKS (`/jwks`) and the SAML metadata list both keys, the new one first, so tokens and responses signed just before still verify. Rotating again drops the oldest key: by default there are never more than two per algorithm (see [Several previous keys](#several-previous-keys)). With [several algorithms](#signing-algorithms) enabled, every algorithm gets a new key at once and keeps its old one as the previous key; the JWKS then lists the current keys first (RS256, PS256, ES256, …), then the previous ones. The SAML metadata only ever has the RS256 certificates.
+- **After retiring** only the current key of each algorithm is published. Every algorithm that still has previous keys loses them all, also when another has none (after a restart with a configured `signing.key`, RS256 has lost its rotation while generated PS256 and ES256 keys kept theirs); only when no algorithm has a previous key does retiring change nothing. Access tokens and ID token hints signed with the retired key are refused (userinfo 401, introspection `active: false`), so you can test that your app refetches the JWKS or metadata and stops trusting the old key.
 - **Key IDs** are derived from each key, so a key keeps its `kid` across restarts.
 - **Caching:** `/jwks` may be cached for 5 minutes (`Cache-Control: public, max-age=300`). That is part of what you are testing; rotate before your app first fetches it if you want an immediate miss.
-- **Storage:** with a generated key and a `data_dir`, the rotation survives a restart (the previous key is in `signing_key_previous.pem` and `signing_cert_previous.pem`, retiring deletes them). The keys of other algorithms are saved the same way (`signing_key_es256_previous.pem`, `signing_key_ps256_previous.pem`). In memory, or with a configured `signing.key` or `signing.keys` entry, a rotation of that key lasts until the next start, which returns to the configured key; nothing is written to the data directory for it. If any key file can't be written, no algorithm changes. `/test/reset` leaves the keys as they are.
+- **Storage:** with a generated key and a `data_dir`, the rotation survives a restart (the previous key is in `signing_key_previous.pem` and `signing_cert_previous.pem`, older ones in `signing_key_previous_2.pem` and on; retiring deletes them). The keys of other algorithms are saved the same way (`signing_key_es256_previous.pem`, `signing_key_es256_previous_2.pem`, …). In memory, or with a configured `signing.key` or `signing.keys` entry, a rotation of that key lasts until the next start, which returns to the configured key; nothing is written to the data directory for it. If any key file can't be written, no algorithm changes. `/test/reset` leaves the keys as they are.
 - **Fault `unknown_kid`:** a client with this fault gets tokens validly signed with the current key but carrying a `kid` that is in no published key set, to test that your app refuses a key it can't find even after refetching the JWKS.
 
 Example: [`examples/oidc-key-rotation`](../examples/oidc-key-rotation/).
+
+### Several previous keys
+
+Entra ID and Google often publish three or more keys at once, and a token signed with any of them is valid. To test an app against a longer key set, keep more replaced keys:
+
+```json
+"signing": {"previous_keys": 3}
+```
+
+- **`previous_keys`** (1 to 5, default 1): how many replaced keys each algorithm keeps published. Each rotation adds the key it replaces and drops the oldest beyond the limit. The JWKS lists the current keys, then the newest previous key of each algorithm, then the next older ones; the SAML metadata lists every RS256 certificate, newest first, and SAML logout decryption tries them all.
+- **Retiring** still removes all previous keys. With a [schedule](#scheduled-rotation), each previous key is retired `keep_previous` after the rotation that replaced it, so several stay published only when `keep_previous` is longer than `every` (at most `every` × `previous_keys`).
+- **Answers:** the test API's key answers keep `previous` (the newest previous key) and add `older`, the others newest first; the admin overview lists them as "Older key IDs".
+- **Lowering it:** a smaller `previous_keys` at the next start drops the oldest stored keys and their files.
 
 ### Scheduled rotation
 
@@ -36,7 +49,7 @@ Hosted providers rotate on their own, and an app that fetched the JWKS once brea
 ```
 
 - **`every`** (at least `1m`): every algorithm's key is rotated, as by hand, once that long has passed since the last rotation, or since the start when there was none. A rotation by hand restarts the schedule.
-- **`keep_previous`** (optional, at most `every`): the previous keys are retired that long after each rotation. The default is the longer of `tokens.access_token_ttl` and `tokens.id_token_ttl`, at most `every`, so a token signed just before a rotation verifies until it expires.
+- **`keep_previous`** (optional, at most `every`, or `every` × [`previous_keys`](#several-previous-keys)): each previous key is retired that long after the rotation that replaced it. The default is the longer of `tokens.access_token_ttl` and `tokens.id_token_ttl`, at most `every`, so a token signed just before a rotation verifies until it expires.
 - **Shown** on the admin overview's "Signing keys" card (the next rotation and, while a previous key is published, when it is retired) and in the test API's key answers as `next_rotation` and `previous_retires`.
 - **Restarts:** with generated keys in a `data_dir`, the time of the last rotation is kept in `signing_rotation.json`, so a restart keeps the schedule, and a rotation that fell due while the server was down happens within a second of the start. With a configured `signing.key` or in memory, the schedule starts again at each start.
 - **Failures:** a scheduled rotation or retirement whose keys can't be saved changes nothing, is logged, and is tried again a minute later.

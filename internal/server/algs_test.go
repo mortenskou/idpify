@@ -937,7 +937,7 @@ func TestRotationAndSAML(t *testing.T) {
 	e.keysCall("rotate")
 	certs := e.metadataCerts()
 	rs := e.srv.keys()
-	if len(certs) != 2 || !bytes.Equal(certs[0].Raw, rs.current.certDER) || !bytes.Equal(certs[1].Raw, rs.previous.certDER) || !certs[1].Equal(old[0]) {
+	if len(certs) != 2 || !bytes.Equal(certs[0].Raw, rs.current.certDER) || !bytes.Equal(certs[1].Raw, rs.previous[0].certDER) || !certs[1].Equal(old[0]) {
 		t.Fatalf("metadata certificates after rotation: %d", len(certs))
 	}
 }

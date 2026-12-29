@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/mortenskou/idpify/internal/config"
@@ -22,14 +23,25 @@ import (
 // Keys of the signing algorithms besides RS256 (PS256, ES256, RS384, RS512,
 // ES384 and EdDSA, enabled in signing.algorithms). Each has its own key, generated and kept in the data
 // directory like the RS256 key (signing_key_<alg>.pem and, after a
-// rotation, signing_key_<alg>_previous.pem; no certificates, since SAML
+// rotation, signing_key_<alg>_previous.pem, then _previous_2.pem and on for
+// older ones; no certificates, since SAML
 // uses only the RS256 key), or configured in signing.keys and then used as
 // given and never written.
 
-// algKeyFile and algPrevKeyFile name the key files of alg.
+// algKeyFile and algPrevKeyFile name the key files of alg; i counts the
+// previous keys from the newest, 0.
 func algKeyFile(alg string) string { return "signing_key_" + strings.ToLower(alg) + ".pem" }
-func algPrevKeyFile(alg string) string {
-	return "signing_key_" + strings.ToLower(alg) + "_previous.pem"
+func algPrevKeyFile(alg string, i int) string {
+	return prevName("signing_key_"+strings.ToLower(alg)+"_previous.pem", i)
+}
+
+// prevName is the file name of the previous key i (0 the newest): name
+// itself for 0, then name with _2, _3 and on before .pem.
+func prevName(name string, i int) string {
+	if i == 0 {
+		return name
+	}
+	return strings.TrimSuffix(name, ".pem") + "_" + strconv.Itoa(i+1) + ".pem"
 }
 
 // generateAlgKey makes a new key for alg: P-256 for ES256, P-384 for
@@ -109,10 +121,11 @@ func sameKey(a, b *jose.Signer) bool {
 }
 
 // loadAlgKeys returns the keys of every enabled algorithm besides RS256,
-// and which of them are configured (not saved). dir is the data directory,
+// which of them are configured (not saved), and whether more previous keys
+// were stored than signing.previous_keys keeps. dir is the data directory,
 // "" in memory.
-func loadAlgKeys(cfg *config.Config, dir string) (map[string]jose.Pair, map[string]bool, error) {
-	pairs, configured := map[string]jose.Pair{}, map[string]bool{}
+func loadAlgKeys(cfg *config.Config, dir string) (map[string]jose.Pair, map[string]bool, bool, error) {
+	pairs, configured, cut := map[string]jose.Pair{}, map[string]bool{}, false
 	for _, alg := range cfg.SigningAlgorithms() {
 		if alg == jose.RS256 {
 			continue
@@ -120,32 +133,33 @@ func loadAlgKeys(cfg *config.Config, dir string) (map[string]jose.Pair, map[stri
 		if path := cfg.Signing.Keys[alg]; path != "" {
 			b, err := os.ReadFile(path)
 			if err != nil {
-				return nil, nil, fmt.Errorf("signing.keys: %s key: %w", alg, err)
+				return nil, nil, false, fmt.Errorf("signing.keys: %s key: %w", alg, err)
 			}
 			s, err := parseAlgKeyPEM(b, alg)
 			if err != nil {
-				return nil, nil, fmt.Errorf("signing.keys: %s key %s: %v", alg, path, err)
+				return nil, nil, false, fmt.Errorf("signing.keys: %s key %s: %v", alg, path, err)
 			}
 			pairs[alg], configured[alg] = jose.Pair{Current: s}, true
 			continue
 		}
-		p, err := loadOrCreateAlgKey(dir, alg)
+		p, c, err := loadOrCreateAlgKey(dir, alg, cfg.PreviousKeys())
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
-		pairs[alg] = p
+		pairs[alg], cut = p, cut || c
 	}
-	return pairs, configured, nil
+	return pairs, configured, cut, nil
 }
 
 // loadOrCreateAlgKey reads alg's current and previous keys from dir, or
 // generates a current key and saves it there. A file that cannot be used
 // stops startup and is left alone; a previous key equal to the current one
-// (a rotation cut short) is ignored.
-func loadOrCreateAlgKey(dir, alg string) (jose.Pair, error) {
+// (a rotation cut short) is ignored. At most keep previous keys are
+// returned; cut reports that more were stored.
+func loadOrCreateAlgKey(dir, alg string, keep int) (p jose.Pair, cut bool, err error) {
 	if dir == "" {
 		s, err := generateAlgKey(alg)
-		return jose.Pair{Current: s}, err
+		return jose.Pair{Current: s}, false, err
 	}
 	read := func(name string) (*jose.Signer, error) {
 		path := filepath.Join(dir, name)
@@ -164,31 +178,42 @@ func loadOrCreateAlgKey(dir, alg string) (jose.Pair, error) {
 	}
 	cur, err := read(algKeyFile(alg))
 	if err != nil {
-		return jose.Pair{}, err
+		return jose.Pair{}, false, err
 	}
 	if cur == nil {
 		if cur, err = generateAlgKey(alg); err != nil {
-			return jose.Pair{}, err
+			return jose.Pair{}, false, err
 		}
 		b, err := algKeyPEM(cur)
 		if err != nil {
-			return jose.Pair{}, err
+			return jose.Pair{}, false, err
 		}
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return jose.Pair{}, err
+			return jose.Pair{}, false, err
 		}
 		if err := writeFileAtomic(filepath.Join(dir, algKeyFile(alg)), b, 0o600); err != nil {
-			return jose.Pair{}, fmt.Errorf("%s signing key: %w", alg, err)
+			return jose.Pair{}, false, fmt.Errorf("%s signing key: %w", alg, err)
 		}
 	}
-	prev, err := read(algPrevKeyFile(alg))
-	if err != nil {
-		return jose.Pair{}, err
+	p = jose.Pair{Current: cur}
+	for i := range config.MaxPreviousKeys {
+		prev, err := read(algPrevKeyFile(alg, i))
+		if err != nil {
+			return jose.Pair{}, false, err
+		}
+		if prev == nil {
+			break
+		}
+		if sameKey(prev, cur) {
+			continue
+		}
+		if len(p.Previous) == keep {
+			cut = true
+			break
+		}
+		p.Previous = append(p.Previous, prev)
 	}
-	if prev != nil && sameKey(prev, cur) {
-		prev = nil
-	}
-	return jose.Pair{Current: cur, Previous: prev}, nil
+	return p, cut, nil
 }
 
 // normalizeAlg stores RS256, the default, as empty.

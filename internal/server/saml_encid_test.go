@@ -390,9 +390,9 @@ func encryptIDTo(t *testing.T, plaintext string, cert *x509.Certificate, transpo
 // sloEnv signs alice in at spEntity, which signs its requests and has a
 // Redirect logout URL, and returns her browser, the SP key and the session
 // index and NameID from her assertion.
-func sloEnv(t *testing.T) (e *env, b *browser, spKey *rsa.PrivateKey, spCertPEM, sessionIndex string) {
+func sloEnv(t *testing.T, more ...func(*config.Config)) (e *env, b *browser, spKey *rsa.PrivateKey, spCertPEM, sessionIndex string) {
 	t.Helper()
-	e = newEnv(t)
+	e = newEnvCfg(t, chain(more...))
 	spKey, spCertPEM = spKeyPair(t)
 	b, _ = e.signIn("alice", "alice-pass")
 	_, body := b.follow(b.get(ssoURL(authnRequest("_slo3", "", ""), "")))
@@ -581,7 +581,7 @@ func TestSAMLMetadataEncryptionKey(t *testing.T) {
 	_, md = e.browser().get("/saml/metadata")
 	enc = between(md, `<md:KeyDescriptor use="encryption">`, `</md:KeyDescriptor>`)
 	if strings.Count(md, "<md:KeyDescriptor") != 3 || !strings.Contains(enc, cert(e.srv.keys().current.certDER)) ||
-		strings.Contains(enc, cert(e.srv.keys().previous.certDER)) {
+		strings.Contains(enc, cert(e.srv.keys().previous[0].certDER)) {
 		t.Fatalf("after rotation: %s", md)
 	}
 }
