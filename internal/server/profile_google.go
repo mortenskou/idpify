@@ -35,6 +35,7 @@ var googleProfile = profile{
 		return googleIssuer
 	},
 	routes:        googleRoutes,
+	device:        googleDevice,
 	userinfoShape: googleUserinfoShape,
 	discovery:     googleDiscovery,
 	overview: func(s *Server) []option {
@@ -124,8 +125,16 @@ func googleRoutes(s *Server) []route {
 	for _, p := range googleV2UserinfoPaths {
 		rs = append(rs, route{p, s.handleUserinfo, "/userinfo"})
 	}
+	// Google's device authorization endpoint, beside IdPify's /device
+	// pages (POST only, which none of them is).
+	if s.cfg.DeviceFlow.Enabled {
+		rs = append(rs, route{"POST " + googleDevicePath, s.handleDeviceAuthorization, "/device_authorization"})
+	}
 	return rs
 }
+
+// googleDevicePath is Google's device authorization endpoint.
+const googleDevicePath = "/device/code"
 
 // googleV2UserinfoPaths answer with Google's v2 userinfo fields.
 var googleV2UserinfoPaths = []string{"/oauth2/v2/userinfo", "/userinfo/v2/me"}
@@ -161,6 +170,9 @@ func googleDiscovery(s *Server, doc map[string]any) {
 	doc["authorization_endpoint"] = iss + "/o/oauth2/v2/auth"
 	doc["userinfo_endpoint"] = iss + "/v1/userinfo"
 	doc["jwks_uri"] = iss + "/oauth2/v3/certs"
+	if _, ok := doc["device_authorization_endpoint"]; ok {
+		doc["device_authorization_endpoint"] = iss + googleDevicePath
+	}
 	if c, ok := doc["claims_supported"].([]string); ok {
 		doc["claims_supported"] = append(c, "given_name", "family_name", "picture", "locale", "hd")
 	}
@@ -305,6 +317,9 @@ func googleAuthorize(s *Server, q url.Values, p *Pending) (string, string) {
 // access_type=offline (offline_access does not count), and none under
 // google_no_refresh_token. Other grants keep IdPify's rule.
 func googleRefresh(_ *Server, c *store.Client, o tokenOpts) (bool, bool) {
+	if o.grant == deviceGrantType {
+		return true, true // "refresh tokens are always returned for devices"
+	}
 	if o.grant != "authorization_code" {
 		return false, false
 	}

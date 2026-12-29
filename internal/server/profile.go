@@ -188,6 +188,9 @@ type profile struct {
 	// authorization endpoints that also read a JSON object as their
 	// parameters (parseTokenForm); root paths never do.
 	jsonPaths []string
+	// device is how the provider answers the device flow at its paths
+	// (devicestyle.go); nil keeps IdPify's answers.
+	device *deviceStyle
 	// responseModes are response modes the authorization endpoint accepts
 	// besides query, fragment and form_post, listed in discovery too. The
 	// only one is webMessage (Auth0); nil adds none.

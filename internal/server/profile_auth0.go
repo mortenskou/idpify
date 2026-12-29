@@ -32,6 +32,7 @@ var auth0Profile = profile{
 	// Auth0 SDKs build https://{domain}/ and compare it exactly.
 	issuer:    func(cfg *config.Config) string { return cfg.Issuer + "/" },
 	routes:    auth0Routes,
+	device:    auth0Device,
 	discovery: auth0Discovery,
 	overview: func(s *Server) []option {
 		a := s.cfg.Auth0()

@@ -416,6 +416,19 @@ Every answer a device must handle can be reached on purpose:
 | `access_denied` | Choose Deny, or cancel the sign-in. |
 | `expired_token` | Poll after `code_lifetime`. Set `"device_flow": {"interval": "1s", "code_lifetime": "3s"}` to get there quickly. |
 
+### The device flow at a provider's paths
+
+Under an [emulation profile](profiles.md), the device flow at the provider's own paths answers as that provider does, so an app written for it reads the fields and errors it expects. IdPify's own `/device_authorization` (and `/token` where no profile presents it as its provider's) keeps the answers above.
+
+| Profile | Device code path | Answer members | Polling refusals |
+|---|---|---|---|
+| Entra | `/{tenant}/oauth2/v2.0/devicecode` | `verification_uri` and `message`, no `verification_uri_complete` | 400 in Entra's error body: `authorization_pending` (AADSTS70016, also when polling too fast: Entra has no `slow_down`), `authorization_declined` (AADSTS65004), `expired_token` (AADSTS70019), `bad_verification_code` (AADSTS70018) for an unknown code |
+| Okta | `/oauth2/{server}/v1/device/authorize` | `verification_uri` and `verification_uri_complete`, no `message` | RFC 8628's, with Okta's `authorization_pending` description |
+| Auth0 | `/oauth/device/code` | `verification_uri` and `verification_uri_complete`, no `message` | 403 `authorization_pending`, 429 `slow_down`, 403 `access_denied`, 403 `expired_token` (once; then 400 `invalid_grant`) |
+| Google | `/device/code` | `verification_url` (Google's name), nothing else | 428 `authorization_pending`, 403 `slow_down`, 403 `access_denied`; only `openid`, `email` and `profile` are allowed (`invalid_scope`), and every device grant gets a refresh token |
+
+Cognito and Firebase have no device flow, as their providers have none. Code lifetimes and intervals come from `device_flow` under every profile; the verification URI is always IdPify's `{issuer}/device`.
+
 With MSAL for Python and the [Entra profile](profiles.md#replacing-entra-id), use the tenant authority as for the other flows (`https`, `validate_authority=False`); MSAL finds `/{tenant_id}/oauth2/v2.0/devicecode` in the tenant discovery. Port 443 is not needed:
 
 ```python
