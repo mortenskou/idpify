@@ -155,8 +155,14 @@ func (s *Server) handleAdminUserForm(w http.ResponseWriter, r *http.Request, ses
 			f.LockedUntil = s.now().Add(d)
 		}
 		if len(e.Claims) > 0 {
-			b, _ := json.MarshalIndent(e.Claims, "", "  ")
-			f.ClaimsJSON = string(b)
+			// Without Go's HTML escaping, so the box shows R&D as typed
+			// (the template escapes the text for HTML).
+			var b strings.Builder
+			enc := json.NewEncoder(&b)
+			enc.SetEscapeHTML(false)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(e.Claims)
+			f.ClaimsJSON = strings.TrimSuffix(b.String(), "\n")
 		}
 	}
 	title := "New user"

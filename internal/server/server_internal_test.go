@@ -860,7 +860,7 @@ func TestAdminUserFormShowsStoredData(t *testing.T) {
 	alice := e.user("alice")
 	res, body := a.get("/admin/users/" + alice.ID)
 	if res.StatusCode != 200 || !strings.Contains(body, "<title>alice ·") || !strings.Contains(body, "alice@x.test") ||
-		!strings.Contains(body, `&#34;dept&#34;: &#34;R\u0026D&#34;`) || !strings.Contains(body, `value="eng"`) {
+		!strings.Contains(body, `&#34;dept&#34;: &#34;R&amp;D&#34;`) || strings.Contains(body, `\u0026`) || !strings.Contains(body, `value="eng"`) {
 		t.Fatalf("user form: %d\n%s", res.StatusCode, body)
 	}
 	// A user without claims gets an empty claims box, not "null".
