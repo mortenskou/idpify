@@ -913,7 +913,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
 			return
 		}
-		s.deviceTokenGrant(w, client, f.Get("device_code"), tokenOpts{jkt: jkt, provider: prov})
+		s.deviceTokenGrant(w, r, client, f.Get("device_code"), tokenOpts{jkt: jkt, provider: prov})
 	case cibaGrantType:
 		if !s.cfg.CIBA.Enabled {
 			tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})

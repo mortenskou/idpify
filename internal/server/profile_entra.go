@@ -29,6 +29,7 @@ var entraProfile = profile{
 		return cfg.Issuer + "/" + cfg.EntraTenantID() + "/v2.0"
 	},
 	routes:    entraRoutes,
+	device:    entraDevice,
 	claims:    entraClaims,
 	samlAttrs: entraSAMLAttrs,
 	overview:  entraOverview,

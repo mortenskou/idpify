@@ -36,6 +36,7 @@ var oktaProfile = profile{
 		return "" // the org authorization server: the configured issuer
 	},
 	routes: oktaRoutes,
+	device: oktaDevice,
 	claims: oktaClaims,
 	overview: func(s *Server) []option {
 		rows := []option{
