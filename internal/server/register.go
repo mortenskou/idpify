@@ -251,6 +251,9 @@ func parseMetadata(r *http.Request, algs []string, ciba bool) (*clientMetadata, 
 		return nil, badMetadata("id_token_signed_response_alg " + alg + " is not supported; use one of " + strings.Join(algs, ", "))
 	}
 	m.IDTokenAlg = normalizeAlg(alg)
+	if alg == jose.HS256 && (m.AuthMethod == authNone || m.AuthMethod == config.AuthPrivateKeyJWT) {
+		return nil, badMetadata("id_token_signed_response_alg HS256 needs a client secret, as HS256 ID tokens are keyed with it; register with a secret-based token_endpoint_auth_method, or choose another algorithm")
+	}
 	mode, err := str("backchannel_token_delivery_mode")
 	if err != nil {
 		return nil, err
@@ -350,7 +353,7 @@ func (m *clientMetadata) apply(c *store.Client) {
 	c.BackchannelTokenDeliveryMode, c.BackchannelClientNotificationEndpoint = m.DeliveryMode, m.NotificationEndpoint
 	if c.Public || c.AuthMethod == config.AuthPrivateKeyJWT {
 		c.Secret = ""
-	} else if c.Secret == "" || c.AuthMethod == config.AuthClientSecretJWT && len(c.Secret) < config.MinSecretJWTLength {
+	} else if c.Secret == "" || needsLongSecret(c) && len(c.Secret) < config.MinSecretJWTLength {
 		c.Secret = store.RandomToken(32)
 	}
 	c.Registration.AuthMethod, c.Registration.GrantTypes = m.AuthMethod, m.GrantTypes
@@ -420,7 +423,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m, err := parseMetadata(r, s.cfg.ClientAlgorithms(), s.cfg.CIBA.Enabled)
+	m, err := parseMetadata(r, s.cfg.IDTokenAlgorithms(), s.cfg.CIBA.Enabled)
 	if err != nil {
 		s.metadataFailed(w, err)
 		return
@@ -487,7 +490,7 @@ func (s *Server) handleRegistrationRead(w http.ResponseWriter, r *http.Request, 
 var errRegistrationGone = errors.New("the registration changed")
 
 func (s *Server) handleRegistrationUpdate(w http.ResponseWriter, r *http.Request, c *store.Client) {
-	m, err := parseMetadata(r, s.cfg.ClientAlgorithms(), s.cfg.CIBA.Enabled)
+	m, err := parseMetadata(r, s.cfg.IDTokenAlgorithms(), s.cfg.CIBA.Enabled)
 	if err != nil {
 		s.metadataFailed(w, err)
 		return

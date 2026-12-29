@@ -13,8 +13,10 @@ URLs in the header, an unknown kid, and an encrypted (five-part) token. Key
 sets with RSA keys at the size limits (8192 bits accepted, 8200 refused)
 check the modulus bounds.
 
-A second list checks VerifySecretJWT (client_secret_jwt): HS256 assertions
-MACed with the client secret, valid and with the pitfalls of HMAC JWTs."""
+A second list checks VerifySecretJWT (client_secret_jwt) and VerifySecret
+(HS256 ID token hints): HS256 tokens MACed with the client secret, valid and
+with the pitfalls of HMAC JWTs. secret_signed holds the exact HS256 ID and
+logout tokens SignSecret must produce for fixed claims."""
 import base64, hashlib, hmac, json, os, sys
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa, ec, padding
@@ -182,10 +184,27 @@ add_secret("jwk header", sign({"alg": "HS256", "jwk": {"kty": "oct", "k": b64(se
 add_secret("jku header", sign({"alg": "HS256", "jku": "http://evil.test/jwks"}, claims, lambda si: mac(secret, si)), False)
 add_secret("encrypted (five parts)", b64(b'{"alg":"dir","enc":"A256GCM"}') + ".a.b.c.d", False)
 
+# HS256 ID tokens IdPify signs with a client's secret (SignSecret): the
+# exact token for fixed claims, with the keys sorted and no spaces as Go's
+# encoding/json writes them, so SignSecret must produce it byte for byte.
+id_claims = {"aud": "web", "exp": 1700003600, "iat": 1700000000, "iss": "https://idp.test", "nonce": "n-0S6_WzA2Mj", "sub": "alice"}
+
+
+def sorted_compact(header, claims):
+    return b64(json.dumps(header, separators=(",", ":"), sort_keys=True).encode()) + "." + \
+        b64(json.dumps(claims, separators=(",", ":"), sort_keys=True).encode())
+
+
+si = sorted_compact({"alg": "HS256", "typ": "JWT"}, id_claims)
+secret_signed = {"claims": id_claims, "typ": "JWT", "token": si + "." + b64(mac(secret, si))}
+si = sorted_compact({"alg": "HS256", "typ": "logout+jwt"}, id_claims)
+secret_signed_logout = {"claims": id_claims, "typ": "logout+jwt", "token": si + "." + b64(mac(secret, si))}
+
 # A key set the verifier must refuse as a whole: an 8200-bit RSA key.
 invalid_sets = {"8200-bit RSA key": {"keys": [rsa_jwk(oversize, "huge")]}}
 
 with open(os.path.join(out, "jwt_vectors.json"), "w") as f:
     json.dump({"sets": sets, "invalid_sets": invalid_sets, "vectors": vectors,
-               "secret": secret, "secret_vectors": secret_vectors}, f, indent=1)
+               "secret": secret, "secret_vectors": secret_vectors,
+               "secret_signed": [secret_signed, secret_signed_logout]}, f, indent=1)
     f.write("\n")

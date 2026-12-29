@@ -66,14 +66,31 @@ Tokens are signed with RS256 unless you ask for more. Many providers and profile
 
 - **An algorithm turned off:** a configured client that uses it stops startup. So does a client saved in the admin UI or registered with it, with a message naming the client: tokens never quietly fall back to RS256. Turn the algorithm on again, change the client while it is on, or edit `store.json`.
 - **SAML stays RSA:** assertions, responses, logout messages and the metadata use the RS256 key and its certificate with RSA-SHA256, whatever is enabled for tokens.
-- **IdPify's own checks:** userinfo, introspection, ID token hints and token exchange accept a token only when the published key its `kid` names has the token's `alg`. `none` and HMAC are never accepted.
+- **IdPify's own checks:** userinfo, introspection, ID token hints and token exchange accept a token only when the published key its `kid` names has the token's `alg`. `none` and HMAC are never accepted, except an [HS256 ID token](#hs256-id-tokens) coming back as a hint.
+
+### HS256 ID tokens
+
+OpenID Connect also lets a provider sign a client's ID tokens with HS256, an HMAC keyed with the client's own secret (OIDC Core 10.1), and Auth0 offers it. To test an app that expects them, enable HS256 and set it on the client:
+
+```json
+"signing": {"algorithms": ["RS256", "HS256"]},
+"clients": [{"client_id": "web", "client_secret": "a-secret-of-at-least-32-characters", "redirect_uris": ["https://app.test/cb"],
+             "id_token_signed_response_alg": "HS256"}]
+```
+
+- **The tokens:** the client's ID tokens, from every grant and from the implicit and hybrid responses, have `alg` `HS256`, `typ` `JWT` and no `kid`, and their signature is HMAC-SHA256 keyed with the bytes of `client_secret`. Its [back-channel logout tokens](oidc.md#back-channel-logout) are signed the same way. Its access tokens keep an asymmetric algorithm.
+- **No key:** HS256 has no key of its own. Nothing is generated or published in the JWKS, and `signing.keys` refuses an `HS256` entry. Discovery lists `HS256` in `id_token_signing_alg_values_supported` when it is enabled and the profile allows it.
+- **Where it can be set:** the configuration, the admin client form (the ID token select offers it once enabled), the test API's [client call](test-api.md) and [dynamic registration](oidc.md#dynamic-client-registration).
+- **When it is refused:** for a public client and a `private_key_jwt` client, which have no secret; for a configured secret shorter than 32 characters (HS256 needs a 256-bit key), which the admin form and registration instead replace with a new one, shown as usual; for `access_token_signed_response_alg`, as the API that checks an access token cannot know the client's secret; and under the Entra, Cognito, Okta, Google and Firebase profiles, whose providers do not sign ID tokens with HS256. It is allowed without a profile and under Auth0. A stored client set to HS256 without such a secret stops startup.
+- **ID token hints:** when one of these ID tokens comes back as `id_token_hint` (sign-out, Auth0's logout, CIBA), IdPify verifies it with the secret of the client it is addressed to, and only if that client is set to HS256: the token's header never decides. After the client's secret changes, or the client is switched to another algorithm, its older HS256 ID tokens no longer work as hints.
 
 ## Algorithm faults
 
-Three client [faults](configuration.md#clients) issue ID and access tokens with wrong algorithms, so you can test the classic algorithm attacks against your app. The claims are correct, `at_hash` matches the access token the client gets, and IdPify's own userinfo refuses all three.
+Four client [faults](configuration.md#clients) issue ID and access tokens with wrong algorithms, so you can test the classic algorithm attacks against your app. The claims are correct, `at_hash` matches the access token the client gets, and IdPify's own userinfo refuses all four.
 
 | Fault | What the tokens are | What your app should do |
 |---|---|---|
 | `alg_none` | Unsigned: header `{"alg":"none","typ":...}` without `kid`, and an empty third part. | Refuse it. Never accept `none`, whatever the header says. |
 | `alg_hs256` | `alg` `HS256` with the RS256 key's `kid`, an HMAC-SHA256 keyed with the PEM of the current RS256 public key (`-----BEGIN PUBLIC KEY-----`, 64-character lines, final newline, as most libraries write the JWK). A verifier that takes the algorithm from the header and the "key" as bytes accepts it: the key-confusion attack. | Refuse it. Take the algorithm from your configuration or the JWK, never from the token, and never use a public key as an HMAC secret. |
-| `wrong_alg` | Validly signed by a published key, but not with the client's algorithm: for an RS256 client a PS256 (RSA-PSS) signature by the RS256 key under its `kid`; for PS256, a PKCS#1 v1.5 (RS256) signature by the PS256 key under its `kid`; for ES256, an ordinary RS256 token (the access token, which IdPify's endpoints must refuse too, gets the PSS signature by the RS256 key instead). | Refuse it: accept only the algorithm the client registered (or the JWK declares), not any algorithm your library supports. |
+| `alg_hs256_secret` | `alg` `HS256` without `kid`, an HMAC-SHA256 keyed with the client's own secret, while the client is set to an asymmetric algorithm. A library that takes the algorithm from the header and is configured with the client secret (for HS256 tokens or `client_secret_jwt`) accepts it. Needs a client with a secret, and is refused for a client whose ID tokens are already [HS256](#hs256-id-tokens). | Refuse it: accept only the algorithm the client registered, so a token MACed with your secret is not an ID token you trust. |
+| `wrong_alg` | Validly signed by a published key, but not with the client's algorithm: for an RS256 client a PS256 (RSA-PSS) signature by the RS256 key under its `kid`; for PS256, a PKCS#1 v1.5 (RS256) signature by the PS256 key under its `kid`; for ES256 and HS256, an ordinary RS256 token (the access token, which IdPify's endpoints must refuse too, gets the PSS signature by the RS256 key instead). | Refuse it: accept only the algorithm the client registered (or the JWK declares), not any algorithm your library supports. |

@@ -53,7 +53,7 @@
       <span class="ma-hint">Clients can also request MFA per login with <code>acr_values=mfa</code>.</span></div>
     <div class="app-two">
       <div class="ma-field"><label class="ma-label" for="id_token_signed_response_alg">ID token algorithm</label>
-        <div class="ma-input-wrap ma-select"><select class="ma-input" id="id_token_signed_response_alg" name="id_token_signed_response_alg">{{range .D.Algs}}<option value="{{.Value}}" {{if eq .Value (or $.D.C.IDTokenAlg "RS256")}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
+        <div class="ma-input-wrap ma-select"><select class="ma-input" id="id_token_signed_response_alg" name="id_token_signed_response_alg">{{range .D.IDAlgs}}<option value="{{.Value}}" {{if eq .Value (or $.D.C.IDTokenAlg "RS256")}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>
         <span class="ma-hint">Signs this client's ID tokens and logout tokens.</span></div>
       <div class="ma-field"><label class="ma-label" for="access_token_signed_response_alg">Access token algorithm</label>
         <div class="ma-input-wrap ma-select"><select class="ma-input" id="access_token_signed_response_alg" name="access_token_signed_response_alg">{{range .D.Algs}}<option value="{{.Value}}" {{if eq .Value (or $.D.C.AccessTokenAlg "RS256")}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{icon "chevronDown" 18 "ma-select-chevron"}}</div>

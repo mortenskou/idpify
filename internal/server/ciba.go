@@ -188,7 +188,7 @@ func (s *Server) cibaUser(client *store.Client, f url.Values) *store.User {
 			u, err = s.store.UserByEmail(hint)
 		}
 	} else {
-		h, claims, verr := s.keys().set.Verify(f.Get("id_token_hint"))
+		h, claims, verr := s.verifyIDTokenHint(f.Get("id_token_hint"))
 		sub, _ := claims["sub"].(string)
 		if verr != nil || h.Typ != "JWT" || claims["iss"] != s.oidcIssuer || !idTokenFor(claims, client.ID) || sub == "" {
 			return nil

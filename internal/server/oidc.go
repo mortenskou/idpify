@@ -136,6 +136,7 @@ const (
 	faultWrongHash     = "wrong_hash"
 	faultAlgNone       = "alg_none"
 	faultAlgHS256      = "alg_hs256"
+	faultHS256Secret   = config.FaultHS256Secret
 	faultWrongAlg      = "wrong_alg"
 	// Faults of DPoP-bound access tokens, applied only with a proof.
 	faultDPoPWrongJKT = "dpop_wrong_jkt"
@@ -193,7 +194,7 @@ func (s *Server) discoveryDoc(issuer, authorize, token, logout, jwks, device str
 		"response_modes_supported":                         append([]string{"query", "fragment", "form_post"}, s.prof.responseModes...),
 		"grant_types_supported":                            slices.Insert(s.grantTypes(), 1, "implicit"),
 		"subject_types_supported":                          []string{"public"},
-		"id_token_signing_alg_values_supported":            s.cfg.ClientAlgorithms(),
+		"id_token_signing_alg_values_supported":            s.cfg.IDTokenAlgorithms(),
 		"scopes_supported":                                 []string{"openid", "profile", "email", "groups", "offline_access"},
 		"token_endpoint_auth_methods_supported":            []string{"client_secret_basic", "client_secret_post", "none", config.AuthPrivateKeyJWT, config.AuthClientSecretJWT},
 		"token_endpoint_auth_signing_alg_values_supported": append(slices.Clone(jose.ClientAlgs), "HS256"),
@@ -1107,15 +1108,20 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 	sign := func(alg string, claims map[string]any, typ string, access bool) (string, error) {
 		switch c.Fault {
 		case faultUnknownKID:
+			if alg == jose.HS256 {
+				return jose.SignSecret(claims, typ, unknownKID, []byte(c.Secret))
+			}
 			return keys.set.SignAlgWithKID(alg, claims, typ, unknownKID)
 		case faultAlgNone:
 			return jose.SignNone(claims, typ)
 		case faultAlgHS256:
 			return jose.SignHMAC(claims, typ, keys.current.signer.KID, rsaPublicPEM(keys.current.key))
+		case faultHS256Secret:
+			return jose.SignSecret(claims, typ, "", []byte(c.Secret))
 		case faultWrongAlg:
 			return signWrongAlg(keys, alg, claims, typ, access)
 		}
-		return keys.set.SignAlg(alg, claims, typ)
+		return signAs(keys, c, alg, claims, typ)
 	}
 	var accessToken string
 	if opaque {

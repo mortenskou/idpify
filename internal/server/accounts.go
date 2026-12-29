@@ -282,7 +282,7 @@ func (s *Server) sessionToEnd(r *http.Request) (id string, named bool) {
 	}
 	accounts := s.browserAccounts(r)
 	if hint := r.FormValue("id_token_hint"); hint != "" {
-		if _, claims, err := s.keys().set.Verify(hint); err == nil && claims["iss"] == s.oidcIssuer {
+		if _, claims, err := s.verifyIDTokenHint(hint); err == nil && claims["iss"] == s.oidcIssuer {
 			if sid, _ := claims["sid"].(string); sid != "" {
 				for _, a := range accounts {
 					if a.sess.Handle == sid {

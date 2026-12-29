@@ -72,7 +72,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if postLogout != "" {
 		clientID := r.Form.Get("client_id")
 		if hint := r.Form.Get("id_token_hint"); hint != "" {
-			if _, claims, err := s.keys().set.Verify(hint); err == nil && claims["iss"] == s.oidcIssuer {
+			if _, claims, err := s.verifyIDTokenHint(hint); err == nil && claims["iss"] == s.oidcIssuer {
 				if aud, ok := claims["aud"].(string); ok && clientID == "" {
 					clientID = aud
 				}

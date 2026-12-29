@@ -10,7 +10,8 @@ Verifies output produced by the Go tests with independent implementations:
   * JWT algorithms    -> keys rebuilt from the JWKS with `cryptography`; RS256 (PKCS#1 v1.5),
                          PS256 (PSS, MGF1-SHA256, salt 32) and ES256 (raw r||s turned into DER);
                          the server's tokens and its alg_none, alg_hs256 (HMAC keyed with a PEM
-                         built here from n and e) and wrong_alg fault tokens
+                         built here from n and e) and wrong_alg fault tokens; HS256 ID and logout
+                         tokens and the alg_hs256_secret fault, HMAC keyed with the client secret
   * QR codes          -> OpenCV QRCodeDetector
 
 Usage (from the repo root):  sh tools/crosscheck/run.sh
@@ -324,12 +325,20 @@ def check_jwt_server(sdir):
     rs = next(k for k in keys if k["alg"] == "RS256")
     rs_pem = jwk_public_key(rs).public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
     toks = json.load(open(os.path.join(sdir, "tokens.json")))
-    report("jwt server: tokens written", len(toks) == 12, str(len(toks)))
+    report("jwt server: tokens written", len(toks) == 17, str(len(toks)))
     for t in toks:
         tok, h = t["Token"], jws_header(t["Token"])
         label = f"jwt server: {t['Client']} {t['Name']}{' fault ' + t['Fault'] if t['Fault'] else ''}"
         k = by_kid.get(h.get("kid"))
-        if not t["Fault"]:
+        hs256 = t["Fault"] == "alg_hs256_secret" or (not t["Fault"] and t["client_alg"] == "HS256" and t["Name"] != "access_token")
+        if hs256:
+            # HMAC-SHA256 keyed with the client secret, with Python's hmac.
+            hb, pb, sb = tok.split(".")
+            mac = hmac.new(t["secret"].encode(), (hb + "." + pb).encode(), hashlib.sha256).digest()
+            report(f"{label}: HS256 without a kid", h.get("alg") == "HS256" and "kid" not in h)
+            report(f"{label}: HMAC keyed with the client secret matches", hmac.compare_digest(mac, b64u(sb)))
+            report(f"{label}: verifies with no published key", not any(jws_verifies(tok, a, jwk_public_key(x)) for x in keys for a in ("RS256", "PS256", "ES256")))
+        elif not t["Fault"]:
             report(f"{label}: {t['client_alg']} verifies with its JWKS key",
                    k is not None and h["alg"] == t["client_alg"] == k["alg"] and jws_verifies(tok, h["alg"], jwk_public_key(k)))
         elif t["Fault"] == "alg_none":

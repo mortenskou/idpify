@@ -745,6 +745,9 @@ func (c *Config) applyDefaults() error {
 				return fmt.Errorf("client %q: %w", cl.ClientID, err)
 			}
 		}
+		if err := CheckClientSecretAlgs(cl.Public, cl.TokenEndpointAuthMethod, cl.ClientSecret, cl.IDTokenAlg, cl.Fault); err != nil {
+			return fmt.Errorf("client %q: %w", cl.ClientID, err)
+		}
 	}
 	if err := c.checkChoices(); err != nil {
 		return err
@@ -1026,13 +1029,15 @@ func (c *Config) checkRotation() error {
 // key in signing.keys that is not for an enabled PS256 or ES256.
 func (c *Config) checkSigning() error {
 	for _, a := range c.Signing.Algorithms {
-		if !slices.Contains(jose.Algs, a) {
-			return fmt.Errorf("signing.algorithms: %q is not one of: %s", a, strings.Join(jose.Algs, ", "))
+		if !slices.Contains(jose.Algs, a) && a != jose.HS256 {
+			return fmt.Errorf("signing.algorithms: %q is not one of: %s, %s", a, strings.Join(jose.Algs, ", "), jose.HS256)
 		}
 	}
 	for _, alg := range slices.Sorted(maps.Keys(c.Signing.Keys)) {
 		path := c.Signing.Keys[alg]
 		switch {
+		case alg == jose.HS256:
+			return fmt.Errorf("signing.keys: HS256 has no key of its own, as it is keyed with each client's secret; remove %q", path)
 		case alg == jose.RS256:
 			return fmt.Errorf("signing.keys: RS256 key %q is not accepted here; configure the RS256 key with signing.key and signing.certificate", path)
 		case !slices.Contains(jose.Algs, alg):
@@ -1047,9 +1052,21 @@ func (c *Config) checkSigning() error {
 }
 
 // CheckClientAlg refuses a client's algorithm setting that is not enabled,
-// or not RS256 under the Google and Firebase profiles, naming the setting and
-// what to use instead.
+// or not RS256 under the Google and Firebase profiles, or HS256 for access
+// tokens or under a profile whose provider has no HS256 ID tokens, naming
+// the setting and what to use instead.
 func (c *Config) CheckClientAlg(setting, alg string) error {
+	if alg == jose.HS256 && c.AlgorithmEnabled(alg) {
+		switch {
+		case setting != "id_token_signed_response_alg":
+			return fmt.Errorf("%s %q: access tokens cannot be HS256, as the API that checks them cannot know the client's secret; use one of: %s",
+				setting, alg, strings.Join(c.ClientAlgorithms(), ", "))
+		case !c.hs256Profile():
+			return fmt.Errorf("%s %q is not available under the %s profile, as %s does not sign ID tokens with HS256; use one of: %s",
+				setting, alg, c.Profile(), profileNames[c.Profile()], strings.Join(c.ClientAlgorithms(), ", "))
+		}
+		return nil
+	}
 	if c.AlgorithmEnabled(alg) && (!c.rs256Profile() || alg == "" || alg == jose.RS256) {
 		return nil
 	}
@@ -1087,6 +1104,59 @@ func (c *Config) ClientAlgorithms() []string {
 		return []string{jose.RS256}
 	}
 	return c.SigningAlgorithms()
+}
+
+// IDTokenAlgorithms returns the algorithms a client's ID token setting may
+// name: ClientAlgorithms, and HS256 when it is enabled and the profile's
+// provider signs ID tokens with it.
+func (c *Config) IDTokenAlgorithms() []string {
+	algs := c.ClientAlgorithms()
+	if c.AlgorithmEnabled(jose.HS256) && c.hs256Profile() {
+		algs = append(slices.Clone(algs), jose.HS256)
+	}
+	return algs
+}
+
+// hs256Profile reports whether the profile allows HS256 ID tokens: no
+// profile, and Auth0, which signs them with the client secret. Entra,
+// Cognito, Google and Firebase sign with RS256 only, and Okta documents
+// HMAC only for client_secret_jwt.
+func (c *Config) hs256Profile() bool {
+	p := c.Profile()
+	return p == ProfileNone || p == ProfileAuth0
+}
+
+// profileNames are the providers' names for messages.
+var profileNames = map[string]string{ProfileEntra: "Entra", ProfileCognito: "Cognito", ProfileOkta: "Okta",
+	ProfileAuth0: "Auth0", ProfileGoogle: "Google", ProfileFirebase: "Firebase"}
+
+// FaultHS256Secret is the client fault that signs with HS256 keyed with
+// the client's secret.
+const FaultHS256Secret = "alg_hs256_secret"
+
+// CheckClientSecretAlgs refuses what needs a client secret on a client
+// without a usable one: an HS256 ID token algorithm (a secret of at least
+// MinSecretJWTLength characters) and the alg_hs256_secret fault (which
+// also makes no sense on a client whose ID tokens are already HS256).
+func CheckClientSecretAlgs(public bool, authMethod, secret, idAlg, fault string) error {
+	noSecret := public || authMethod == AuthPrivateKeyJWT || secret == ""
+	if idAlg == jose.HS256 {
+		switch {
+		case noSecret:
+			return fmt.Errorf("id_token_signed_response_alg HS256 needs a client secret of at least %d characters, as HS256 ID tokens are keyed with it; make the client confidential with a secret, or choose another algorithm", MinSecretJWTLength)
+		case len(secret) < MinSecretJWTLength:
+			return fmt.Errorf("id_token_signed_response_alg HS256 needs a client_secret of at least %d characters, as HS256 needs a 256-bit key", MinSecretJWTLength)
+		}
+	}
+	if fault == FaultHS256Secret {
+		switch {
+		case noSecret:
+			return fmt.Errorf("fault %s needs a client secret, as it keys HS256 with it; choose alg_hs256 for a client without one", FaultHS256Secret)
+		case idAlg == jose.HS256:
+			return fmt.Errorf("fault %s changes nothing here: the client's ID tokens are already HS256 keyed with its secret; use wrong_alg or alg_hs256 instead", FaultHS256Secret)
+		}
+	}
+	return nil
 }
 
 // rs256Profile reports whether the profile signs clients' tokens with RS256

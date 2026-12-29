@@ -338,6 +338,19 @@ func VerifyClientJWT(token string, ks ClientKeys) (Header, map[string]any, error
 // header rules as VerifyClientJWT. A kid is allowed and ignored (there is
 // one secret). It does not check any claim.
 func VerifySecretJWT(token string, secret []byte) (Header, map[string]any, error) {
+	return verifySecret(token, secret, "for client_secret_jwt; sign with HS256 keyed with the client secret")
+}
+
+// VerifySecret checks an HS256 token keyed with a client's secret, under
+// the header rules of VerifySecretJWT: IdPify's own HS256 ID tokens when
+// they come back as hints. The caller decides that the token may be HS256
+// at all, from the client's configuration and never from the header. It
+// does not check any claim.
+func VerifySecret(token string, secret []byte) (Header, map[string]any, error) {
+	return verifySecret(token, secret, "here; only HS256 keyed with the client secret")
+}
+
+func verifySecret(token string, secret []byte, which string) (Header, map[string]any, error) {
 	parts, h, _, err := clientJWTHeader(token)
 	if err != nil {
 		return h, nil, err
@@ -345,8 +358,8 @@ func VerifySecretJWT(token string, secret []byte) (Header, map[string]any, error
 	switch {
 	case h.Alg == "none":
 		return h, nil, errors.New("unsigned JWTs (alg none) are not accepted")
-	case h.Alg != "HS256":
-		return h, nil, fmt.Errorf("alg %q is not accepted for client_secret_jwt; sign with HS256 keyed with the client secret", h.Alg)
+	case h.Alg != HS256:
+		return h, nil, fmt.Errorf("alg %q is not accepted %s", h.Alg, which)
 	case len(secret) == 0:
 		return h, nil, errors.New("the client has no secret")
 	}

@@ -42,6 +42,7 @@ var (
 		{faultWrongHash, "Wrong at_hash/c_hash"},
 		{faultAlgNone, "Unsigned tokens (alg none)"},
 		{faultAlgHS256, "HS256 keyed with the public key (key confusion)"},
+		{faultHS256Secret, "HS256 keyed with the client secret"},
 		{faultWrongAlg, "Algorithm other than the client's"},
 		{faultDPoPWrongJKT, "DPoP-bound to another key (wrong cnf.jkt)"},
 		{faultDPoPNoCnf, "DPoP token type without cnf"},
@@ -378,10 +379,10 @@ type clientForm struct {
 	IsNew      bool
 	MFAOptions []option
 	Faults     []option
-	// Algs are the enabled signing algorithms, for the two algorithm
-	// selects.
-	Algs   []option
-	TryURL string
+	// Algs are the algorithms of the access token select, IDAlgs those of
+	// the ID token select (which may add HS256).
+	Algs, IDAlgs []option
+	TryURL       string
 	// Type is the client type select's value, ClientTypes its options;
 	// JWKS is the public keys field.
 	Type, JWKS  string
@@ -420,21 +421,41 @@ var algLabels = map[string]string{
 	jose.RS256: "RS256 (default)",
 	jose.PS256: "PS256 — RSA-PSS",
 	jose.ES256: "ES256 — ECDSA P-256",
+	jose.HS256: "HS256 — HMAC with the client secret",
 }
 
-// algOptions are the algorithms a client may use, as select options.
-func (s *Server) algOptions() []option {
+// algOptions are the algorithms a client's access tokens may use, as
+// select options, and idAlgOptions those of its ID tokens (with HS256 when
+// it is enabled and the profile has it).
+func (s *Server) algOptions() []option   { return algOptionsOf(s.cfg.ClientAlgorithms()) }
+func (s *Server) idAlgOptions() []option { return algOptionsOf(s.cfg.IDTokenAlgorithms()) }
+
+func algOptionsOf(algs []string) []option {
 	var out []option
-	for _, a := range s.cfg.ClientAlgorithms() {
+	for _, a := range algs {
 		out = append(out, option{a, algLabels[a]})
 	}
 	return out
 }
 
+// needsLongSecret reports whether c keys HS256 with its secret, which then
+// needs at least config.MinSecretJWTLength characters.
+func needsLongSecret(c *store.Client) bool {
+	return c.AuthMethod == config.AuthClientSecretJWT || c.IDTokenAlg == jose.HS256
+}
+
+// upperFirst capitalises the first letter of a message for the form.
+func upperFirst(msg string) string {
+	if msg == "" {
+		return msg
+	}
+	return strings.ToUpper(msg[:1]) + msg[1:]
+}
+
 // newClientForm fills the form for a stored client.
 func (s *Server) newClientForm(c *store.Client, isNew bool) clientForm {
 	f := clientForm{C: c, IsNew: isNew, MFAOptions: mfaOptions, Faults: append(slices.Clone(oidcFaults), s.prof.faults...),
-		Type: clientType(c), ClientTypes: clientTypes, Algs: s.algOptions(),
+		Type: clientType(c), ClientTypes: clientTypes, Algs: s.algOptions(), IDAlgs: s.idAlgOptions(),
 		DeliveryModes: deliveryModes}
 	// A stored fault of another profile (saved before a profile switch)
 	// stays selected, with a warning that it does nothing here.
@@ -541,15 +562,15 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		c.ID, c.Secret, c.Registration = old.ID, old.Secret, old.Registration
 		storedFault = old.Fault
 	}
-	errMsg := s.checkClient(c, typ, jwksText, mode, storedFault)
 	if c.Public || c.AuthMethod == config.AuthPrivateKeyJWT {
 		c.Secret = ""
-	} else if c.Secret == "" || c.AuthMethod == config.AuthClientSecretJWT && len(c.Secret) < config.MinSecretJWTLength {
-		// A client secret JWT client keys HS256 with its secret, which
-		// needs 256 bits: a shorter one is replaced, and the page shows
-		// the new one.
+	} else if c.Secret == "" || needsLongSecret(c) && len(c.Secret) < config.MinSecretJWTLength {
+		// A client secret JWT client and a client with HS256 ID tokens
+		// key HS256 with the secret, which needs 256 bits: a shorter one
+		// is replaced, and the page shows the new one.
 		c.Secret = store.RandomToken(32)
 	}
+	errMsg := s.checkClient(c, typ, jwksText, mode, storedFault)
 	if c.Registration != nil {
 		// What registration reads return follows the type.
 		switch {
@@ -631,12 +652,22 @@ func (s *Server) checkClient(c *store.Client, typ, jwksText, mode, storedFault s
 			errMsg = "CIBA notification endpoint must be an absolute http or https URL without a fragment."
 		}
 	}
-	for _, a := range [][2]string{{"ID token algorithm", c.IDTokenAlg}, {"Access token algorithm", c.AccessTokenAlg}} {
-		if !s.cfg.AlgorithmEnabled(a[1]) {
-			errMsg = fmt.Sprintf("%s %s is not enabled. Choose one of %s, or enable it in signing.algorithms.", a[0], a[1], strings.Join(s.cfg.SigningAlgorithms(), ", "))
-		} else if !slices.Contains(s.cfg.ClientAlgorithms(), algOr(a[1])) {
-			errMsg = fmt.Sprintf("%s %s is not available under the %s profile, which signs with RS256 only. Choose RS256.", a[0], a[1], s.cfg.Profile())
+	for _, a := range [][3]string{{"ID token algorithm", "id_token_signed_response_alg", c.IDTokenAlg}, {"Access token algorithm", "access_token_signed_response_alg", c.AccessTokenAlg}} {
+		switch {
+		case !s.cfg.AlgorithmEnabled(a[2]):
+			errMsg = fmt.Sprintf("%s %s is not enabled. Choose one of %s, or enable it in signing.algorithms.", a[0], a[2], strings.Join(s.cfg.SigningAlgorithms(), ", "))
+		case a[2] == jose.HS256:
+			if err := s.cfg.CheckClientAlg(a[1], a[2]); err != nil {
+				errMsg = fmt.Sprintf("%s: %s.", a[0], err)
+			}
+		case !slices.Contains(s.cfg.ClientAlgorithms(), algOr(a[2])):
+			errMsg = fmt.Sprintf("%s %s is not available under the %s profile, which signs with RS256 only. Choose RS256.", a[0], a[2], s.cfg.Profile())
 		}
+	}
+	// The form has replaced a secret too short for HS256 by now; the test
+	// API keeps the stored one.
+	if err := config.CheckClientSecretAlgs(c.Public, c.AuthMethod, c.Secret, c.IDTokenAlg, c.Fault); err != nil {
+		errMsg = upperFirst(err.Error()) + "."
 	}
 	switch {
 	case typ != typeConfidential && typ != typePublic && typ != config.AuthPrivateKeyJWT && typ != config.AuthClientSecretJWT:

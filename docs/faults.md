@@ -21,6 +21,7 @@ Every fault IdPify can inject, what your app must do about each, and a CI sketch
 | `unknown_kid` | Validly signed tokens with a `kid` that no published key has | Refetch the JWKS at most once, then refuse. |
 | `alg_none` | Unsigned tokens (`alg` `none`) | Never accept `none`. |
 | `alg_hs256` | HMAC tokens keyed with IdPify's RSA public key | Take the algorithm from your configuration or the JWK, never from the token. |
+| `alg_hs256_secret` | HMAC tokens keyed with the client's own secret, for a client set to an asymmetric algorithm | Accept only the registered algorithm. |
 | `wrong_alg` | Tokens signed by a published key, but not with the client's algorithm | Accept only the registered algorithm. |
 | `missing_nonce`, `wrong_nonce` | An ID token without `nonce`, or with `wrong-<nonce>` | Compare `nonce` with the one you sent. |
 | `wrong_hash` | `at_hash` and `c_hash` that don't match | Check them when they are present. |
