@@ -136,6 +136,7 @@ const (
 	faultWrongHash     = "wrong_hash"
 	faultAlgNone       = "alg_none"
 	faultAlgHS256      = "alg_hs256"
+	faultHS256Secret   = config.FaultHS256Secret
 	faultWrongAlg      = "wrong_alg"
 	// Faults of DPoP-bound access tokens, applied only with a proof.
 	faultDPoPWrongJKT = "dpop_wrong_jkt"
@@ -146,6 +147,17 @@ const (
 	faultLogoutWrongIssuer   = "logout_wrong_issuer"
 	faultLogoutBadSignature  = "logout_bad_signature"
 	faultLogoutNonce         = "logout_nonce"
+	// Faults of the JARM response JWT only (jarm.go).
+	faultJARMExpired       = "jarm_expired"
+	faultJARMWrongAudience = "jarm_wrong_audience"
+	faultJARMWrongIssuer   = "jarm_wrong_issuer"
+	faultJARMBadSignature  = "jarm_bad_signature"
+	faultJARMAlgNone       = "jarm_alg_none"
+	// Faults of encrypted ID tokens and signed userinfo (encryption.go).
+	faultIDTokenUnencrypted = "id_token_unencrypted"
+	faultIDTokenWrongKey    = "id_token_wrong_key"
+	faultUserinfoUnsigned   = "userinfo_unsigned"
+	faultUserinfoBadSig     = "userinfo_bad_signature"
 	// Faults of the front-channel logout frame URL only (frontchannel.go).
 	faultFrontchannelWrongIss = "frontchannel_wrong_iss"
 	faultFrontchannelWrongSid = "frontchannel_wrong_sid"
@@ -190,10 +202,14 @@ func (s *Server) discoveryDoc(issuer, authorize, token, logout, jwks, device str
 		"introspection_endpoint":                           iss + "/introspect",
 		"revocation_endpoint":                              iss + "/revoke",
 		"response_types_supported":                         []string{"code", "id_token", "id_token token", "code id_token", "code token", "code id_token token"},
-		"response_modes_supported":                         append([]string{"query", "fragment", "form_post"}, s.prof.responseModes...),
+		"response_modes_supported":                         append(append([]string{"query", "fragment", "form_post"}, jarmModes...), s.prof.responseModes...),
+		"authorization_signing_alg_values_supported":       s.cfg.ClientAlgorithms(),
+		"userinfo_signing_alg_values_supported":            s.cfg.ClientAlgorithms(),
+		"id_token_encryption_alg_values_supported":         jose.JWEAlgs,
+		"id_token_encryption_enc_values_supported":         jose.JWEEncs,
 		"grant_types_supported":                            slices.Insert(s.grantTypes(), 1, "implicit"),
 		"subject_types_supported":                          []string{"public"},
-		"id_token_signing_alg_values_supported":            s.cfg.ClientAlgorithms(),
+		"id_token_signing_alg_values_supported":            s.cfg.IDTokenAlgorithms(),
 		"scopes_supported":                                 []string{"openid", "profile", "email", "groups", "offline_access"},
 		"token_endpoint_auth_methods_supported":            []string{"client_secret_basic", "client_secret_post", "none", config.AuthPrivateKeyJWT, config.AuthClientSecretJWT},
 		"token_endpoint_auth_signing_alg_values_supported": append(slices.Clone(jose.ClientAlgs), "HS256"),
@@ -288,6 +304,9 @@ type authzSource struct {
 	// object: the parameters of a verified request object, which replace
 	// the request's own (RFC 9101 section 6.3).
 	object bool
+	// provider: received at the provider surface, whose provider lacks
+	// JARM.
+	provider bool
 	// pushed: the parameters of a pushed request, used by its request_uri
 	// (RFC 9126 section 4); object as well when it held a request object.
 	pushed bool
@@ -308,7 +327,7 @@ type authzError struct {
 // a browser: it validates them, then stores the request and signs the user
 // in, or reports the error.
 func (s *Server) authorizeWith(w http.ResponseWriter, r *http.Request, q url.Values) {
-	p, _, aerr := s.validateAuthorization(q, authzSource{})
+	p, _, aerr := s.validateAuthorization(q, authzSource{provider: s.onProviderSurface(r)})
 	if aerr != nil {
 		if aerr.page {
 			s.renderError(w, r, 400, aerr.title, aerr.desc)
@@ -337,7 +356,7 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	if !src.pushed && !src.object && strings.HasPrefix(q.Get("request_uri"), requestURIPrefix) {
 		mine := func(pr *pushedRequest) bool { return pr.ClientID == client.ID }
 		if pr, ok := s.pushed.takeIf(q.Get("request_uri"), mine); ok {
-			return s.validateAuthorization(pr.Params, authzSource{pushed: true, object: pr.SignedObject})
+			return s.validateAuthorization(pr.Params, authzSource{pushed: true, object: pr.SignedObject, provider: src.provider})
 		}
 	}
 	redirectURI, provided := q.Get("redirect_uri"), q.Get("redirect_uri") != ""
@@ -363,6 +382,7 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 		ClientID: client.ID, RedirectURI: redirectURI, RedirectURIProvided: provided, State: q.Get("state"),
 		Scope: q.Get("scope"), Nonce: q.Get("nonce"), Prompt: q.Get("prompt"), LoginHint: q.Get("login_hint"),
 		ResponseMode: q.Get("response_mode"), CodeChallenge: q.Get("code_challenge"), CodeChallengeMethod: q.Get("code_challenge_method"),
+		Provider: src.provider,
 	}
 	fail := func(code, desc string) (*Pending, url.Values, *authzError) {
 		return p, nil, &authzError{code: code, desc: desc}
@@ -380,6 +400,22 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	case "":
 	case "fragment", "form_post":
 		p.ResponseMode = mode
+	case jarmQuery, jarmFragment, jarmFormPost, jarmDefault:
+		if src.provider {
+			return fail("invalid_request", "unsupported response_mode")
+		}
+		// JARM: the transport is the mode without ".jwt"; jwt alone is
+		// the response type's default (JARM section 2.3.4).
+		p.JARM = true
+		if mode != jarmDefault {
+			p.ResponseMode = strings.TrimSuffix(mode, ".jwt")
+		}
+		// Signed is not encrypted: tokens stay out of the query, and the
+		// error goes where they would have gone.
+		if mode == jarmQuery && rt.tokens() {
+			p.ResponseMode = "fragment"
+			return fail("invalid_request", "response_mode=query.jwt is not allowed for a response type that returns tokens; use fragment.jwt or form_post.jwt")
+		}
 	case webMessage:
 		if !slices.Contains(s.prof.responseModes, mode) {
 			return fail("invalid_request", "unsupported response_mode")
@@ -575,7 +611,7 @@ func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Reque
 			s.oidcErrorRedirect(w, r, p, "server_error", "the client or the user no longer exists")
 			return
 		}
-		resp, oerr := s.buildTokens(c, u, p.Scope, p.Nonce, sess.Handle, sess.AuthTime, sess.AMR, tokenOpts{code: code, noAccessToken: !rt.token, lineage: lin, audience: p.Audience, org: p.Org, front: true})
+		resp, oerr := s.buildTokens(c, u, p.Scope, p.Nonce, sess.Handle, sess.AuthTime, sess.AMR, tokenOpts{code: code, noAccessToken: !rt.token, lineage: lin, audience: p.Audience, org: p.Org, front: true, provider: p.Provider})
 		if oerr != nil {
 			s.oidcErrorRedirect(w, r, p, oerr.code, oerr.desc)
 			return
@@ -637,6 +673,14 @@ func (s *Server) oidcRespond(w http.ResponseWriter, r *http.Request, p *Pending,
 	params["iss"] = s.oidcIssuer
 	if p.State != "" {
 		params["state"] = p.State
+	}
+	if p.JARM {
+		tok, err := s.jarmResponse(p, params)
+		if err != nil {
+			s.renderError(w, r, http.StatusInternalServerError, "Could not sign the response", err.Error())
+			return
+		}
+		params = map[string]string{"response": tok}
 	}
 	if p.ResponseMode == "form_post" {
 		s.render(w, 200, "form_post", page{Title: "Continuing…", D: map[string]any{"Action": p.RedirectURI, "Fields": params}})
@@ -710,6 +754,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	// bad proof never uses one up. A provider without DPoP ignores it at
 	// its paths, as a server that does not know the header does.
 	var jkt string
+	prov := s.onProviderSurface(r)
 	if !s.prof.noDPoP || !s.onProviderSurface(r) {
 		jkt, oerr = s.checkDPoP(w, r, client, "")
 		if oerr == nil && jkt == "" && client.DPoPBoundAccessTokens {
@@ -760,7 +805,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		if s.prof.spaRefresh != 0 && r.Header.Get("Origin") != "" {
 			spaExp = s.now().Add(min(s.prof.spaRefresh, s.cfg.Tokens.RefreshTokenTTL.Duration))
 		}
-		s.issueTokens(w, client, u, g.Scope, g.Nonce, g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: true, jkt: jkt, lineage: g.Lineage,
+		s.issueTokens(w, client, u, g.Scope, g.Nonce, g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: true, jkt: jkt, provider: prov, lineage: g.Lineage,
 			grant: "authorization_code", audience: g.Audience, org: g.Org, offline: g.Offline, spaExpires: spaExp})
 	case "refresh_token":
 		// A profile that keeps or reuses refresh tokens reads the grant;
@@ -849,7 +894,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			}
 			scope = req
 		}
-		s.issueTokens(w, client, u, scope, "", g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: !s.prof.keepRefresh, jkt: jkt, lineage: g.Lineage,
+		s.issueTokens(w, client, u, scope, "", g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: !s.prof.keepRefresh, jkt: jkt, provider: prov, lineage: g.Lineage,
 			grant: "refresh_token", audience: g.Audience, org: g.Org, grantID: g.Grant, exchange: g.Exchange, keepScope: keep, spaExpires: g.SPAExpires})
 	case "client_credentials":
 		if client.Public {
@@ -868,13 +913,13 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
 			return
 		}
-		s.deviceTokenGrant(w, client, f.Get("device_code"), jkt)
+		s.deviceTokenGrant(w, r, client, f.Get("device_code"), tokenOpts{jkt: jkt, provider: prov})
 	case cibaGrantType:
 		if !s.cfg.CIBA.Enabled {
 			tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
 			return
 		}
-		s.cibaTokenGrant(w, client, f.Get("auth_req_id"), jkt)
+		s.cibaTokenGrant(w, client, f.Get("auth_req_id"), tokenOpts{jkt: jkt, provider: prov})
 	case tokenExchangeGrantType, jwtBearerGrantType:
 		s.exchangeGrant(w, client, f, jkt)
 	default:
@@ -936,7 +981,7 @@ func (s *Server) passwordGrant(w http.ResponseWriter, r *http.Request, client *s
 	}
 	now := time.Now()
 	_, _ = s.store.UpdateUser(u.ID, func(x *store.User) error { x.LastLogin = now.UTC(); return nil })
-	s.issueTokens(w, client, u, f.Get("scope"), "", "", now, amr, tokenOpts{refresh: true, jkt: jkt, grant: "password", audience: f.Get("audience")})
+	s.issueTokens(w, client, u, f.Get("scope"), "", "", now, amr, tokenOpts{refresh: true, jkt: jkt, provider: s.onProviderSurface(r), grant: "password", audience: f.Get("audience")})
 }
 
 func verifyPKCE(challenge, method, verifier string) bool {
@@ -1004,6 +1049,10 @@ type tokenOpts struct {
 	// front says the tokens are returned by the authorization endpoint
 	// (implicit and hybrid responses), in the redirect URL.
 	front bool
+	// provider says the request came to an emulated provider's path
+	// (onProviderSurface): ID tokens are not encrypted there, as no
+	// emulated provider encrypts them.
+	provider bool
 }
 
 // buildTokens makes the token response for every grant and for the
@@ -1107,15 +1156,20 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 	sign := func(alg string, claims map[string]any, typ string, access bool) (string, error) {
 		switch c.Fault {
 		case faultUnknownKID:
+			if alg == jose.HS256 {
+				return jose.SignSecret(claims, typ, unknownKID, []byte(c.Secret))
+			}
 			return keys.set.SignAlgWithKID(alg, claims, typ, unknownKID)
 		case faultAlgNone:
 			return jose.SignNone(claims, typ)
 		case faultAlgHS256:
 			return jose.SignHMAC(claims, typ, keys.current.signer.KID, rsaPublicPEM(keys.current.key))
+		case faultHS256Secret:
+			return jose.SignSecret(claims, typ, "", []byte(c.Secret))
 		case faultWrongAlg:
 			return signWrongAlg(keys, alg, claims, typ, access)
 		}
-		return keys.set.SignAlg(alg, claims, typ)
+		return signAs(keys, c, alg, claims, typ)
 	}
 	var accessToken string
 	if opaque {
@@ -1153,10 +1207,13 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 			accessToken = jose.Tamper(accessToken)
 		}
 	}
-	// halfHash is at_hash and c_hash, wrong on purpose under wrong_hash.
-	halfHash := jose.HalfHash
+	// halfHash is at_hash and c_hash with the hash of the client's ID token
+	// algorithm (not of a fault token's header), wrong on purpose under
+	// wrong_hash.
+	idAlg := algOr(c.IDTokenAlg)
+	halfHash := func(v string) string { return jose.HalfHash(idAlg, v) }
 	if c.Fault == faultWrongHash {
-		halfHash = func(v string) string { return jose.HalfHash(v + "x") }
+		halfHash = func(v string) string { return jose.HalfHash(idAlg, v+"x") }
 	}
 	resp := map[string]any{
 		"access_token": accessToken, "token_type": tokenType,
@@ -1197,12 +1254,17 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 		idCtx := claimCtx{kind: claimsIDToken, user: u, client: c, scope: scope, lineage: lin, grant: o.grant, org: o.org, front: o.front}
 		s.profileClaims(idCtx, claims)
 		s.profileFault(idCtx, claims)
-		idToken, err := sign(algOr(c.IDTokenAlg), claims, "JWT", false)
+		idToken, err := sign(idAlg, claims, "JWT", false)
 		if err != nil {
 			return nil, &oauthError{500, "server_error", err.Error()}
 		}
 		if c.Fault == faultBadSignature {
 			idToken = jose.Tamper(idToken)
+		}
+		if !o.provider {
+			if idToken, oerr = s.encryptIDToken(c, idToken); oerr != nil {
+				return nil, oerr
+			}
 		}
 		resp["id_token"] = idToken
 	}
@@ -1414,7 +1476,7 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 			out = shape(out)
 		}
 	}
-	writeJSON(w, 200, out)
+	s.writeUserinfo(w, r, ctx.client, out)
 }
 
 func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {

@@ -547,7 +547,7 @@ func TestAuth0OpaqueToken(t *testing.T) {
 	if at == "" || strings.Contains(at, ".") {
 		t.Fatalf("access token %q is not opaque", at)
 	}
-	if h := e.claimsOf(tok, "id_token")["at_hash"]; h != jose.HalfHash(at) {
+	if h := e.claimsOf(tok, "id_token")["at_hash"]; h != jose.HalfHash(jose.RS256, at) {
 		t.Errorf("at_hash %v does not match the opaque token", h)
 	}
 	if st, out := e.userinfo(at); st != 200 || out["sub"] != "auth0|u-alice" || out["email"] != "alice@x.test" {

@@ -60,9 +60,9 @@ type Config struct {
 
 	// Signing names PEM files with the RSA signing key and its certificate.
 	// When set they are used instead of a generated key, also in memory.
-	// Algorithms turns on PS256 and ES256 besides RS256, which is always on;
-	// Keys gives a PEM file for an enabled PS256 or ES256 key instead of a
-	// generated one.
+	// Algorithms turns on PS256, ES256, RS384, RS512, ES384, EdDSA and HS256
+	// besides RS256, which is always on; Keys gives a PEM file for an enabled
+	// algorithm's key (not RS256's or HS256's) instead of a generated one.
 	Signing struct {
 		Key         string            `json:"key"`
 		Certificate string            `json:"certificate"`
@@ -70,6 +70,9 @@ type Config struct {
 		Keys        map[string]string `json:"keys"`
 		// Rotation rotates the keys on a schedule; nil: only by hand.
 		Rotation *KeyRotation `json:"rotation"`
+		// PreviousKeys is how many replaced keys each algorithm keeps
+		// published, 1 to MaxPreviousKeys; nil means 1.
+		PreviousKeys *int `json:"previous_keys"`
 	} `json:"signing"`
 
 	TLS struct {
@@ -371,6 +374,16 @@ type ClientSeed struct {
 	// an API). Empty means RS256; either must be an enabled algorithm.
 	IDTokenAlg     string `json:"id_token_signed_response_alg"`
 	AccessTokenAlg string `json:"access_token_signed_response_alg"`
+	// AuthorizationAlg signs its JARM authorization responses; empty
+	// means RS256, and like AccessTokenAlg it is never HS256.
+	AuthorizationAlg string `json:"authorization_signed_response_alg"`
+	// UserinfoAlg makes userinfo answer a JWT signed with it; empty
+	// means JSON. Never HS256.
+	UserinfoAlg string `json:"userinfo_signed_response_alg"`
+	// IDTokenEncAlg and IDTokenEncEnc encrypt its ID tokens to its RSA
+	// key with use enc (CheckIDTokenEncryption); empty is no encryption.
+	IDTokenEncAlg string `json:"id_token_encrypted_response_alg"`
+	IDTokenEncEnc string `json:"id_token_encrypted_response_enc"`
 	// AllowedOrigins are origins whose JavaScript may call the token
 	// endpoint, userinfo and the other CORS endpoints for this client,
 	// besides the origins of its redirect URIs. "*" needs AllowAnyOrigin.
@@ -740,10 +753,16 @@ func (c *Config) applyDefaults() error {
 		return err
 	}
 	for _, cl := range c.Clients {
-		for _, s := range [][2]string{{"id_token_signed_response_alg", cl.IDTokenAlg}, {"access_token_signed_response_alg", cl.AccessTokenAlg}} {
+		for _, s := range [][2]string{{"id_token_signed_response_alg", cl.IDTokenAlg}, {"access_token_signed_response_alg", cl.AccessTokenAlg}, {"authorization_signed_response_alg", cl.AuthorizationAlg}, {"userinfo_signed_response_alg", cl.UserinfoAlg}} {
 			if err := c.CheckClientAlg(s[0], s[1]); err != nil {
 				return fmt.Errorf("client %q: %w", cl.ClientID, err)
 			}
+		}
+		if err := CheckIDTokenEncryption(cl.IDTokenEncAlg, cl.IDTokenEncEnc, cl.JWKS, cl.JWKSURI); err != nil {
+			return fmt.Errorf("client %q: %w", cl.ClientID, err)
+		}
+		if err := CheckClientSecretAlgs(cl.Public, cl.TokenEndpointAuthMethod, cl.ClientSecret, cl.IDTokenAlg, cl.Fault); err != nil {
+			return fmt.Errorf("client %q: %w", cl.ClientID, err)
 		}
 	}
 	if err := c.checkChoices(); err != nil {
@@ -1002,13 +1021,27 @@ func (c *Config) KeyRotation() (every, keep time.Duration) {
 	}
 	every, keep = r.Every.Duration, r.KeepPrevious.Duration
 	if keep == 0 {
-		keep = max(c.Tokens.AccessTokenTTL.Duration, c.Tokens.IDTokenTTL.Duration)
+		keep = min(max(c.Tokens.AccessTokenTTL.Duration, c.Tokens.IDTokenTTL.Duration), every)
 	}
-	return every, min(keep, every)
+	return every, keep
+}
+
+// MaxPreviousKeys is the largest signing.previous_keys.
+const MaxPreviousKeys = 5
+
+// PreviousKeys is how many replaced keys each algorithm keeps published.
+func (c *Config) PreviousKeys() int {
+	if c.Signing.PreviousKeys == nil {
+		return 1
+	}
+	return *c.Signing.PreviousKeys
 }
 
 // checkRotation checks signing.rotation.
 func (c *Config) checkRotation() error {
+	if n := c.PreviousKeys(); n < 1 || n > MaxPreviousKeys {
+		return fmt.Errorf("signing.previous_keys must be from 1 to %d, got %d", MaxPreviousKeys, n)
+	}
 	r := c.Signing.Rotation
 	if r == nil {
 		return nil
@@ -1016,27 +1049,30 @@ func (c *Config) checkRotation() error {
 	if r.Every.Duration < MinRotation {
 		return fmt.Errorf("signing.rotation.every must be at least %s, such as \"24h\"", MinRotation)
 	}
-	if r.KeepPrevious.Duration > r.Every.Duration {
-		return fmt.Errorf("signing.rotation.keep_previous (%s) must not be longer than every (%s): a rotation would drop a previous key that is still kept", r.KeepPrevious.Duration, r.Every.Duration)
+	if n := c.PreviousKeys(); r.KeepPrevious.Duration > time.Duration(n)*r.Every.Duration {
+		return fmt.Errorf("signing.rotation.keep_previous (%s) must not be longer than every (%s) times signing.previous_keys (%d): a rotation would drop a previous key that is still kept", r.KeepPrevious.Duration, r.Every.Duration, n)
 	}
 	return nil
 }
 
 // checkSigning refuses an unknown algorithm in signing.algorithms and a
-// key in signing.keys that is not for an enabled PS256 or ES256.
+// key in signing.keys that is not for an enabled algorithm with a key of its
+// own besides RS256.
 func (c *Config) checkSigning() error {
 	for _, a := range c.Signing.Algorithms {
-		if !slices.Contains(jose.Algs, a) {
-			return fmt.Errorf("signing.algorithms: %q is not one of: %s", a, strings.Join(jose.Algs, ", "))
+		if !slices.Contains(jose.Algs, a) && a != jose.HS256 {
+			return fmt.Errorf("signing.algorithms: %q is not one of: %s, %s", a, strings.Join(jose.Algs, ", "), jose.HS256)
 		}
 	}
 	for _, alg := range slices.Sorted(maps.Keys(c.Signing.Keys)) {
 		path := c.Signing.Keys[alg]
 		switch {
+		case alg == jose.HS256:
+			return fmt.Errorf("signing.keys: HS256 has no key of its own, as it is keyed with each client's secret; remove %q", path)
 		case alg == jose.RS256:
 			return fmt.Errorf("signing.keys: RS256 key %q is not accepted here; configure the RS256 key with signing.key and signing.certificate", path)
 		case !slices.Contains(jose.Algs, alg):
-			return fmt.Errorf("signing.keys: %q is not one of: %s, %s", alg, jose.PS256, jose.ES256)
+			return fmt.Errorf("signing.keys: %q is not one of: %s", alg, strings.Join(jose.Algs[1:], ", "))
 		case !c.AlgorithmEnabled(alg):
 			return fmt.Errorf("signing.keys: key %q for %s, but %s is not in signing.algorithms; add it there or remove the key", path, alg, alg)
 		case path == "":
@@ -1046,10 +1082,56 @@ func (c *Config) checkSigning() error {
 	return nil
 }
 
+// CheckIDTokenEncryption checks a client's ID token encryption settings:
+// alg one of jose.JWEAlgs, enc one of jose.JWEEncs and only with alg, and
+// inline keys (jwks) holding an RSA key with use enc. With jwksURI the key
+// is looked for when a token is issued.
+func CheckIDTokenEncryption(alg, enc string, jwks json.RawMessage, jwksURI string) error {
+	const a, e = "id_token_encrypted_response_alg", "id_token_encrypted_response_enc"
+	switch {
+	case alg == "" && enc != "":
+		return fmt.Errorf("%s %q needs %s; set it to %s", e, enc, a, strings.Join(jose.JWEAlgs, " or "))
+	case alg == "":
+		return nil
+	case !slices.Contains(jose.JWEAlgs, alg):
+		return fmt.Errorf("%s %q is not supported; use %s", a, alg, strings.Join(jose.JWEAlgs, " or "))
+	case enc != "" && !slices.Contains(jose.JWEEncs, enc):
+		return fmt.Errorf("%s %q is not supported; use one of: %s", e, enc, strings.Join(jose.JWEEncs, ", "))
+	case jwksURI != "":
+		return nil
+	case len(jwks) == 0:
+		return fmt.Errorf("%s needs the client's encryption key: add an RSA key with use enc to jwks, or set jwks_uri", a)
+	}
+	ks, err := jose.ParseClientKeys(jwks)
+	if err != nil {
+		return nil // reported with jwks
+	}
+	if _, _, ok := ks.EncryptionKey(); !ok {
+		return fmt.Errorf("%s needs the client's encryption key: jwks has no RSA key with use enc", a)
+	}
+	return nil
+}
+
 // CheckClientAlg refuses a client's algorithm setting that is not enabled,
-// or not RS256 under the Google and Firebase profiles, naming the setting and
-// what to use instead.
+// or not RS256 under the Google and Firebase profiles, or HS256 for access
+// tokens or under a profile whose provider has no HS256 ID tokens, naming
+// the setting and what to use instead.
 func (c *Config) CheckClientAlg(setting, alg string) error {
+	if alg == jose.HS256 && c.AlgorithmEnabled(alg) {
+		switch {
+		case setting == "authorization_signed_response_alg" || setting == "userinfo_signed_response_alg":
+			what := map[string]string{"authorization_signed_response_alg": "authorization responses", "userinfo_signed_response_alg": "userinfo answers"}[setting]
+			return fmt.Errorf("%s %q: %s cannot be HS256, as IdPify signs them with its published keys only; use one of: %s",
+				setting, alg, what, strings.Join(c.ClientAlgorithms(), ", "))
+		case setting != "id_token_signed_response_alg":
+			return fmt.Errorf("%s %q: access tokens cannot be HS256, as the API that checks them cannot know the client's secret; use one of: %s",
+				setting, alg, strings.Join(c.ClientAlgorithms(), ", "))
+		case !c.hs256Profile():
+			return fmt.Errorf("%s %q is not available under the %s profile, as %s does not sign ID tokens with HS256; use one of: %s",
+				setting, alg, c.Profile(), profileNames[c.Profile()], strings.Join(c.ClientAlgorithms(), ", "))
+		}
+		return nil
+	}
 	if c.AlgorithmEnabled(alg) && (!c.rs256Profile() || alg == "" || alg == jose.RS256) {
 		return nil
 	}
@@ -1061,8 +1143,8 @@ func (c *Config) CheckClientAlg(setting, alg string) error {
 		setting, alg, strings.Join(c.SigningAlgorithms(), ", "))
 }
 
-// SigningAlgorithms returns the enabled signing algorithms in the order
-// RS256, PS256, ES256. RS256 is always enabled.
+// SigningAlgorithms returns the enabled signing algorithms with a key, in
+// the order of jose.Algs. RS256 is always enabled.
 func (c *Config) SigningAlgorithms() []string {
 	var out []string
 	for _, a := range jose.Algs {
@@ -1087,6 +1169,59 @@ func (c *Config) ClientAlgorithms() []string {
 		return []string{jose.RS256}
 	}
 	return c.SigningAlgorithms()
+}
+
+// IDTokenAlgorithms returns the algorithms a client's ID token setting may
+// name: ClientAlgorithms, and HS256 when it is enabled and the profile's
+// provider signs ID tokens with it.
+func (c *Config) IDTokenAlgorithms() []string {
+	algs := c.ClientAlgorithms()
+	if c.AlgorithmEnabled(jose.HS256) && c.hs256Profile() {
+		algs = append(slices.Clone(algs), jose.HS256)
+	}
+	return algs
+}
+
+// hs256Profile reports whether the profile allows HS256 ID tokens: no
+// profile, and Auth0, which signs them with the client secret. Entra,
+// Cognito, Google and Firebase sign with RS256 only, and Okta documents
+// HMAC only for client_secret_jwt.
+func (c *Config) hs256Profile() bool {
+	p := c.Profile()
+	return p == ProfileNone || p == ProfileAuth0
+}
+
+// profileNames are the providers' names for messages.
+var profileNames = map[string]string{ProfileEntra: "Entra", ProfileCognito: "Cognito", ProfileOkta: "Okta",
+	ProfileAuth0: "Auth0", ProfileGoogle: "Google", ProfileFirebase: "Firebase"}
+
+// FaultHS256Secret is the client fault that signs with HS256 keyed with
+// the client's secret.
+const FaultHS256Secret = "alg_hs256_secret"
+
+// CheckClientSecretAlgs refuses what needs a client secret on a client
+// without a usable one: an HS256 ID token algorithm (a secret of at least
+// MinSecretJWTLength characters) and the alg_hs256_secret fault (which
+// also makes no sense on a client whose ID tokens are already HS256).
+func CheckClientSecretAlgs(public bool, authMethod, secret, idAlg, fault string) error {
+	noSecret := public || authMethod == AuthPrivateKeyJWT || secret == ""
+	if idAlg == jose.HS256 {
+		switch {
+		case noSecret:
+			return fmt.Errorf("id_token_signed_response_alg HS256 needs a client secret of at least %d characters, as HS256 ID tokens are keyed with it; make the client confidential with a secret, or choose another algorithm", MinSecretJWTLength)
+		case len(secret) < MinSecretJWTLength:
+			return fmt.Errorf("id_token_signed_response_alg HS256 needs a client_secret of at least %d characters, as HS256 needs a 256-bit key", MinSecretJWTLength)
+		}
+	}
+	if fault == FaultHS256Secret {
+		switch {
+		case noSecret:
+			return fmt.Errorf("fault %s needs a client secret, as it keys HS256 with it; choose alg_hs256 for a client without one", FaultHS256Secret)
+		case idAlg == jose.HS256:
+			return fmt.Errorf("fault %s changes nothing here: the client's ID tokens are already HS256 keyed with its secret; use wrong_alg or alg_hs256 instead", FaultHS256Secret)
+		}
+	}
+	return nil
 }
 
 // rs256Profile reports whether the profile signs clients' tokens with RS256

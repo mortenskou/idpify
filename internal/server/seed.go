@@ -201,7 +201,8 @@ func (s *Server) seedClient(st *store.Store, cs config.ClientSeed, overwrite boo
 		AuthMethod: cs.TokenEndpointAuthMethod, RequireSignedRequestObject: cs.RequireSignedRequestObject,
 		RequirePushedAuthorizationRequests: cs.RequirePushedAuthorizationRequests,
 		DPoPBoundAccessTokens:              cs.DPoPBoundAccessTokens, DPoPNonce: cs.DPoPNonce,
-		IDTokenAlg: normalizeAlg(cs.IDTokenAlg), AccessTokenAlg: normalizeAlg(cs.AccessTokenAlg),
+		IDTokenAlg: normalizeAlg(cs.IDTokenAlg), AccessTokenAlg: normalizeAlg(cs.AccessTokenAlg), AuthorizationAlg: normalizeAlg(cs.AuthorizationAlg),
+		UserinfoAlg: cs.UserinfoAlg, IDTokenEncAlg: cs.IDTokenEncAlg, IDTokenEncEnc: cs.IDTokenEncEnc,
 		AllowedOrigins: cs.AllowedOrigins, AllowAnyOrigin: cs.AllowAnyOrigin, EmptyGroups: cs.EmptyGroups,
 		BackchannelTokenDeliveryMode:          normalizeDeliveryMode(cs.BackchannelTokenDeliveryMode),
 		BackchannelClientNotificationEndpoint: cs.BackchannelClientNotificationEndpoint}

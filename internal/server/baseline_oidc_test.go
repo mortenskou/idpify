@@ -18,13 +18,14 @@ func TestDiscoveryListsSupportedFeatures(t *testing.T) {
 
 	// Spec: oidc / Supported features
 	for key, want := range map[string]string{
-		"response_types_supported":              "[code id_token id_token token code id_token code token code id_token token]",
-		"response_modes_supported":              "[query fragment form_post]",
-		"grant_types_supported":                 "[authorization_code implicit refresh_token client_credentials]",
-		"id_token_signing_alg_values_supported": "[RS256]",
-		"code_challenge_methods_supported":      "[S256 plain]",
-		"token_endpoint_auth_methods_supported": "[client_secret_basic client_secret_post none private_key_jwt client_secret_jwt]",
-		"acr_values_supported":                  "[1fa mfa]",
+		"response_types_supported":                   "[code id_token id_token token code id_token code token code id_token token]",
+		"response_modes_supported":                   "[query fragment form_post jwt query.jwt fragment.jwt form_post.jwt]",
+		"authorization_signing_alg_values_supported": "[RS256]",
+		"grant_types_supported":                      "[authorization_code implicit refresh_token client_credentials]",
+		"id_token_signing_alg_values_supported":      "[RS256]",
+		"code_challenge_methods_supported":           "[S256 plain]",
+		"token_endpoint_auth_methods_supported":      "[client_secret_basic client_secret_post none private_key_jwt client_secret_jwt]",
+		"acr_values_supported":                       "[1fa mfa]",
 	} {
 		if got := fmt.Sprint(d[key]); got != want {
 			t.Errorf("%s = %s, want %s", key, got, want)

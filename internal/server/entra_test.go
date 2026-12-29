@@ -165,8 +165,17 @@ func TestEntraEndpoints(t *testing.T) {
 	// Entra's) must be absent; every other one equals the root's.
 	entraLacks := []string{"grant_types_supported", "introspection_endpoint", "revocation_endpoint", "registration_endpoint",
 		"pushed_authorization_request_endpoint", "require_pushed_authorization_requests", "backchannel_authentication_endpoint",
-		"backchannel_token_delivery_modes_supported", "backchannel_user_code_parameter_supported", "dpop_signing_alg_values_supported"}
+		"backchannel_token_delivery_modes_supported", "backchannel_user_code_parameter_supported", "dpop_signing_alg_values_supported",
+		"authorization_signing_alg_values_supported", "userinfo_signing_alg_values_supported",
+		"id_token_encryption_alg_values_supported", "id_token_encryption_enc_values_supported"}
 	for k, v := range root {
+		if k == "response_modes_supported" {
+			// Entra has no JARM.
+			if got := mustJSON(d[k]); got != `["query","fragment","form_post"]` {
+				t.Errorf("tenant discovery %s = %s", k, got)
+			}
+			continue
+		}
 		if slices.Contains(entraLacks, k) {
 			if _, has := d[k]; has {
 				t.Errorf("tenant discovery has %s", k)

@@ -37,7 +37,7 @@ func TestHalfHashVectors(t *testing.T) {
 		{"Qcb0Orv1zh30vL1MPRsbm-diHiMwcLyZvn1arpZv-Jxf_11jnpEX3Tgfvk", "LDktKdoQak3Pk0cnXxCltA"}, // c_hash, A.4
 		{"jHkWEdUXMU1BwAsC4vtUsZwnNvTIxEl0z9K3vx5KF0Y", "77QmUPtjPfzWtF2AnpK9RQ"},                // at_hash, A.3
 	} {
-		if got := HalfHash(v.value); got != v.want {
+		if got := HalfHash(RS256, v.value); got != v.want {
 			t.Errorf("HalfHash(%q) = %s, want %s", v.value, got, v.want)
 		}
 	}

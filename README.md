@@ -7,7 +7,7 @@ IdPify is an identity provider for end-to-end tests of apps that use **OpenID Co
 
 It is one Go binary with **zero third-party dependencies** (only the Go standard library, plus plain HTML, CSS and JS), set up by one JSON file, with its state in one JSON file or in memory. The packages GitHub's dependency graph lists belong to the [examples](examples/) and the cross-check tool, not to IdPify.
 
-- **OIDC and OAuth 2.0:** code flow with PKCE, refresh tokens, client credentials, device flow, CIBA, token exchange, PAR, signed request objects, `private_key_jwt` and `client_secret_jwt`, DPoP, CORS for browser apps, back- and front-channel logout.
+- **OIDC and OAuth 2.0:** code flow with PKCE, refresh tokens, client credentials, device flow, CIBA, token exchange, PAR, signed request objects, signed authorization responses (JARM), encrypted ID tokens and signed userinfo, `private_key_jwt` and `client_secret_jwt`, DPoP, CORS for browser apps, back- and front-channel logout.
 - **SAML 2.0:** SP- and IdP-initiated SSO, signed and encrypted assertions, Single Logout over the Redirect, POST and SOAP bindings.
 - **Emulation profiles** for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In and Firebase Authentication: their issuers, paths and claims, so an app set up for one of them can be tested against IdPify. This is protocol compatibility for testing; IdPify is not affiliated with any of these providers.
 - **SCIM 2.0 provisioning** to your app, as Entra ID does it.
@@ -223,10 +223,10 @@ The details are in [`docs`](docs/), one page per topic:
 
 - [Quick starts by use case](docs/quick-starts.md): the shortest path for an OIDC web app in CI, a single-page app, a SAML service provider, replacing a hosted identity provider, SCIM provisioning, and the device flow and CIBA.
 - [Configuration](docs/configuration.md): every key of the configuration file, users, clients and service providers, `${NAME}` environment variables, `IDPIFY_CONFIG`, `seed_mode`, TLS, and sessions across restarts.
-- [OpenID Connect and OAuth 2.0](docs/oidc.md): refresh tokens, consent, implicit and hybrid flows, `private_key_jwt`, signed request objects, PAR, DPoP, CORS, APIs and token exchange, dynamic registration, the device flow, CIBA, back- and front-channel logout.
+- [OpenID Connect and OAuth 2.0](docs/oidc.md): refresh tokens, consent, implicit and hybrid flows, `private_key_jwt`, signed request objects, PAR, signed authorization responses (JARM), encrypted ID tokens and signed userinfo, DPoP, CORS, APIs and token exchange, dynamic registration, the device flow, CIBA, back- and front-channel logout.
 - [SAML 2.0](docs/saml.md): encrypted NameIDs and attributes, and SOAP Single Logout.
 - [Emulation profiles](docs/profiles.md): replacing Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In and Firebase Authentication, with each profile's paths, claims, faults and library settings.
-- [Signing keys](docs/signing-keys.md): rotating the key, PS256 and ES256, and the algorithm faults.
+- [Signing keys](docs/signing-keys.md): rotating the key, the other signing algorithms (PS256, ES256, RS384, RS512, ES384, EdDSA, HS256), and the algorithm faults.
 - [Provisioning (SCIM)](docs/provisioning.md): SCIM 2.0 targets, what is sent when, Entra's PATCH style, faults and the request log.
 - [Test API](docs/test-api.md): the test-mode password grant, and reset, tokens without a browser, key rotation, CIBA answers and revoking a user's sessions over HTTP.
 - [Security testing with faults](docs/faults.md): every fault, what your app must do about it, outages (slow or unavailable endpoints), and a CI sketch.

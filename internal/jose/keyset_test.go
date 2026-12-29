@@ -37,7 +37,7 @@ func headerOf(t *testing.T, tok string) map[string]any {
 
 func TestKeySetVerifyByKID(t *testing.T) {
 	k1, k2 := newTestSigner(t), newTestSigner(t)
-	ks := KeySet{Current: k2, Previous: k1}
+	ks := KeySet{Current: k2, Previous: []*Signer{k1}}
 	claims := map[string]any{"sub": "alice"}
 
 	tok, err := ks.Sign(claims, "JWT")
@@ -62,7 +62,7 @@ func TestKeySetVerifyByKID(t *testing.T) {
 
 func TestKeySetUnknownAndForeignKID(t *testing.T) {
 	k1, k2, other := newTestSigner(t), newTestSigner(t), newTestSigner(t)
-	ks := KeySet{Current: k2, Previous: k1}
+	ks := KeySet{Current: k2, Previous: []*Signer{k1}}
 	unknown, _ := other.Sign(map[string]any{"sub": "x"}, "JWT")
 	if _, _, err := ks.Verify(unknown); err == nil {
 		t.Fatal("unknown kid accepted")
@@ -77,7 +77,7 @@ func TestKeySetUnknownAndForeignKID(t *testing.T) {
 
 func TestKeySetKIDLess(t *testing.T) {
 	k1, k2, other := newTestSigner(t), newTestSigner(t), newTestSigner(t)
-	ks := KeySet{Current: k2, Previous: k1}
+	ks := KeySet{Current: k2, Previous: []*Signer{k1}}
 	for name, s := range map[string]*Signer{"current": k2, "previous": k1} {
 		tok, _ := (&Signer{Key: s.Key}).Sign(map[string]any{"sub": "x"}, "JWT")
 		if _, ok := headerOf(t, tok)["kid"]; ok && headerOf(t, tok)["kid"] != "" {
@@ -95,7 +95,7 @@ func TestKeySetKIDLess(t *testing.T) {
 
 func TestKeySetJWKS(t *testing.T) {
 	k1, k2 := newTestSigner(t), newTestSigner(t)
-	keys := (KeySet{Current: k2, Previous: k1}).JWKS()["keys"].([]any)
+	keys := (KeySet{Current: k2, Previous: []*Signer{k1}}).JWKS()["keys"].([]any)
 	if len(keys) != 2 || keys[0].(map[string]any)["kid"] != k2.KID || keys[1].(map[string]any)["kid"] != k1.KID {
 		t.Fatalf("JWKS %v", keys)
 	}

@@ -209,7 +209,7 @@ func TestNewSignerAlgKeyType(t *testing.T) {
 	for _, c := range []struct {
 		alg string
 		key crypto.Signer
-	}{{"ES256", rk}, {"ES256", p384}, {"PS256", ek}, {"RS256", ek}, {"PS256", small}, {"HS256", rk}, {"none", rk}, {"ES384", p384}} {
+	}{{"ES256", rk}, {"ES256", p384}, {"PS256", ek}, {"RS256", ek}, {"PS256", small}, {"HS256", rk}, {"none", rk}, {"ES512", p384}} {
 		if _, err := NewSignerAlg(c.alg, c.key); err == nil {
 			t.Errorf("%s with %T accepted", c.alg, c.key)
 		}
@@ -223,7 +223,7 @@ func threeAlgSet(t *testing.T, rotated bool) KeySet {
 	pair := func(alg string, gen func() crypto.Signer) Pair {
 		p := Pair{Current: mustSignerAlg(t, alg, gen())}
 		if rotated {
-			p.Previous = mustSignerAlg(t, alg, gen())
+			p.Previous = []*Signer{mustSignerAlg(t, alg, gen())}
 		}
 		return p
 	}
@@ -235,7 +235,7 @@ func threeAlgSet(t *testing.T, rotated bool) KeySet {
 
 func TestKeySetSignByAlg(t *testing.T) {
 	ks := threeAlgSet(t, false)
-	for _, alg := range Algs {
+	for _, alg := range []string{RS256, PS256, ES256} {
 		tok, err := ks.SignAlg(alg, map[string]any{"sub": alg}, "JWT")
 		if err != nil {
 			t.Fatal(err)
@@ -267,13 +267,14 @@ func TestKeySetSignByAlg(t *testing.T) {
 func TestKeySetSignersOrderAndJWKS(t *testing.T) {
 	ks := threeAlgSet(t, true)
 	var want []string
-	for _, alg := range Algs {
+	three := []string{RS256, PS256, ES256} // the set's algorithms, in publishing order
+	for _, alg := range three {
 		p, _ := ks.Pair(alg)
 		want = append(want, p.Current.KID)
 	}
-	for _, alg := range Algs {
+	for _, alg := range three {
 		p, _ := ks.Pair(alg)
-		want = append(want, p.Previous.KID)
+		want = append(want, p.Previous[0].KID)
 	}
 	var got []string
 	for _, s := range ks.Signers() {
@@ -338,16 +339,29 @@ func TestKeySetVerifyRefusesAlgConfusion(t *testing.T) {
 	}
 }
 
-// TestWriteAlgCrossCheck writes a JWKS with RS256, PS256 and ES256 keys and
-// tokens signed with each to $JWT_ALG_OUT, for tools/crosscheck, which
-// verifies them with Python's cryptography. ES256 tokens are signed until
-// one has a leading zero byte in r or s, so the padding is checked too.
+// TestWriteAlgCrossCheck writes a JWKS with a current and a previous key of
+// every algorithm and tokens signed with each to $JWT_ALG_OUT, for
+// tools/crosscheck, which verifies them with Python's cryptography. ES256
+// and ES384 tokens are signed until one has a leading zero byte in r or s,
+// so the padding is checked too.
 func TestWriteAlgCrossCheck(t *testing.T) {
 	dir := os.Getenv("JWT_ALG_OUT")
 	if dir == "" {
 		t.Skip("JWT_ALG_OUT not set")
 	}
 	ks := threeAlgSet(t, true)
+	for _, alg := range []string{RS384, RS512, ES384, EdDSA} {
+		gen := func() crypto.Signer {
+			switch alg {
+			case ES384:
+				return newP384Key(t)
+			case EdDSA:
+				return newEdKey(t)
+			}
+			return newRSAKey(t)
+		}
+		ks.Others[alg] = Pair{Current: mustSignerAlg(t, alg, gen()), Previous: []*Signer{mustSignerAlg(t, alg, gen())}}
+	}
 	type tok struct {
 		Alg, Token string
 		Padded     bool `json:"padded"`
@@ -355,7 +369,7 @@ func TestWriteAlgCrossCheck(t *testing.T) {
 	var toks []tok
 	for _, alg := range Algs {
 		p, _ := ks.Pair(alg)
-		for _, s := range []*Signer{p.Current, p.Previous} {
+		for _, s := range []*Signer{p.Current, p.Previous[0]} {
 			tk, err := s.Sign(map[string]any{"sub": "alice", "alg": alg}, "JWT")
 			if err != nil {
 				t.Fatal(err)
@@ -363,18 +377,23 @@ func TestWriteAlgCrossCheck(t *testing.T) {
 			toks = append(toks, tok{Alg: alg, Token: tk})
 		}
 	}
-	for i := 0; ; i++ {
-		tk, err := ks.SignAlg(ES256, map[string]any{"sub": "alice", "i": i}, "at+jwt")
-		if err != nil {
-			t.Fatal(err)
-		}
-		sig, _ := base64.RawURLEncoding.DecodeString(strings.Split(tk, ".")[2])
-		if sig[0] == 0 || sig[32] == 0 {
-			toks = append(toks, tok{Alg: ES256, Token: tk, Padded: true})
-			break
-		}
-		if i > 5000 {
-			t.Fatal("no padded ES256 signature")
+	for _, c := range []struct {
+		alg  string
+		size int
+	}{{ES256, 32}, {ES384, 48}} {
+		for i := 0; ; i++ {
+			tk, err := ks.SignAlg(c.alg, map[string]any{"sub": "alice", "i": i}, "at+jwt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sig, _ := base64.RawURLEncoding.DecodeString(strings.Split(tk, ".")[2])
+			if sig[0] == 0 || sig[c.size] == 0 {
+				toks = append(toks, tok{Alg: c.alg, Token: tk, Padded: true})
+				break
+			}
+			if i > 5000 {
+				t.Fatalf("no padded %s signature", c.alg)
+			}
 		}
 	}
 	write := func(name string, v any) {

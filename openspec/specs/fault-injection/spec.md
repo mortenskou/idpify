@@ -289,3 +289,33 @@ The configuration file MAY list rate limits under a top-level `rate_limits` arra
 #### Scenario: Invalid configured rate limit
 - **WHEN** the configuration has a rate limit with `window` `0s`
 - **THEN** loading fails naming `rate_limits[0]` and `window`
+
+### Requirement: JARM responses can be broken on purpose
+A client with fault `jarm_expired`, `jarm_wrong_audience`, `jarm_wrong_issuer`, `jarm_bad_signature` or `jarm_alg_none` SHALL receive, for a JARM response mode, a `response` JWT that is already expired, addressed to another audience, from another issuer, with a signature that does not verify, or unsigned (`alg` `none`, empty signature). The response parameters and the tokens MUST stay correct, and responses without a JARM mode MUST not change.
+
+#### Scenario: Broken signed responses
+- **GIVEN** client `web` with each of the five JARM faults in turn
+- **WHEN** a signed-in browser sends a request with `response_mode=query.jwt`
+- **THEN** the `response` JWT has an `exp` in the past, an `aud` other than `web`, an `iss` other than the issuer, a signature that does not verify with the published key, or `alg` `none` and an empty third part, its `code` can still be redeemed, and the tokens are correct
+
+#### Scenario: Other response modes unchanged
+- **GIVEN** client `web` with the fault `jarm_bad_signature`
+- **WHEN** a signed-in browser sends a request without `response_mode`
+- **THEN** the redirect carries a plain `code`, and the tokens verify
+
+#### Scenario: JARM fault names checked
+- **WHEN** the configuration sets a client's fault to `jarm_unsigned`
+- **THEN** loading fails naming the fault and the accepted values
+
+### Requirement: Encryption and signed userinfo can be broken on purpose
+A client SHALL be able to receive, on purpose, an ID token that is not encrypted although it asked for encryption (`id_token_unencrypted`), one encrypted to a key that is not its own (`id_token_wrong_key`), a userinfo answer that is plain JSON although it asked for a JWT (`userinfo_unsigned`), or a userinfo JWT whose signature does not verify (`userinfo_bad_signature`). Everything else MUST stay correct.
+
+#### Scenario: Broken encryption
+- **GIVEN** client `web` with ID token encryption set, and the fault `id_token_unencrypted`, then `id_token_wrong_key`
+- **WHEN** it redeems a code
+- **THEN** the first ID token is a plain signed JWT that verifies, and the second is a JWE with `web`'s `kid` that its private key cannot decrypt
+
+#### Scenario: Broken signed userinfo
+- **GIVEN** client `web` with `userinfo_signed_response_alg` `RS256`, and the fault `userinfo_unsigned`, then `userinfo_bad_signature`
+- **WHEN** userinfo receives its access token
+- **THEN** the first answer is JSON with the right claims, and the second a JWT whose signature does not verify with the published key

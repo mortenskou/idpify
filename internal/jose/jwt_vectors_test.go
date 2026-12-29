@@ -144,9 +144,11 @@ func TestParseClientKeys(t *testing.T) {
 		{"symmetric k", "private key part k", set(with(r1, "k", "AQAB"))},
 		{"1024-bit RSA", "at least 2048 bits", set(rsaJWK(t, 1024, "small"))},
 		{"8200-bit RSA", "at most 8192 bits", set(with(r1, "n", fakeModulus(8200)))},
-		{"P-384", "P-256", set(ecJWK(t, elliptic.P384(), "P-384", "e384"))},
-		{"use enc", "use", set(with(r1, "use", "enc"))},
-		{"alg RS512", "alg", set(with(r1, "alg", "RS512"))},
+		{"P-521", "P-521", set(ecJWK(t, elliptic.P521(), "P-521", "e521"))},
+		{"use enc on EC", "use", set(with(e1, "use", "enc"))},
+		{"use other", "use", set(with(r1, "use", "wrap"))},
+		{"alg RS256 on an enc key", "alg", set(with(with(r1, "use", "enc"), "alg", "RS256"))},
+		{"alg ES384 on RSA", "alg", set(with(r1, "alg", "ES384"))},
 		{"alg ES256 on RSA", "alg", set(with(r1, "alg", "ES256"))},
 		{"alg RS256 on EC", "alg", set(with(e1, "alg", "RS256"))},
 		{"duplicate kid", "kid", set(r1, with(r2, "kid", "r1"))},
@@ -214,5 +216,87 @@ func TestSecretJWTVectors(t *testing.T) {
 	}
 	if valid < 2 || invalid < 12 {
 		t.Fatalf("only %d valid and %d invalid vectors", valid, invalid)
+	}
+}
+
+// Spec: signing-keys / HS256 ID token in the code flow
+// (the signature: SignSecret makes exactly the token Python's cryptography
+// MACs for the same claims, with alg HS256, the typ and no kid)
+func TestSignSecretVectors(t *testing.T) {
+	raw, err := os.ReadFile("testdata/jwt_vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Secret string `json:"secret"`
+		Signed []struct {
+			Claims map[string]any
+			Typ    string
+			Token  string
+		} `json:"secret_signed"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Signed) != 2 {
+		t.Fatalf("%d signed vectors", len(file.Signed))
+	}
+	for _, v := range file.Signed {
+		got, err := SignSecret(v.Claims, v.Typ, "", []byte(file.Secret))
+		if err != nil || got != v.Token {
+			t.Errorf("%s: got %s (%v), want %s", v.Typ, got, err, v.Token)
+		}
+	}
+}
+
+// Spec: signing-keys / HS256 ID token hint keyed with the public key
+// (VerifySecret takes the same vectors as VerifySecretJWT: HS256 with the
+// client's secret only, none of HMAC's pitfalls)
+func TestVerifySecretVectors(t *testing.T) {
+	raw, err := os.ReadFile("testdata/jwt_vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Secret  string `json:"secret"`
+		Vectors []struct {
+			Name, Token string
+			Valid       bool
+		} `json:"secret_vectors"`
+		Signed []struct{ Token string } `json:"secret_signed"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range file.Vectors {
+		_, _, err := VerifySecret(v.Token, []byte(file.Secret))
+		if v.Valid != (err == nil) {
+			t.Errorf("%s: valid %v, error %v", v.Name, v.Valid, err)
+		}
+	}
+	for _, v := range file.Signed {
+		if h, claims, err := VerifySecret(v.Token, []byte(file.Secret)); err != nil || claims["sub"] != "alice" || h.Alg != HS256 {
+			t.Errorf("signed vector refused: %v", err)
+		}
+		if _, _, err := VerifySecret(v.Token, []byte(file.Secret+"x")); err == nil {
+			t.Error("signed vector accepted with another secret")
+		}
+		if _, _, err := VerifySecret(v.Token, nil); err == nil {
+			t.Error("signed vector accepted without a secret")
+		}
+	}
+}
+
+// Spec: signing-keys / Unknown key ID on an HS256 ID token
+// (SignSecret with a kid puts it in the header and still MACs with the
+// secret)
+func TestSignSecretKID(t *testing.T) {
+	tok, err := SignSecret(map[string]any{"sub": "alice"}, "JWT", "nope", []byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _, err := VerifySecret(tok, []byte("0123456789abcdef0123456789abcdef"))
+	if err != nil || h.Kid != "nope" {
+		t.Fatalf("header %+v, %v", h, err)
 	}
 }

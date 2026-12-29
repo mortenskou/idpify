@@ -365,7 +365,7 @@ func totpEnrollmentID(userID string) string {
 // for a sign-in through buildTokens.
 func (s *Server) toolkitTokens(c *store.Client, u *store.User, authTime time.Time, amr []string) (map[string]any, *toolkitErr) {
 	resp, oerr := s.buildTokens(c, u, "openid offline_access", "", "", authTime, amr,
-		tokenOpts{refresh: true, noAccessToken: true, grant: toolkitGrant, toolkit: true})
+		tokenOpts{refresh: true, noAccessToken: true, grant: toolkitGrant, toolkit: true, provider: true})
 	if oerr != nil {
 		return nil, &toolkitErr{status: http.StatusInternalServerError, msg: "INTERNAL_ERROR : " + oerr.desc}
 	}
@@ -582,7 +582,7 @@ func (s *Server) handleSecureToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp, oerr := s.buildTokens(c, u, g.Scope, "", "", g.AuthTime, g.AMR,
-		tokenOpts{noAccessToken: true, grant: toolkitGrant, lineage: g.Lineage, grantID: g.Grant})
+		tokenOpts{noAccessToken: true, grant: toolkitGrant, lineage: g.Lineage, grantID: g.Grant, provider: true})
 	if oerr != nil {
 		writeToolkitError(w, &toolkitErr{status: http.StatusInternalServerError, msg: "INTERNAL_ERROR : " + oerr.desc})
 		return

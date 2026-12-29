@@ -94,7 +94,7 @@ func (s *Server) logoutToken(keys *keySnapshot, c *store.Client, sess *Session) 
 		claims["nonce"] = store.RandomToken(16)
 	}
 	// Signed like the client's ID tokens (OIDC Back-Channel Logout 1.0).
-	tok, err := keys.set.SignAlg(algOr(c.IDTokenAlg), claims, "logout+jwt")
+	tok, err := signAs(keys, c, algOr(c.IDTokenAlg), claims, "logout+jwt")
 	if err == nil && c.Fault == faultLogoutBadSignature {
 		tok = jose.Tamper(tok)
 	}

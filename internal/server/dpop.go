@@ -25,11 +25,12 @@ const (
 	// dpopJTITTL is how long a used proof jti is remembered: longer than
 	// the window, so a replay inside it is always caught.
 	dpopJTITTL = 2 * time.Minute
-	// dpopAlgs are the proof algorithms, as WWW-Authenticate lists them.
-	dpopAlgs = "RS256 PS256 ES256"
 	// dpopNonceTTL is how long an issued nonce is accepted.
 	dpopNonceTTL = 5 * time.Minute
 )
+
+// dpopAlgs are the proof algorithms, as WWW-Authenticate lists them.
+var dpopAlgs = strings.Join(jose.ClientAlgs, " ")
 
 // dpopError is a refused proof: invalid_dpop_proof with what failed.
 func dpopError(desc string) *oauthError {
