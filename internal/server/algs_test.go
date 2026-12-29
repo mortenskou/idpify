@@ -28,6 +28,7 @@ import (
 	"github.com/mortenskou/idpify/internal/config"
 	"github.com/mortenskou/idpify/internal/jose"
 	"github.com/mortenskou/idpify/internal/saml"
+	"github.com/mortenskou/idpify/internal/store"
 )
 
 // withAlgs enables signing algorithms besides RS256.
@@ -1184,10 +1185,34 @@ func TestWriteServerAlgCrossCheck(t *testing.T) {
 		}
 		out = append(out, entry{Name: "logout_token", Client: id, Token: lt, ClientAlg: added[id][0]})
 	}
+	// JARM response JWTs: RS256 and ES256, and the two faults a verifier
+	// must catch by the signature alone.
+	type jarmEntry struct {
+		Client, Fault, Alg, Token, Issuer string
+	}
+	var jarm []jarmEntry
+	br, _ := e.signIn("alice", "alice-pass")
+	for _, j := range []struct{ client, fault, alg string }{
+		{"web", "", "RS256"}, {"ec", "", "ES256"}, {"ed", "", "EdDSA"}, {"web", "jarm_bad_signature", "RS256"}, {"web", "jarm_alg_none", "RS256"},
+	} {
+		if _, err := e.srv.store.UpdateClient(j.client, func(c *store.Client) error {
+			c.AuthorizationAlg, c.Fault = normalizeAlg(j.alg), j.fault
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		c, _ := e.srv.store.Client(j.client)
+		q := url.Values{"client_id": {j.client}, "redirect_uri": {c.RedirectURIs[0]}, "response_type": {"code"}, "scope": {"openid"},
+			"response_mode": {"query.jwt"}, "state": {"s1"}}
+		res, _ := br.follow(br.get("/authorize?" + q.Encode()))
+		jarm = append(jarm, jarmEntry{Client: j.client, Fault: j.fault, Alg: j.alg, Token: queryResponse(t, res), Issuer: e.ts.URL})
+	}
 	b, _ := json.MarshalIndent(map[string]any{"keys": e.jwksKeys()}, "", "  ")
 	os.WriteFile(filepath.Join(dir, "jwks.json"), b, 0o644)
 	b, _ = json.MarshalIndent(out, "", "  ")
 	os.WriteFile(filepath.Join(dir, "tokens.json"), b, 0o644)
+	b, _ = json.MarshalIndent(jarm, "", "  ")
+	os.WriteFile(filepath.Join(dir, "jarm.json"), b, 0o644)
 }
 
 // Spec: signing-keys / Retire after a restart with a configured RS256 key

@@ -558,4 +558,9 @@ func (s *Server) providerDiscovery(doc map[string]any) {
 	if p.noDPoP {
 		delete(doc, "dpop_signing_alg_values_supported")
 	}
+	// No emulated provider offers JARM.
+	if m, ok := doc["response_modes_supported"].([]string); ok {
+		doc["response_modes_supported"] = slices.DeleteFunc(slices.Clone(m), func(m string) bool { return slices.Contains(jarmModes, m) })
+	}
+	delete(doc, "authorization_signing_alg_values_supported")
 }

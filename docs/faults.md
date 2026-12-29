@@ -33,6 +33,7 @@ The algorithm faults are described in detail under [Algorithm faults](signing-ke
 
 | Fault | What IdPify sends | What your app must do |
 |---|---|---|
+| `jarm_expired`, `jarm_wrong_audience`, `jarm_wrong_issuer`, `jarm_bad_signature`, `jarm_alg_none` | A [JARM](oidc.md#signed-authorization-responses-jarm) response JWT that is expired, for another audience or issuer, badly signed, or unsigned (`alg` `none`); the code inside is good | Refuse the response and don't redeem the code. |
 | `logout_expired`, `logout_wrong_audience`, `logout_wrong_issuer`, `logout_bad_signature`, `logout_nonce` | A [back-channel logout token](oidc.md#back-channel-logout) that is expired, for another audience or issuer, badly signed, or carries a `nonce` | Answer with an error and keep the session. |
 | `frontchannel_wrong_iss`, `frontchannel_wrong_sid` | A [front-channel logout](oidc.md#front-channel-logout) frame with a wrong `iss`, or the `sid` of no session | End no session. |
 | `ciba_ping_wrong_token`, `ciba_ping_missing` | A [CIBA](oidc.md#ciba) ping with another bearer token, or none | Refuse the ping and keep polling. |

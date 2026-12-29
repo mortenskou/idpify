@@ -371,6 +371,9 @@ type ClientSeed struct {
 	// an API). Empty means RS256; either must be an enabled algorithm.
 	IDTokenAlg     string `json:"id_token_signed_response_alg"`
 	AccessTokenAlg string `json:"access_token_signed_response_alg"`
+	// AuthorizationAlg signs its JARM authorization responses; empty
+	// means RS256, and like AccessTokenAlg it is never HS256.
+	AuthorizationAlg string `json:"authorization_signed_response_alg"`
 	// AllowedOrigins are origins whose JavaScript may call the token
 	// endpoint, userinfo and the other CORS endpoints for this client,
 	// besides the origins of its redirect URIs. "*" needs AllowAnyOrigin.
@@ -740,7 +743,7 @@ func (c *Config) applyDefaults() error {
 		return err
 	}
 	for _, cl := range c.Clients {
-		for _, s := range [][2]string{{"id_token_signed_response_alg", cl.IDTokenAlg}, {"access_token_signed_response_alg", cl.AccessTokenAlg}} {
+		for _, s := range [][2]string{{"id_token_signed_response_alg", cl.IDTokenAlg}, {"access_token_signed_response_alg", cl.AccessTokenAlg}, {"authorization_signed_response_alg", cl.AuthorizationAlg}} {
 			if err := c.CheckClientAlg(s[0], s[1]); err != nil {
 				return fmt.Errorf("client %q: %w", cl.ClientID, err)
 			}
@@ -1059,6 +1062,9 @@ func (c *Config) checkSigning() error {
 func (c *Config) CheckClientAlg(setting, alg string) error {
 	if alg == jose.HS256 && c.AlgorithmEnabled(alg) {
 		switch {
+		case setting == "authorization_signed_response_alg":
+			return fmt.Errorf("%s %q: authorization responses cannot be HS256, as IdPify signs them with its published keys only; use one of: %s",
+				setting, alg, strings.Join(c.ClientAlgorithms(), ", "))
 		case setting != "id_token_signed_response_alg":
 			return fmt.Errorf("%s %q: access tokens cannot be HS256, as the API that checks them cannot know the client's secret; use one of: %s",
 				setting, alg, strings.Join(c.ClientAlgorithms(), ", "))

@@ -71,6 +71,9 @@ type Pending struct {
 	// WebOrigin is the target origin of a web-message response (the
 	// redirect URI's origin); "" in every other response mode.
 	WebOrigin string
+	// JARM: the response goes out as a signed JWT in one parameter,
+	// response, carried in ResponseMode (query, fragment or form_post).
+	JARM      bool
 	MaxAge    int
 	HasMaxAge bool
 	// DPoPJKT binds the code to a DPoP key (dpop_jkt): the thumbprint of

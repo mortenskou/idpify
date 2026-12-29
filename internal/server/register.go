@@ -88,8 +88,9 @@ type clientMetadata struct {
 	RequireObject bool
 	RequirePAR    bool
 	RequireDPoP   bool
-	// IDTokenAlg is id_token_signed_response_alg, empty for RS256.
-	IDTokenAlg string
+	// IDTokenAlg is id_token_signed_response_alg, AuthorizationAlg
+	// authorization_signed_response_alg; empty for RS256.
+	IDTokenAlg, AuthorizationAlg string
 	// AllowedOrigins and AllowAnyOrigin are the CORS settings, as
 	// extension metadata (allowed_origins, allow_any_origin).
 	AllowedOrigins []string
@@ -108,7 +109,7 @@ func badMetadata(desc string) error { return &metadataError{"invalid_client_meta
 // parseMetadata reads registration metadata. Unknown fields are ignored, as
 // RFC 7591 asks; known ones are checked one by one.
 // With ciba, the CIBA grant type may be registered.
-func parseMetadata(r *http.Request, algs []string, ciba bool) (*clientMetadata, error) {
+func parseMetadata(r *http.Request, algs, clientAlgs []string, ciba bool) (*clientMetadata, error) {
 	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 64<<10))
 	if err != nil {
 		return nil, badMetadata("the request body could not be read: " + err.Error())
@@ -254,6 +255,14 @@ func parseMetadata(r *http.Request, algs []string, ciba bool) (*clientMetadata, 
 	if alg == jose.HS256 && (m.AuthMethod == authNone || m.AuthMethod == config.AuthPrivateKeyJWT) {
 		return nil, badMetadata("id_token_signed_response_alg HS256 needs a client secret, as HS256 ID tokens are keyed with it; register with a secret-based token_endpoint_auth_method, or choose another algorithm")
 	}
+	authzAlg, err := str("authorization_signed_response_alg")
+	if err != nil {
+		return nil, err
+	}
+	if authzAlg != "" && !slices.Contains(clientAlgs, authzAlg) {
+		return nil, badMetadata("authorization_signed_response_alg " + authzAlg + " is not supported; use one of " + strings.Join(clientAlgs, ", "))
+	}
+	m.AuthorizationAlg = normalizeAlg(authzAlg)
 	mode, err := str("backchannel_token_delivery_mode")
 	if err != nil {
 		return nil, err
@@ -348,7 +357,7 @@ func (m *clientMetadata) apply(c *store.Client) {
 	c.JWKS, c.JWKSURI, c.RequireSignedRequestObject = m.JWKS, m.JWKSURI, m.RequireObject
 	c.RequirePushedAuthorizationRequests = m.RequirePAR
 	c.DPoPBoundAccessTokens = m.RequireDPoP
-	c.IDTokenAlg = m.IDTokenAlg
+	c.IDTokenAlg, c.AuthorizationAlg = m.IDTokenAlg, m.AuthorizationAlg
 	c.AllowedOrigins, c.AllowAnyOrigin = m.AllowedOrigins, m.AllowAnyOrigin
 	c.BackchannelTokenDeliveryMode, c.BackchannelClientNotificationEndpoint = m.DeliveryMode, m.NotificationEndpoint
 	if c.Public || c.AuthMethod == config.AuthPrivateKeyJWT {
@@ -395,6 +404,7 @@ func (s *Server) registrationResponse(c *store.Client) map[string]any {
 		out["jwks_uri"] = c.JWKSURI
 	}
 	out["id_token_signed_response_alg"] = algOr(c.IDTokenAlg)
+	out["authorization_signed_response_alg"] = algOr(c.AuthorizationAlg)
 	out["require_signed_request_object"] = c.RequireSignedRequestObject
 	out["require_pushed_authorization_requests"] = c.RequirePushedAuthorizationRequests
 	out["dpop_bound_access_tokens"] = c.DPoPBoundAccessTokens
@@ -423,7 +433,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m, err := parseMetadata(r, s.cfg.IDTokenAlgorithms(), s.cfg.CIBA.Enabled)
+	m, err := parseMetadata(r, s.cfg.IDTokenAlgorithms(), s.cfg.ClientAlgorithms(), s.cfg.CIBA.Enabled)
 	if err != nil {
 		s.metadataFailed(w, err)
 		return
@@ -490,7 +500,7 @@ func (s *Server) handleRegistrationRead(w http.ResponseWriter, r *http.Request, 
 var errRegistrationGone = errors.New("the registration changed")
 
 func (s *Server) handleRegistrationUpdate(w http.ResponseWriter, r *http.Request, c *store.Client) {
-	m, err := parseMetadata(r, s.cfg.IDTokenAlgorithms(), s.cfg.CIBA.Enabled)
+	m, err := parseMetadata(r, s.cfg.IDTokenAlgorithms(), s.cfg.ClientAlgorithms(), s.cfg.CIBA.Enabled)
 	if err != nil {
 		s.metadataFailed(w, err)
 		return

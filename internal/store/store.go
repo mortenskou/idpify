@@ -142,6 +142,9 @@ type Client struct {
 	// AccessTokenAlg the access tokens addressed to it; empty is RS256.
 	IDTokenAlg     string `json:"id_token_signed_response_alg,omitempty"`
 	AccessTokenAlg string `json:"access_token_signed_response_alg,omitempty"`
+	// AuthorizationAlg signs its JARM authorization responses; empty is
+	// RS256.
+	AuthorizationAlg string `json:"authorization_signed_response_alg,omitempty"`
 	// AllowedOrigins are origins that may call the client's CORS
 	// endpoints besides those of its redirect URIs; AllowAnyOrigin lets
 	// every origin except "null" call them.
