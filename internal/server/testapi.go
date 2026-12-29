@@ -74,7 +74,7 @@ func (s *Server) requireAPIKey(next http.HandlerFunc) http.HandlerFunc {
 // caches cleared, so a failed reset changes nothing. The key stays.
 func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.Replace(s.seed); err != nil {
-		s.log.Error("test API reset failed", "err", err)
+		s.log.ErrorContext(r.Context(), "test API reset failed", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error", "error_description": "reset failed, nothing was changed: " + err.Error()})
 		return
 	}
@@ -104,7 +104,7 @@ func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
 	s.lockout.clear()
 	s.lockout.set(s.cfg.Lockout)
 	s.resetClock()
-	s.log.Info("test API reset")
+	s.log.InfoContext(r.Context(), "test API reset")
 	w.WriteHeader(http.StatusNoContent)
 }
 

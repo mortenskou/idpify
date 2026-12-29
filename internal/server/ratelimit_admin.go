@@ -79,7 +79,7 @@ func (s *Server) handleAdminRateLimitAdd(w http.ResponseWriter, r *http.Request,
 		s.render(w, http.StatusBadRequest, "admin_rate_limit", p)
 		return
 	}
-	s.log.Info("rate limit added", "id", id, "by", u.Username)
+	s.log.InfoContext(r.Context(), "rate limit added", "id", id, "by", u.Username)
 	redirectMsg(w, r, "/admin/rate-limits", "rate-limit-added")
 }
 

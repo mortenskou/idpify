@@ -63,6 +63,7 @@ Everything is in one JSON file (or in [one environment variable](#configuration-
 | `cors.max_age` | How long a browser may cache a [CORS preflight](oidc.md#browser-apps-cors) answer (`Access-Control-Max-Age`), a duration in whole seconds from `0s` to `24h`. Default `600s` (10 minutes). `"0s"` sends no `Access-Control-Max-Age`, so every request is preflighted, which helps when you are changing a client's origins. |
 | `ciba.enabled` | Turn on [CIBA](oidc.md#ciba) (Client-Initiated Backchannel Authentication) for every confidential client. Off by default. |
 | `ciba.interval`, `request_lifetime` | How long a client must wait between polls (default `5s`, at least `1s`) and how long a request waits for the user (default `5m`, longer than the interval). |
+| `log.level`, `log.format`, `log.requests` | The log's level (`debug`, `info`, `warn`, `error`; default `info`), format (`text` or `json`; default `text`) and whether every request gets a line (default `true`). See [Logging](#logging). |
 | `sessions.persist` | Keep browser sessions and refresh tokens across restarts, in `data_dir/sessions.json`. Off by default. Can't be combined with `in_memory`. See [Sessions across restarts](#sessions-across-restarts). |
 | `test_mode.magic_otp` | A TOTP code accepted for every user (for automated tests). |
 | `test_mode.show_totp_codes` | Show the current code on the MFA page. |
@@ -167,6 +168,22 @@ Any string value in the file can take values from the environment, so secrets an
 | `"$${"` | A literal `${`. A `$` on its own needs no escaping, so `"pa$word"` stays as it is. |
 
 Variable names are letters, digits and underscores, starting with a letter or underscore. Only string values are substituted; keys, numbers and booleans (such as `in_memory`) are not. A value is inserted as text, so a variable can't add keys or change the file's structure.
+
+## Logging
+
+IdPify logs to standard error. Three settings shape it:
+
+| Setting | Flag | Variable | Values |
+|---|---|---|---|
+| `log.level` | `-log-level` | `IDPIFY_LOG_LEVEL` | `debug`, `info` (default), `warn`, `error` |
+| `log.format` | `-log-format` | `IDPIFY_LOG_FORMAT` | `text` (default), `json` (one object per line, with `time`, `level` and `msg`) |
+| `log.requests` | | | `true` (default): one `http` line per request with `method`, `path`, `status`, `dur`, and `client_id` when the request named a client; `false`: none. Static assets get no line, and the query string is never logged. |
+
+A flag wins over its variable, and both win over the file, so a container or a CI job can turn on debug output without changing the configuration. A value not in the list stops startup, naming the setting, flag or variable.
+
+- **Request IDs:** every answer carries `X-Request-Id`, and every log line written while handling the request has it as `request_id`; the error page shows it too. A request that sends its own `X-Request-Id` (1 to 64 letters, digits, `.`, `_` or `-`) keeps it, so a test can find its requests in IdPify's log; any other value is replaced.
+- **Refusals at `debug`:** each refused request gets a `refused` line with the `status`, the `error` and `error_description` the app was told (or the message of the page shown), and the `client_id` when the request named one. This is the first place to look when an app fails against IdPify: the description names the check that failed. Errors on pages (an unknown client, a wrong password) and SAML error responses are included.
+- **What is never logged:** client secrets, passwords, authorization codes, tokens, client assertions and query strings, at any level.
 
 ## Configuration in an environment variable
 

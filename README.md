@@ -165,6 +165,8 @@ Command-line flags:
 | Flag | Purpose |
 |---|---|
 | `-config <path>` | Path to the JSON config file (default `config.json`). Not together with [`IDPIFY_CONFIG`](docs/configuration.md#configuration-in-an-environment-variable). |
+| `-log-level <level>` | `debug`, `info`, `warn` or `error`; overrides `IDPIFY_LOG_LEVEL` and [`log.level`](docs/configuration.md#logging). |
+| `-log-format <format>` | `text` or `json`; overrides `IDPIFY_LOG_FORMAT` and `log.format`. |
 | `-version` | Print the version and exit. |
 
 Stop the server with Ctrl+C or `SIGTERM`; it shuts down gracefully. `GET /healthz` answers `ok` for readiness checks.

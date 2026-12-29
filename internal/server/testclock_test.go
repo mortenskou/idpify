@@ -296,9 +296,9 @@ func TestNoWallClock(t *testing.T) {
 		"seed.go: u.TOTPEnrolledAt = time.Now().UTC()": true,
 		"server.go: rotated := time.Now()":             true,
 		// Request durations and the UI's "ago" are about the machine's time.
-		"server.go: start := time.Now()": true,
-		`server.go: s.log.Info("http", "method", r.Method, "path", r.URL.Path, "status", sw.status, "dur", time.Since(start).Round(time.Millisecond))`: true,
-		"server.go: d := time.Since(t).Round(time.Second)": true,
+		"server.go: start := time.Now()":                                            true,
+		`server.go: s.logRequest(r, sw, time.Since(start).Round(time.Millisecond))`: true,
+		"server.go: d := time.Since(t).Round(time.Second)":                          true,
 		// The base clock, and the default of a cache made outside New.
 		"testclock.go: return time.Now()": true,
 		"server.go: return time.Now()":    true,

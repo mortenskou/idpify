@@ -147,7 +147,7 @@ func (s *Server) outageWrap(role string, h http.HandlerFunc) http.HandlerFunc {
 			h(w, r)
 			return
 		}
-		s.log.Warn("outage", "id", o.ID, "role", role, "mode", o.Mode, "client", o.ClientID, "path", r.URL.Path)
+		s.log.WarnContext(r.Context(), "outage", "id", o.ID, "role", role, "mode", o.Mode, "client", o.ClientID, "path", r.URL.Path)
 		switch o.Mode {
 		case config.OutageDelay:
 			t := time.NewTimer(time.Duration(o.DelayMS) * time.Millisecond)

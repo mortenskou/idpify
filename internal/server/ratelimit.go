@@ -150,7 +150,7 @@ func (s *Server) rateLimit(w http.ResponseWriter, r *http.Request, role string) 
 	wait := max(1, int((res.reset.Sub(now)+time.Second-1)/time.Second))
 	w.Header().Set("Retry-After", strconv.Itoa(wait))
 	desc := fmt.Sprintf("rate limit of %d requests per %s reached; retry after %d seconds", res.limit, shortDuration(res.window), wait)
-	s.log.Warn("rate limited", "role", role, "path", r.URL.Path, "limit", res.limit, "window", res.window.String())
+	s.log.WarnContext(r.Context(), "rate limited", "role", role, "path", r.URL.Path, "limit", res.limit, "window", res.window.String())
 	if f := s.prof.rateLimitBody; f != nil {
 		f(w, desc)
 		return true

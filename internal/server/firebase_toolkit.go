@@ -67,7 +67,7 @@ func (s *Server) toolkitCORS(h http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if !clientAllowsOrigin(c, origin) {
-			s.log.Info("cors origin not allowed", "origin", origin, "path", r.URL.Path, "client", c.ID,
+			s.log.InfoContext(r.Context(), "cors origin not allowed", "origin", origin, "path", r.URL.Path, "client", c.ID,
 				"hint", "add it to the toolkit client's redirect URIs or allowed_origins")
 			writeToolkitError(w, &toolkitErr{status: http.StatusForbidden, msg: fmt.Sprintf(
 				"PERMISSION_DENIED : origin %s is not allowed for toolkit client %s; register a redirect URI on that origin or add it to the client's allowed_origins", origin, c.ID)})
@@ -438,7 +438,7 @@ func (s *Server) handleToolkitFinalize(w http.ResponseWriter, r *http.Request) {
 		writeToolkitError(w, toolkitFail("INVALID_CODE", ""))
 		return
 	} else if err != nil {
-		s.log.Error("recording the used TOTP step failed", "err", err)
+		s.log.ErrorContext(r.Context(), "recording the used TOTP step failed", "err", err)
 		writeToolkitError(w, &toolkitErr{status: http.StatusInternalServerError, msg: "INTERNAL_ERROR : the sign-in could not be saved; try again"})
 		return
 	}

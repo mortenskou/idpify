@@ -58,7 +58,7 @@ func (s *Server) handleToolkitSignUp(w http.ResponseWriter, r *http.Request) {
 		writeToolkitError(w, toolkitFail("EMAIL_EXISTS", ""))
 		return
 	case err != nil:
-		s.log.Error("firebase sign-up: saving the user failed", "err", err)
+		s.log.ErrorContext(r.Context(), "firebase sign-up: saving the user failed", "err", err)
 		writeToolkitError(w, &toolkitErr{status: http.StatusInternalServerError, msg: "INTERNAL_ERROR"})
 		return
 	}

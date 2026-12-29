@@ -63,7 +63,7 @@ func (s *Server) handleTestClockAdvance(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if s.clockOffset.CompareAndSwap(old, int64(next)) {
-			s.log.Info("test API moved the clock", "advance", d.String(), "offset", next.String())
+			s.log.InfoContext(r.Context(), "test API moved the clock", "advance", d.String(), "offset", next.String())
 			break
 		}
 	}

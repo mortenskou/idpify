@@ -219,11 +219,11 @@ func (s *Server) handleLoginPassword(w http.ResponseWriter, r *http.Request) {
 			if t := s.lockedPageText(locked); t != "" {
 				msg = t
 			}
-			s.log.Info("login refused: account locked", "username", username)
+			s.log.InfoContext(r.Context(), "login refused: account locked", "username", username)
 		case ok && u.Disabled:
 			msg = "This account is disabled."
 		}
-		s.log.Info("login failed", "username", username)
+		s.log.InfoContext(r.Context(), "login failed", "username", username)
 		s.render(w, http.StatusUnauthorized, "login", page{Title: "Sign in", Error: msg,
 			D: loginData{FlowID: f.ID, AppName: f.AppName, Username: username}})
 		return
@@ -241,7 +241,7 @@ func (s *Server) handleLoginPassword(w http.ResponseWriter, r *http.Request) {
 		x.AMR = withMFA(append(x.AMR, "pwd"))
 	})
 	if other {
-		s.log.Info("login refused: attempt belongs to another account", "username", username)
+		s.log.InfoContext(r.Context(), "login refused: attempt belongs to another account", "username", username)
 		s.render(w, http.StatusUnauthorized, "login", page{Title: "Sign in", Error: "This sign-in attempt belongs to another account. Cancel it and start again.",
 			D: loginData{FlowID: f.ID, AppName: f.AppName, Username: username}})
 		return
@@ -341,7 +341,7 @@ func (s *Server) complete(w http.ResponseWriter, r *http.Request, f *Flow, u *st
 	}
 	s.flows.del(f.ID)
 	s.setCookie(w, flowCookie, "", -1)
-	s.log.Info("login complete", "user", u.Username, "amr", sess.AMR)
+	s.log.InfoContext(r.Context(), "login complete", "user", u.Username, "amr", sess.AMR)
 	return f.ReturnTo
 }
 
@@ -424,7 +424,7 @@ func (s *Server) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 		s.renderMFA(w, http.StatusUnauthorized, f, u, "That code is not valid. Codes can only be used once.")
 		return
 	} else if err != nil {
-		s.log.Error("recording the used TOTP step failed", "err", err)
+		s.log.ErrorContext(r.Context(), "recording the used TOTP step failed", "err", err)
 		s.renderError(w, r, http.StatusInternalServerError, "Could not sign in", "The sign-in could not be saved. Try again.")
 		return
 	}
@@ -480,7 +480,7 @@ func (s *Server) handleLoginPasskeyFinish(w http.ResponseWriter, r *http.Request
 
 	u, pk, err := s.verifyAssertion(chal, &req.Credential)
 	if err != nil {
-		s.log.Info("passkey login failed", "err", err)
+		s.log.InfoContext(r.Context(), "passkey login failed", "err", err)
 		writeJSON(w, 401, map[string]string{"error": err.Error()})
 		return
 	}

@@ -191,10 +191,10 @@ func (s *Server) handleTestClientChange(w http.ResponseWriter, r *http.Request) 
 	case errors.Is(err, store.ErrNotFound):
 		testAPIError(w, http.StatusNotFound, "no such client")
 	case err != nil:
-		s.log.Error("test API client change", "client", id, "err", err)
+		s.log.ErrorContext(r.Context(), "test API client change", "client", id, "err", err)
 		testAPIError(w, http.StatusInternalServerError, "saving the client failed: "+err.Error())
 	default:
-		s.log.Info("test API changed client", "client", id)
+		s.log.InfoContext(r.Context(), "test API changed client", "client", id)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -255,7 +255,7 @@ func (s *Server) handleTestLockoutPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.lockout.set(&lo)
-	s.log.Info("test API set lockout", "attempts", lo.Attempts, "duration", lo.Duration.String(), "max_duration", lo.MaxDuration.String())
+	s.log.InfoContext(r.Context(), "test API set lockout", "attempts", lo.Attempts, "duration", lo.Duration.String(), "max_duration", lo.MaxDuration.String())
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -263,7 +263,7 @@ func (s *Server) handleTestLockoutPut(w http.ResponseWriter, r *http.Request) {
 // and lock cleared.
 func (s *Server) handleTestLockoutDelete(w http.ResponseWriter, r *http.Request) {
 	s.lockout.set(nil)
-	s.log.Info("test API turned lockout off")
+	s.log.InfoContext(r.Context(), "test API turned lockout off")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -301,7 +301,7 @@ func (s *Server) handleTestUserLock(w http.ResponseWriter, r *http.Request) {
 		e.failures = lo.Attempts
 		e.lockouts++
 		e.until = now.Add(lockoutLength(lo, e.lockouts))
-		s.log.Warn("account locked", "user", u.Username, "by", "test API", "until", e.until.UTC().Format(time.RFC3339))
+		s.log.WarnContext(r.Context(), "account locked", "user", u.Username, "by", "test API", "until", e.until.UTC().Format(time.RFC3339))
 	}
 	until := e.until
 	l.mu.Unlock()

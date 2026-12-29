@@ -66,7 +66,7 @@ func CheckClientChoices(entry, mfa, fault string) error {
 // checkChoices refuses a choice field with a value it does not accept, so
 // a misspelling cannot silently become the default.
 func (c *Config) checkChoices() error {
-	errs := []error{userMFA.check("admin", c.Admin.MFA)}
+	errs := []error{c.checkLog(), userMFA.check("admin", c.Admin.MFA)}
 	for _, u := range c.Users {
 		errs = append(errs, userMFA.check(fmt.Sprintf("user %q", u.Username), u.MFA))
 	}

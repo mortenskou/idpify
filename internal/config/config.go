@@ -170,6 +170,16 @@ type Config struct {
 		RequestLifetime Duration `json:"request_lifetime"`
 	} `json:"ciba"`
 
+	// Log sets the log's level and format (read by main, where the flags
+	// -log-level and -log-format and the variables IDPIFY_LOG_LEVEL and
+	// IDPIFY_LOG_FORMAT override them) and whether each request gets a
+	// line (Requests, nil meaning true; LogRequests).
+	Log struct {
+		Level    string `json:"level"`
+		Format   string `json:"format"`
+		Requests *bool  `json:"requests"`
+	} `json:"log"`
+
 	Sessions struct {
 		// Persist keeps sessions and refresh tokens in data_dir/sessions.json
 		// so they survive a restart. Needs a data directory.
@@ -1411,3 +1421,7 @@ func (c *Config) checkSoftwareStatements() error {
 	}
 	return nil
 }
+
+// LogRequests reports whether each request gets a log line (log.requests,
+// true when absent).
+func (c *Config) LogRequests() bool { return c.Log.Requests == nil || *c.Log.Requests }

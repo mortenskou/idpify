@@ -378,6 +378,6 @@ func (s *Server) storeError(w http.ResponseWriter, r *http.Request, err error, n
 		s.renderError(w, r, http.StatusNotFound, "Not found", notFound)
 		return
 	}
-	s.log.Error("store change failed", "path", r.URL.Path, "err", err)
+	s.log.ErrorContext(r.Context(), "store change failed", "path", r.URL.Path, "err", err)
 	s.renderError(w, r, http.StatusInternalServerError, "Could not save", err.Error())
 }
