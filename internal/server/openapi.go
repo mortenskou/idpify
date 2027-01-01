@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"sync"
 
 	"github.com/mortenskou/idpify/docs"
 )
@@ -21,9 +22,13 @@ func openAPIDocument(issuer string) ([]byte, error) {
 // handleTestOpenAPI is GET /test/openapi.json, served without the key: the
 // description holds no secret, and tools load it by URL. It reads nothing
 // from the request.
+//
+// The description (94 KB) is built on the first request, not with the
+// server: most servers, the tests' among them, never serve it.
 func (s *Server) handleTestOpenAPI() http.HandlerFunc {
-	b, err := openAPIDocument(s.cfg.Issuer)
+	build := sync.OnceValues(func() ([]byte, error) { return openAPIDocument(s.cfg.Issuer) })
 	return func(w http.ResponseWriter, r *http.Request) {
+		b, err := build()
 		if err != nil {
 			s.log.ErrorContext(r.Context(), "the test API's OpenAPI description does not parse", "err", err)
 			http.Error(w, "the OpenAPI description is broken; see the log", http.StatusInternalServerError)
