@@ -1775,3 +1775,19 @@ The discovery document at the IdP's own paths SHALL say `claims_parameter_suppor
 - **GIVEN** the Entra profile
 - **WHEN** a client reads the tenant's discovery document and alice authorizes web at the tenant's authorization path with `claims` `{"id_token":{"email":null}}` and scope `openid`
 - **THEN** discovery's `claims_parameter_supported` is `false` and the ID token has no `email`
+
+### Requirement: A claims value is one JSON object
+
+A `claims` value that has anything but white space after its JSON object SHALL be refused with `invalid_request`, at the authorization endpoint, in pushed requests and in request objects, before the user is asked anything. A claim the user unchecked on the consent page MUST NOT be issued, whatever the form of the value.
+
+#### Scenario: Claims with text after the object refused
+
+- **GIVEN** a client that asks for consent
+- **WHEN** alice's authorization requests carry `claims` `{"id_token":{"email":null}}}`, `{"id_token":{"email":null}}]` and `{"id_token":{"email":null}} {}`
+- **THEN** each is redirected with `error=invalid_request` and no consent page is shown
+
+#### Scenario: Claims with trailing white space accepted
+
+- **GIVEN** a client that asks for consent
+- **WHEN** alice's authorization request carries `claims` `{"id_token":{"email":null}} ` (a trailing space)
+- **THEN** the consent page is shown and lists the email claim
