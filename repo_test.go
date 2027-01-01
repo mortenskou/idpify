@@ -514,3 +514,35 @@ func TestMakefileVersionFromGit(t *testing.T) {
 		t.Errorf("uncommitted change: version %q, want -dirty", got)
 	}
 }
+
+// goDirective returns the version of the go directive in a go.mod text.
+func goDirective(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[0] == "go" {
+			return f[1]
+		}
+	}
+	return ""
+}
+
+// Spec: release / The required Go version has the standard library's fixes
+func TestGoVersionPinned(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile("go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := goDirective(string(b))
+	// A patch version (1.27.5, not 1.27), so an older toolchain fetches the
+	// release with the fixes before it builds.
+	if !regexp.MustCompile(`^1\.\d+\.\d+$`).MatchString(v) {
+		t.Fatalf("go.mod's go directive is %q: name the patch release with the standard library's latest security fixes, as 1.27.5", v)
+	}
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "**Go " + v + " or newer**"; !strings.Contains(string(readme), want) {
+		t.Errorf("README.md does not say %s, the version go.mod requires", want)
+	}
+}

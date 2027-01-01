@@ -50,7 +50,7 @@ Don't use it in production, for load tests (clear errors matter more to it than 
 
 ### Requirements
 
-- **Go 1.27 or newer** to build from source. Nothing else: no database, no Node, no C compiler.
+- **Go 1.27.5 or newer** to build from source. Nothing else: no database, no Node, no C compiler.
 - Or **Docker**, if you'd rather not install Go.
 - A modern browser for the web UI. Passkeys need a secure context: `http://localhost` or https.
 

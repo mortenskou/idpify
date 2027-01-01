@@ -34,7 +34,7 @@ sh tools/examples.sh                  # runs the usage examples (skips those who
 make check                            # gofmt, vet, the race tests, tools/release, spectrace --main and openspec in one go; see Makefile
 ```
 
-Go 1.27+ is required (the `go` directive in `go.mod`). The module path is `github.com/mortenskou/idpify`; internal imports use it.
+Go 1.27.5 or newer is required (the `go` directive in `go.mod`, a patch release with the standard library's latest security fixes; `TestGoVersionPinned` checks it and the README). The module path is `github.com/mortenskou/idpify`; internal imports use it.
 
 Some repository rules are tests in the root package (`repo_test.go`): `go.mod` requires no module, no file imports the old `idpify/...` path, `LICENSE`, `SECURITY.md` and the README's "not for production" warning (directly under the title) are present, and every relative link and `#anchor` in the README, `docs/`, the examples' READMEs and `SECURITY.md` resolves (GitHub's anchor rules). When a section moves, update the links to it. A binary built without `-X main.version` reports the version Go recorded (`go install ...@vX.Y.Z`), else `dev`.
 
