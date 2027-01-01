@@ -605,3 +605,26 @@ At `/logout`, a request that is neither a POST with the session's CSRF token nor
 - **GIVEN** Entra tenant ID `T` and a signed-in browser
 - **WHEN** it requests `GET /T/oauth2/v2.0/logout`
 - **THEN** the browser is signed out at once
+
+### Requirement: A password change ends the user's other sessions
+A user changing their password on the account page MUST end every other session of that user, keeping the one that made the change. An administrator setting a user's password (admin form, `PATCH /test/users/{username}`) MUST end every session of that user but the administrator's own, and a start that changes a password through the configuration MUST remove the user's saved sessions. Ended sessions' apps SHALL be told as at sign-out, except at a start.
+
+#### Scenario: The user changes the password
+- **GIVEN** two browsers signed in as `alice` and one as `bob`
+- **WHEN** one of `alice`'s browsers changes her password on the account page
+- **THEN** that browser stays signed in, her other browser is signed out, and `bob` stays signed in
+
+#### Scenario: An administrator sets the password
+- **GIVEN** a browser signed in as `alice`
+- **WHEN** an administrator sets her password on the admin form
+- **THEN** her browser is signed out and the administrator stays signed in, and a later save without a password ends nothing
+
+#### Scenario: The test API sets the password
+- **GIVEN** a browser signed in as `alice`
+- **WHEN** the test API sets her password
+- **THEN** her browser is signed out
+
+#### Scenario: The configuration changes the password
+- **GIVEN** persisted sessions of `alice` and `bob` and `seed_mode` `overwrite`
+- **WHEN** the server starts with a new password for `alice` in the configuration
+- **THEN** `alice` has no session and `bob` keeps his

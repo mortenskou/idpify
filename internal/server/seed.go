@@ -152,12 +152,23 @@ func (s *Server) seedUser(st *store.Store, us config.UserSeed, overwrite bool) e
 // applySeedChanges does, after the sessions file is loaded, what the admin
 // form does for the same change to a user, for the changes this start's
 // seeding made: a password set by the configuration is an administrator
-// setting it (revokeOnPasswordChange). Disabled and missing users are
+// setting it (revokeOnPasswordChange, and the user's sessions end). Disabled and missing users are
 // handled by loadSessions. Nothing is sent: no back-channel or SOAP logout
 // (the apps may not be running yet) and no provisioning.
 func (s *Server) applySeedChanges() {
 	for _, id := range s.seedPasswordChanged {
 		s.revokeOnPasswordChange(id, false)
+		// The user's sessions end, as after an administrator's change,
+		// without telling anyone.
+		var ids []string
+		s.sessions.each(func(k string, x *Session) {
+			if x.UserID == id {
+				ids = append(ids, k)
+			}
+		})
+		for _, k := range ids {
+			s.sessions.del(k)
+		}
 	}
 	s.seedPasswordChanged = nil
 }
