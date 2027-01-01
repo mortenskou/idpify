@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -358,3 +359,7 @@ func TestBuildReproducible(t *testing.T) {
 		t.Fatalf("checksums differ:\n%s\n%s", sa, sb)
 	}
 }
+
+// hostTarget is the platform the tests run on, the one build target whose
+// binary they can run.
+func hostTarget() target { return target{runtime.GOOS, runtime.GOARCH} }

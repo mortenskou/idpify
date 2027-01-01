@@ -23,7 +23,6 @@ const (
 	devicePending  = pollPending
 	deviceApproved = pollApproved
 	deviceDenied   = pollDenied
-	deviceRedeemed = pollRedeemed
 )
 
 // deviceGrantType is the grant_type a device polls with.

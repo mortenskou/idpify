@@ -46,7 +46,6 @@ const (
 	StatusRequester = "urn:oasis:names:tc:SAML:2.0:status:Requester"
 	StatusResponder = "urn:oasis:names:tc:SAML:2.0:status:Responder"
 	StatusNoPassive = "urn:oasis:names:tc:SAML:2.0:status:NoPassive"
-	StatusAuthnFail = "urn:oasis:names:tc:SAML:2.0:status:AuthnFailed"
 )
 
 // NewID returns an XML ID (must not start with a digit).

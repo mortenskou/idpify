@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mortenskou/idpify/internal/config"
+	"github.com/mortenskou/idpify/internal/jose"
 )
 
 // Google compatibility (openspec change emulate-google). As in the spec,
@@ -114,7 +115,7 @@ func TestGoogleIssuer(t *testing.T) {
 
 	// Spec: emulation-profiles / ID token hint with another issuer
 	now := time.Now()
-	hint, err := e.srv.keys().set.Sign(map[string]any{"iss": e.ts.URL, "sub": "alice", "aud": "web",
+	hint, err := e.srv.keys().set.SignAlg(jose.RS256, map[string]any{"iss": e.ts.URL, "sub": "alice", "aud": "web",
 		"iat": now.Unix(), "exp": now.Add(time.Hour).Unix()}, "JWT")
 	if err != nil {
 		t.Fatal(err)

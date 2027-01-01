@@ -249,8 +249,8 @@ func TestKeySetSignByAlg(t *testing.T) {
 		}
 	}
 	// Sign without an algorithm is RS256, as always.
-	if tok, _ := ks.Sign(map[string]any{}, "JWT"); headerOf(t, tok)["alg"] != RS256 {
-		t.Error("Sign is not RS256")
+	if tok, _ := ks.Current.Sign(map[string]any{}, "JWT"); headerOf(t, tok)["alg"] != RS256 {
+		t.Error("the current key does not sign RS256")
 	}
 	if _, err := (KeySet{Current: ks.Current}).SignAlg(ES256, map[string]any{}, "JWT"); err == nil {
 		t.Error("signed ES256 without an ES256 key")

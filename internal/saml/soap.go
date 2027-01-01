@@ -141,9 +141,6 @@ func duplicateID(root *xnode) string {
 	return dup
 }
 
-// BodyElement returns the namespace and local name of the Body's element.
-func (m *SOAPMessage) BodyElement() (ns, local string) { return m.body.uri(), m.body.local }
-
 // Fault returns a SOAP Fault's code (without prefix) and message, or empty
 // strings when the Body holds no Fault.
 func (m *SOAPMessage) Fault() (code, msg string) {

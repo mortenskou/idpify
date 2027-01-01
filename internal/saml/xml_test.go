@@ -23,18 +23,8 @@ func TestNodeBuilder(t *testing.T) {
 	if len(n.Children) != 2 {
 		t.Fatalf("nil children must be skipped: %d", len(n.Children))
 	}
-	if n.Find("saml:Issuer") != issuer || n.Find("samlp:Status") != status {
-		t.Fatal("Find did not return the child")
-	}
-	if n.Find("saml:Assertion") != nil || n.Find("Issuer") != nil {
-		t.Fatal("Find returned a node for an absent name")
-	}
-	// Find looks at direct children only and returns the first match.
-	status.Add(El("saml:Issuer").T("nested"))
-	first := El("samlp:Extensions")
-	n.Add(first, El("samlp:Extensions"))
-	if n.Find("saml:Issuer") != issuer || n.Find("samlp:Extensions") != first {
-		t.Fatal("Find is not first-direct-child")
+	if n.Children[0] != issuer || n.Children[1] != status {
+		t.Fatal("Add did not keep the children in order")
 	}
 	if issuer.T("other") != issuer || issuer.Text != "other" {
 		t.Fatal("T must set the text and return its receiver")

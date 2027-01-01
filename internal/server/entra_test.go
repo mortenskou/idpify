@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mortenskou/idpify/internal/config"
+	"github.com/mortenskou/idpify/internal/jose"
 )
 
 // Entra ID compatibility (openspec change entra-compatibility).
@@ -106,7 +107,7 @@ func TestEntraIssuer(t *testing.T) {
 
 	// Spec: emulation-profiles / Token with the plain issuer refused (Entra)
 	now := time.Now()
-	plain, err := e.srv.keys().set.Sign(map[string]any{"iss": e.ts.URL, "sub": e.user("alice").ID, "aud": "web", "client_id": "web",
+	plain, err := e.srv.keys().set.SignAlg(jose.RS256, map[string]any{"iss": e.ts.URL, "sub": e.user("alice").ID, "aud": "web", "client_id": "web",
 		"iat": now.Unix(), "nbf": now.Unix(), "exp": now.Add(time.Hour).Unix(), "scope": "openid"}, "at+jwt")
 	if err != nil {
 		t.Fatal(err)

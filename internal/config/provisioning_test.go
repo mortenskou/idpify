@@ -87,7 +87,7 @@ func TestProvisioningCycleInterval(t *testing.T) {
 			t.Errorf("%s: %v", v, err)
 			continue
 		}
-		if got := c.Provisioning[0].CycleEvery(); got != want {
+		if got := CycleDuration(c.Provisioning[0].CycleInterval); got != want {
 			t.Errorf("%s: CycleEvery %v, want %v", v, got, want)
 		}
 	}

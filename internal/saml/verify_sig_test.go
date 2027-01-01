@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/xml"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -334,7 +335,7 @@ func TestSignRequiresID(t *testing.T) {
 	if err := Sign(n, brokenRSAKey(t), r.der); err == nil {
 		t.Fatal("signing with an unusable key succeeded")
 	}
-	if n.Find("ds:Signature") != nil {
+	if slices.ContainsFunc(n.Children, func(c *Node) bool { return c.Name == "ds:Signature" }) {
 		t.Fatal("a failed Sign inserted a signature")
 	}
 }

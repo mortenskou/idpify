@@ -49,7 +49,7 @@ func TestSOAPEnvelopeAroundSignedRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ns, local := m.BodyElement(); ns != NSProtocol || local != "LogoutRequest" {
+	if ns, local := m.body.uri(), m.body.local; ns != NSProtocol || local != "LogoutRequest" {
 		t.Fatalf("body element {%s}%s", ns, local)
 	}
 	if err := m.VerifySignature(rsaID(t, 0).cert); err != nil {
@@ -96,7 +96,7 @@ func TestSOAPFault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ns, local := m.BodyElement(); ns != NSSOAP11 || local != "Fault" {
+	if ns, local := m.body.uri(), m.body.local; ns != NSSOAP11 || local != "Fault" {
 		t.Fatalf("body {%s}%s", ns, local)
 	}
 	if code, msg := m.Fault(); code != "Client" || msg != "Send <one> LogoutRequest & retry" {
@@ -151,7 +151,7 @@ func TestParseSOAPErrors(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", h, err)
 		}
-		if _, local := m.BodyElement(); local != "LogoutRequest" {
+		if local := m.body.local; local != "LogoutRequest" {
 			t.Fatalf("%s: body %s", h, local)
 		}
 	}

@@ -52,7 +52,6 @@ const (
 	cibaPending  = pollPending
 	cibaApproved = pollApproved
 	cibaDenied   = pollDenied
-	cibaRedeemed = pollRedeemed
 )
 
 // cibaRequest is a backchannel authentication request, stored under its

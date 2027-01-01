@@ -70,11 +70,6 @@ func (ks KeySet) Signers() []*Signer {
 	}
 }
 
-// Sign signs with the current RS256 key.
-func (ks KeySet) Sign(claims map[string]any, typ string) (string, error) {
-	return ks.Current.Sign(claims, typ)
-}
-
 // SignAlg signs with the current key of alg.
 func (ks KeySet) SignAlg(alg string, claims map[string]any, typ string) (string, error) {
 	p, ok := ks.Pair(alg)
@@ -82,12 +77,6 @@ func (ks KeySet) SignAlg(alg string, claims map[string]any, typ string) (string,
 		return "", fmt.Errorf("jwt: no %s signing key", alg)
 	}
 	return p.Current.Sign(claims, typ)
-}
-
-// SignWithKID signs with the current RS256 key but puts kid in the header;
-// for the unknown_kid fault.
-func (ks KeySet) SignWithKID(claims map[string]any, typ, kid string) (string, error) {
-	return ks.SignAlgWithKID(RS256, claims, typ, kid)
 }
 
 // SignAlgWithKID signs with the current key of alg but puts kid in the

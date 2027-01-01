@@ -472,7 +472,7 @@ func TestJWK(t *testing.T) {
 	}
 
 	// The key set serialises to a standard JWKS document with one key.
-	b, err := json.Marshal(s.JWKS())
+	b, err := json.Marshal(KeySet{Current: s}.JWKS())
 	if err != nil {
 		t.Fatal(err)
 	}
