@@ -58,7 +58,7 @@ Everything is in one JSON file (or in [one environment variable](#configuration-
 | `saml.publish_encryption_key` | Add the IdP certificate to the SAML metadata as an encryption key, so service providers can [encrypt NameIDs](saml.md#encrypted-nameids-and-attributes) in their logout requests to it. Off by default. |
 | `seed_mode` | `create` (default): `users`, `clients` and `service_providers` are created only when missing, so edits made in the UI survive restarts. `overwrite`: on every start they are set to exactly what this file says (a key left out gets its default); a user keeps its ID and passkeys. Entries that are not in the file are left alone. `overwrite` resets passwords, TOTP secrets and client secrets on every start, so use it for test environments. |
 | `trust_proxy` | Set to `true` when the server runs behind a reverse proxy. The address shown for a session is then the last entry of `X-Forwarded-For`, which is the one the nearest proxy added. Off by default, where the header is ignored and the address of the connection is shown. With more than one proxy in a row, the inner proxy's address is shown. |
-| `admin` | The bootstrap admin: `username` and `password` (both required), `email`, `name`, `mfa` (`"required"` forces a second factor), and `id` (a fixed user ID, see `users[]`). It is re-applied on every start, its password always comes from this file, and it can't be deleted from the UI. |
+| `admin` | The bootstrap admin: `username` and `password` (both required; `password_hash`, a stored hash as an [export with credentials](#exporting-the-configuration) writes it, may replace `password`), `email`, `name`, `mfa` (`"required"` forces a second factor), and `id` (a fixed user ID, see `users[]`). It is re-applied on every start, its password always comes from this file, and it can't be deleted from the UI. |
 | `webauthn.rp_id`, `rp_name`, `origins` | Passkey settings. They default to the issuer's host, `IdPify`, and the issuer's origin. |
 | `tokens.access_token_ttl`, `id_token_ttl`, `refresh_token_ttl`, `session_ttl` | Go durations such as `"1h"` or `"15m"`, greater than zero. Leave one out to get its default: 1h, 1h, 24h, 8h (`refresh_token_ttl` is 90 days under the [Entra profile](profiles.md#replacing-entra-id)). |
 | `tls.cert`, `tls.key` | Certificate and key files to serve https. |
@@ -97,6 +97,8 @@ Everything is in one JSON file (or in [one environment variable](#configuration-
 | `mfa` | `required` forces a second factor for this user; `optional` (or empty) does not. |
 | `totp_secret` | Pre-enroll TOTP with a fixed base32 seed. |
 | `ciba_user_code` | The user's [CIBA user code](oidc.md#ciba), which clients with `backchannel_user_code_parameter` must send. At least 4 characters; stored hashed. |
+| `password_hash`, `ciba_user_code_hash` | Stored hashes instead of `password` and `ciba_user_code`, as an [export with credentials](#exporting-the-configuration) writes them (`pbkdf2-sha256$<iterations>$<salt>$<key>`). Giving both forms of one, or a hash in another form, stops startup naming the user. |
+| `passkeys` | Stored passkeys, as an export with credentials writes them: a list of `{"id", "name", "public_key", "alg", "sign_count", "aaguid", "user_verified", "backup_eligible", "created_at"}`, the public key as base64 DER (PKIX) and `alg` -7 (ES256), -257 (RS256) or -8 (EdDSA). A passkey works only for the same relying party (the issuer's host). Without `passkeys` a user's registered passkeys are kept. |
 
 ## Clients
 
@@ -214,6 +216,15 @@ IdPify takes its configuration from exactly one source:
 The "idpify listening" line names the source (`config=IDPIFY_CONFIG` or `config=<path>`). Neither the log nor an error message quotes the configuration.
 
 Keep the secrets in their own variables and refer to them with `${NAME}`: CI systems mask secret variables in their logs, and the variable's value is visible to anyone who can inspect the container or process (`docker inspect`), as a mounted file is to anyone who can read it. Linux limits one environment variable to 128 KiB; a larger configuration needs a file.
+
+## Exporting the configuration
+
+The admin UI's **Export** page downloads the running server as a `config.json`: every setting as loaded, the admin block, and the users, OIDC clients, SAML providers and provisioning targets as they are now, with the changes made in the admin UI and through the test API. The [test API](test-api.md) answers the same file at `GET /test/config`. A server started from it begins where this one is.
+
+- **Without credentials** (the default), every secret is a `${NAME}` variable for you to set: `IDP_ADMIN_PASSWORD`, `IDP_TEST_API_KEY`, `IDP_REGISTRATION_TOKEN`, `IDP_FIREBASE_API_KEY`, and per entry `IDP_USER_<USERNAME>_PASSWORD`, `IDP_USER_<USERNAME>_CIBA_CODE`, `IDP_CLIENT_<CLIENT_ID>_SECRET` and `IDP_SCIM_<TARGET_ID>_TOKEN` (upper case, other characters as `_`). The Export page lists the ones the file uses. Passkeys and TOTP seeds are left out, so those users enrol again.
+- **With credentials** (the page's checkbox, or `?credentials=true`), the file holds the stored password hashes (`password_hash`), TOTP seeds, passkeys (`passkeys`), client secrets, SCIM tokens and the test API key, so every password, TOTP code and passkey works on the new server (passkeys only at the same issuer host). Keep such a file as secret as the passwords themselves.
+- Settings are written with their loaded values: a setting written as `${NAME}` in the original file (such as `issuer`) comes out as its value, except the secrets above. Text that looks like a variable is written as `$${`, so it loads unchanged. Values equal to their default are written out too.
+- Not exported, as they are state rather than configuration: consents, sessions, tokens, lockouts, outages and rate limits added while running, the admin's own passkeys and TOTP, a registered client's registration (it becomes a plain client), and the last-used TOTP step.
 
 ## Sessions across restarts
 

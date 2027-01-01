@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mortenskou/idpify/internal/jose"
+	"github.com/mortenskou/idpify/internal/store"
 )
 
 // Duration accepts Go duration strings like "8h" or "15m" in JSON.
@@ -353,6 +354,24 @@ type Admin struct {
 	Name     string `json:"name"`
 	// MFA "required" forces a second factor for the admin account.
 	MFA string `json:"mfa"`
+	// PasswordHash is a stored password hash (an export with credentials)
+	// instead of Password.
+	PasswordHash string `json:"password_hash"`
+}
+
+// PasskeySeed is a stored passkey in a user seed (an export with
+// credentials): the credential ID (base64url), its PKIX public key and
+// COSE algorithm, and what the store records with it.
+type PasskeySeed struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	PublicKey    []byte    `json:"public_key"`
+	Alg          int64     `json:"alg"`
+	SignCount    uint32    `json:"sign_count"`
+	AAGUID       string    `json:"aaguid"`
+	UserVerified bool      `json:"user_verified"`
+	Backup       bool      `json:"backup_eligible"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 // UserSeed creates a user on first start if the username does not exist.
@@ -375,6 +394,12 @@ type UserSeed struct {
 	// CIBAUserCode is the user's CIBA user code, which clients with
 	// backchannel_user_code_parameter must send; empty for none.
 	CIBAUserCode string `json:"ciba_user_code"`
+	// PasswordHash and CIBAUserCodeHash are stored hashes (an export with
+	// credentials) instead of Password and CIBAUserCode; Passkeys are
+	// stored passkeys.
+	PasswordHash     string        `json:"password_hash"`
+	CIBAUserCodeHash string        `json:"ciba_user_code_hash"`
+	Passkeys         []PasskeySeed `json:"passkeys"`
 }
 
 // ClientSeed creates an OIDC/OAuth client on first start.
@@ -757,7 +782,13 @@ func (c *Config) applyDefaults() error {
 	if c.DataDir == "" {
 		c.DataDir = "./data"
 	}
-	if c.Admin.Username == "" || c.Admin.Password == "" {
+	if c.Admin.Password != "" && c.Admin.PasswordHash != "" {
+		return errors.New("admin: password and password_hash are both set; keep one")
+	}
+	if c.Admin.PasswordHash != "" && !store.ValidHash(c.Admin.PasswordHash) {
+		return errors.New("admin: password_hash is not a stored password hash (pbkdf2-sha256$iterations$salt$key)")
+	}
+	if c.Admin.Username == "" || (c.Admin.Password == "" && c.Admin.PasswordHash == "") {
 		return errors.New("admin.username and admin.password are required")
 	}
 	if c.Admin.Name == "" {
@@ -966,6 +997,9 @@ func (c *Config) checkUnique() error {
 			return fmt.Errorf("duplicate user %q", u.Username)
 		}
 		if err := CheckCIBAUserCode(u.CIBAUserCode); err != nil {
+			return fmt.Errorf("user %q: %w", u.Username, err)
+		}
+		if err := u.checkCredentials(); err != nil {
 			return fmt.Errorf("user %q: %w", u.Username, err)
 		}
 		users[name] = true

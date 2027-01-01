@@ -1,0 +1,31 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <h1 class="ma-page-title">Export</h1>
+  <p class="ma-page-desc">Download this server as a <code>config.json</code>: every setting as loaded, and the users, OIDC clients, SAML providers and provisioning targets as they are now, with the changes made here and through the test API. A server started from the file begins where this one is.</p>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="app-stack">
+<div class="app-grid app-grid--form">
+<form method="get" class="ma-card" action="/admin/export/config.json">
+  <div class="ma-card-body app-stack">
+    <p>Without credentials, every secret is written as a <code>${NAME}</code> variable for you to set before the file is loaded, and passkeys and TOTP seeds are left out.</p>
+    {{template "check" dict "Name" "credentials" "Value" "1" "Label" "Include credentials" "Desc" "Write the stored password hashes, TOTP seeds, passkeys, client secrets, SCIM tokens and the test API key instead of variables, so every sign-in works on the new server. Keep such a file as secret as the passwords themselves."}}
+  </div>
+  <div class="ma-card-footer"><button class="ma-btn ma-btn--primary">{{icon "download" 18}}Download config.json</button></div>
+</form>
+</div>
+<div class="ma-card">
+  <div class="ma-card-header"><h2 class="ma-card-title">Variables</h2></div>
+  {{if .D.Vars}}
+  <div class="ma-table-scroll"><table class="ma-table">
+  <thead><tr><th scope="col">Variable</th><th scope="col">Stands for</th></tr></thead>
+  <tbody>
+  {{range .D.Vars}}<tr><td><span class="ma-cell-mono">{{.Name}}</span></td><td>{{.For}}</td></tr>{{end}}
+  </tbody></table></div>
+  {{else}}
+  <div class="ma-card-body"><p class="app-muted">The file without credentials needs no variables.</p></div>
+  {{end}}
+</div>
+</div>
+{{end}}

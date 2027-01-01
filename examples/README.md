@@ -14,6 +14,7 @@ Small, complete examples of running IdPify by hand and in pipelines. Each folder
 | [`run-compose-oauth2-proxy`](run-compose-oauth2-proxy/) | Docker Compose with oauth2-proxy in front of an app; one issuer name for the browser and the proxy | run |
 | [`run-https-self-signed`](run-https-self-signed/) | HTTPS with a generated certificate, and how clients trust it | run |
 | [`run-sessions-across-restarts`](run-sessions-across-restarts/) | `sessions.persist`: a session and a refresh token survive a restart | run |
+| [`export-config`](export-config/) | Export the running server as a `config.json` through the test API, plain and with credentials, and start IdPify again from it | run |
 | [`run-admin-ui-tour`](run-admin-ui-tour/) | A walk through the admin UI: users, MFA, clients, faults, sessions, keys | static |
 
 ## Pipelines

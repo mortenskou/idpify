@@ -22,6 +22,7 @@ func (s *Server) testAPIRoutes(mux *http.ServeMux) {
 	s.log.Warn("the test API is enabled: /test/ issues tokens for any user without a sign-in; use it only in test environments")
 	mux.HandleFunc("POST /test/reset", s.requireAPIKey(s.handleTestReset))
 	mux.HandleFunc("POST /test/token", s.requireAPIKey(s.handleTestToken))
+	mux.HandleFunc("GET /test/config", s.requireAPIKey(s.handleTestConfig))
 	mux.HandleFunc("GET /test/events", s.requireAPIKey(s.handleTestEvents))
 	mux.HandleFunc("GET /test/events/stream", s.requireAPIKey(s.handleTestEventStream))
 	mux.HandleFunc("POST /test/saml/response", s.requireAPIKey(s.handleTestSAMLResponse))
