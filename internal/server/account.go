@@ -186,9 +186,17 @@ func (s *Server) handleAccountPassword(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	cur, nw, confirm := r.PostFormValue("current"), r.PostFormValue("new"), r.PostFormValue("confirm")
-	if u.PasswordHash != "" && !store.CheckPassword(u.PasswordHash, cur) {
-		s.renderAccount(w, 400, sess, u, "", "Current password is incorrect.")
-		return
+	// The current password goes through the same check as every other
+	// password: it counts toward the lockout and is refused while locked.
+	if u.PasswordHash != "" {
+		if ok, locked := s.checkPassword(u, cur); !ok {
+			msg := "Current password is incorrect."
+			if t := s.lockedPageText(locked); locked > 0 && t != "" {
+				msg = t
+			}
+			s.renderAccount(w, 400, sess, u, "", msg)
+			return
+		}
 	}
 	if len(nw) < 8 {
 		s.renderAccount(w, 400, sess, u, "", "New password must be at least 8 characters.")

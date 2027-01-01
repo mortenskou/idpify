@@ -899,3 +899,16 @@ A sign-in attempt that needs a second factor MUST NOT go to enrollment while its
 - **GIVEN** `alice`, with a password and one passkey that does not verify the user, and an application whose MFA policy is `optional`
 - **WHEN** she signs in with that passkey
 - **THEN** the sign-in completes with `amr` `hwk` and no second step is asked
+
+### Requirement: The account page's current password is checked under the lockout
+When the configuration has `lockout`, the current password a user gives to change their password on the account page SHALL be counted like a password at the sign-in page: a wrong one counts toward the lockout, and while the account is locked the change MUST be refused, the correct current password included, and the password MUST stay as it was.
+
+#### Scenario: Account-page password change counts toward the lockout
+- **GIVEN** `lockout` with `attempts` 3 and `duration` "1m", and alice signed in
+- **WHEN** she submits the password change form with a wrong current password three times
+- **THEN** each answer is 400 with "Current password is incorrect.", and the sign-in page then refuses her correct password with the lockout text
+
+#### Scenario: Account-page password change refused while locked
+- **GIVEN** alice's account locked after three wrong current passwords on the account page
+- **WHEN** she submits the form with her correct current password and a new password
+- **THEN** the answer is 400 with "This account is locked after too many failed sign-ins. Try again in 60 seconds.", and her password is unchanged
