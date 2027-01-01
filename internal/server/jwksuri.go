@@ -120,11 +120,15 @@ func (s *Server) fetchJWKS(ctx context.Context, c *store.Client, url string) (jo
 	return jose.ParseClientKeys(body)
 }
 
-// refetchJWKS fetches the entry's set again (e.mu held) and records the result.
+// refetchJWKS fetches the entry's set again (e.mu held) and records the
+// result. A failure, or a set that is refused, leaves no usable keys until
+// a fetch succeeds: an app that stopped publishing a key, or whose URL
+// fails, does not keep the old set working.
 func (s *Server) refetchJWKS(ctx context.Context, c *store.Client, e *jwksEntry, now time.Time) {
 	ks, err := s.fetchJWKS(ctx, c, e.url)
 	e.fetched, e.err = now, err
 	if err != nil {
+		e.keys, e.ok = jose.ClientKeys{}, false
 		s.log.WarnContext(ctx, "client key set could not be fetched", "client", c.ID, "jwks_uri", e.url, "err", err)
 		return
 	}

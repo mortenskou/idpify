@@ -119,7 +119,7 @@ Apps that publish their keys, and rotate them by publishing a new set, can name 
 
 - **When:** IdPify fetches the set the first time it needs it (an assertion or a request object), not at startup.
 - **How:** a GET with a 5-second timeout that follows no redirects and reads at most 64 KiB. Only status 200 with a set that passes the rules for inline keys is used.
-- **Caching:** the set is kept for 5 minutes. A JWT signed with a key that isn't in it (an unknown `kid`, or no key that verifies) makes IdPify fetch again, at most once every 10 seconds per client, so an app's own key rotation works as with hosted providers. `/test/reset` forgets every fetched set.
+- **Caching:** the set is kept for 5 minutes; a later fetch that fails or gives a refused set (an empty one included) ends it, so a key the app stopped publishing does not keep working. A JWT signed with a key that isn't in it (an unknown `kid`, or no key that verifies) makes IdPify fetch again, at most once every 10 seconds per client, so an app's own key rotation works as with hosted providers. `/test/reset` forgets every fetched set.
 - **Failures:** the app gets `invalid_client` (or `invalid_request_object`) with one description whatever went wrong, so the endpoint can't be used to probe other hosts. The reason (status, connection error, a refused key) is in IdPify's log and on the client's admin page, with the time of the last fetch.
 
 **Making a key and an assertion.** With `openssl` and a few lines of Python (`cryptography` package):
