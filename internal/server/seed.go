@@ -27,9 +27,11 @@ func (s *Server) seed(st *store.Store) error {
 	existing, err := st.UserByUsername(a.Username)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		hash, err := store.HashPassword(a.Password)
-		if err != nil {
-			return err
+		hash := a.PasswordHash
+		if hash == "" {
+			if hash, err = store.HashPassword(a.Password); err != nil {
+				return err
+			}
 		}
 		if _, err := st.CreateUser(&store.User{
 			ID: a.ID, Username: a.Username, Email: a.Email, Name: a.Name, PasswordHash: hash,
@@ -50,7 +52,9 @@ func (s *Server) seed(st *store.Store) error {
 			if a.Name != "" {
 				u.Name = a.Name
 			}
-			if !store.CheckPassword(u.PasswordHash, a.Password) {
+			if a.PasswordHash != "" {
+				u.PasswordHash = a.PasswordHash
+			} else if !store.CheckPassword(u.PasswordHash, a.Password) {
 				h, err := store.HashPassword(a.Password)
 				if err != nil {
 					return err
@@ -166,6 +170,8 @@ func applyUserSeed(u *store.User, us config.UserSeed) error {
 	u.Email, u.Name, u.Groups, u.Claims = us.Email, us.Name, us.Groups, us.Claims
 	u.Admin, u.Disabled, u.MFA, u.Managed = us.Admin, us.Disabled, normalizeUserMFA(us.MFA), false
 	switch {
+	case us.PasswordHash != "":
+		u.PasswordHash = us.PasswordHash
 	case us.Password == "":
 		u.PasswordHash = ""
 	case u.PasswordHash == "" || !store.CheckPassword(u.PasswordHash, us.Password):
@@ -176,6 +182,8 @@ func applyUserSeed(u *store.User, us config.UserSeed) error {
 		u.PasswordHash = h
 	}
 	switch {
+	case us.CIBAUserCodeHash != "":
+		u.CIBAUserCodeHash = us.CIBAUserCodeHash
 	case us.CIBAUserCode == "":
 		u.CIBAUserCodeHash = ""
 	case u.CIBAUserCodeHash == "" || !store.CheckPassword(u.CIBAUserCodeHash, us.CIBAUserCode):
@@ -192,7 +200,20 @@ func applyUserSeed(u *store.User, us config.UserSeed) error {
 		}
 	}
 	u.TOTPSecret, u.TOTPEnabled = us.TOTPSecret, us.TOTPSecret != ""
+	if us.Passkeys != nil {
+		u.Passkeys = passkeysFromSeed(us.Passkeys)
+	}
 	return nil
+}
+
+// passkeysFromSeed turns passkey seeds into stored passkeys.
+func passkeysFromSeed(ps []config.PasskeySeed) []store.Passkey {
+	out := make([]store.Passkey, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, store.Passkey{ID: p.ID, Name: p.Name, PublicKey: slices.Clone(p.PublicKey), Alg: p.Alg,
+			SignCount: p.SignCount, AAGUID: p.AAGUID, UserVerified: p.UserVerified, Backup: p.Backup, CreatedAt: p.CreatedAt})
+	}
+	return out
 }
 
 // seedClient creates the client when missing, and in overwrite mode

@@ -66,7 +66,7 @@ tools/examples.sh            runs the examples one at a time (run, or syntax che
 workflowcheck_test.go        checks .github/workflows: pinned GitHub-owned actions, permissions, publish after CI
 tools/release/               release build (archives with the binary, LICENSE, README.md, CHANGELOG.md, docs/ and the example config; SHA256SUMS), release notes (a notes file, else the changelog section) and the changelog check and image tags from a tag; used by the workflows
 .github/                     CI (ci.yml), releases on tags (release.yml), Dependabot, hand-written release notes (release-notes/<tag>.md)
-internal/config              JSON config, defaults, validation (DisallowUnknownFields); Load reads a file, Parse takes bytes and a source name
+internal/config              JSON config, defaults, validation (DisallowUnknownFields); Load reads a file, Parse takes bytes and a source name; Marshal writes a config back (zero values left out, `${` escaped, references for the export)
 internal/store               JSON-file store with atomic writes; PBKDF2-SHA256 passwords
 internal/jose                JWT sign/verify (RS256, PS256, ES256, RS384, RS512, ES384, EdDSA; one table, algTable), per-algorithm KeySet, JWKS, at_hash per algorithm, fault helpers (Tamper, SignNone, SignHMAC); DPoP proofs and RFC 7638 thumbprints (dpop.go); JWE encryption (jwe.go: RSA-OAEP(-256), AES-CBC-HMAC and AES-GCM; DecryptJWE for tests only)
   clientkeys.go              client JWK sets (ParseClientKeys, with x5c certificates checked against their key; HasCertificate) and VerifyClientJWT for client-signed JWTs
@@ -150,6 +150,7 @@ internal/server
   soapclient.go              SAML SOAP logout calls to SPs' slo_soap_url (bounded outbound client); endSessionNotify
   outage.go                  outages (availability faults): the list, matching and use-up, the five modes (outageWrap), the request's client, the test API handlers
   outage_admin.go            the admin section for outages: list, form, end
+  export.go                  configuration export (exportConfig): settings as loaded, the admin block and the store's records as seeds (userSeed, clientSeed, spSeed, targetSeed, the inverse of seed.go; keep them in step), secrets as ${NAME} (exportSecretPaths, checked by TestExportSecretFieldsKnown) or with credentials; the Export page and GET /test/config
   revoke_sessions.go         revoking all of a user's sessions (revokeAllSessions): admin "Revoke all sessions", account "Sign out everywhere", the test API call
   account.go / admin.go      self-service and admin UI handlers
   seed.go                    config → store seeding, normalizers, spEncryption()

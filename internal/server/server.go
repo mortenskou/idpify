@@ -571,6 +571,8 @@ func (s *Server) rootMux() *http.ServeMux {
 	mux.HandleFunc("POST /admin/rate-limits/new", a(s.handleAdminRateLimitAdd))
 	mux.HandleFunc("POST /admin/rate-limits/{id}/remove", a(s.handleAdminRateLimitRemove))
 	mux.HandleFunc("POST /admin/rate-limits/remove-all", a(s.handleAdminRateLimitsRemoveAll))
+	mux.HandleFunc("GET /admin/export", a(s.handleAdminExport))
+	mux.HandleFunc("GET /admin/export/config.json", a(s.handleAdminExportFile))
 	mux.HandleFunc("GET /admin/provisioning", a(s.handleAdminTargets))
 	mux.HandleFunc("GET /admin/provisioning/new", a(s.handleAdminTargetForm))
 	mux.HandleFunc("POST /admin/provisioning/new", a(s.handleAdminTargetSave))

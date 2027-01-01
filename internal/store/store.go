@@ -772,6 +772,23 @@ func HashPassword(pw string) (string, error) {
 	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", iter, enc.EncodeToString(salt), enc.EncodeToString(dk)), nil
 }
 
+// ValidHash reports whether hash has the form HashPassword writes and
+// CheckPassword can check: pbkdf2-sha256, at least 1000 iterations, a
+// salt and a key of at least 16 bytes.
+func ValidHash(hash string) bool {
+	parts := strings.Split(hash, "$")
+	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" {
+		return false
+	}
+	if iter, err := strconv.Atoi(parts[1]); err != nil || iter < 1000 || parts[1] != strconv.Itoa(iter) {
+		return false
+	}
+	enc := base64.RawStdEncoding
+	salt, err1 := enc.DecodeString(parts[2])
+	key, err2 := enc.DecodeString(parts[3])
+	return err1 == nil && err2 == nil && len(salt) > 0 && len(key) >= 16
+}
+
 // CheckPassword verifies pw against a stored hash in constant time.
 func CheckPassword(hash, pw string) bool {
 	parts := strings.Split(hash, "$")

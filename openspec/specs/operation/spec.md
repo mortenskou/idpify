@@ -1291,3 +1291,65 @@ With a test API key configured, the IdP SHALL record the last 1000 sign-ins, tok
 - **GIVEN** the test API key
 - **WHEN** a test asks without the key, with `wait=2m`, with `wait=soon`, with `after=-1` or with an unknown type
 - **THEN** the first gets 401 and the others 400, each naming the problem
+
+### Requirement: Export the configuration
+An admin SHALL be able to download the running server as a `config.json` from the Export page, and the test API SHALL answer it at `GET /test/config`. The file MUST hold every setting as loaded, the admin block, and the users (without the admin), clients, service providers and provisioning targets as stored, and MUST load as a configuration.
+
+#### Scenario: Export from the admin UI
+- **GIVEN** a server where the admin added the user `bob` and the client `shop` in the admin UI
+- **WHEN** the admin downloads the export
+- **THEN** the answer is a `config.json` attachment with `bob` under `users` and `shop` under `clients`, and it loads as a configuration
+
+#### Scenario: Export through the test API
+- **GIVEN** a server with the test API and a user added through `/test/users`
+- **WHEN** `GET /test/config` is sent with the test API key
+- **THEN** the answer is the configuration with that user, and without the key it is 401
+
+#### Scenario: Export page for admins only
+- **GIVEN** a signed-in user who is not an admin
+- **WHEN** they open the Export page and the download
+- **THEN** both are refused as other admin pages are
+
+### Requirement: Secrets in an export are variables
+Without `credentials`, an export MUST write every secret (user passwords, CIBA user codes, client secrets, SCIM tokens, the admin password, the test API key) as a `${NAME}` reference with a distinct name, MUST leave out passkeys and TOTP seeds, and MUST contain no secret value. The Export page SHALL list the variable names.
+
+#### Scenario: No secret in a plain export
+- **GIVEN** a server whose every secret setting and seed holds a canary value
+- **WHEN** the configuration is exported without credentials
+- **THEN** no canary and no password hash appears in the file, and each secret is a `${NAME}` reference
+
+#### Scenario: Variables listed
+- **GIVEN** a user `bob` with a password and a client `shop` with a secret
+- **WHEN** the admin opens the Export page
+- **THEN** the page lists `IDP_USER_BOB_PASSWORD` and `IDP_CLIENT_SHOP_SECRET`, the names the file uses
+
+### Requirement: An export with credentials restores the stored state
+With `credentials`, an export SHALL write the stored credentials: each user's `password_hash`, `ciba_user_code_hash`, TOTP seed and passkeys, the admin's `password_hash`, client secrets and SCIM tokens. A server started from that file MUST hold the same users, clients, service providers and provisioning targets, and the same passwords, TOTP seeds and passkeys MUST work.
+
+#### Scenario: Round trip
+- **GIVEN** a server with users (one with TOTP and a passkey), clients, service providers and a provisioning target, changed through the admin UI
+- **WHEN** it is exported with credentials and a new server starts from the file
+- **THEN** the new server's users, clients, service providers and targets equal the old ones, apart from creation and sign-in times
+
+#### Scenario: Credentials work after the round trip
+- **GIVEN** a new server started from an export with credentials
+- **WHEN** the user signs in with the old password and TOTP code, and with the old passkey
+- **THEN** both sign-ins succeed
+
+#### Scenario: Literal text that looks like a variable
+- **GIVEN** a user whose name is `Price ${AMOUNT}`
+- **WHEN** the configuration is exported and loaded again with `AMOUNT` unset
+- **THEN** loading succeeds and the user's name is still `Price ${AMOUNT}`
+
+### Requirement: Seeds with stored credentials
+A user seed SHALL accept `password_hash` (the store's PBKDF2 form) instead of `password`, `ciba_user_code_hash` instead of `ciba_user_code`, and `passkeys`; the admin block SHALL accept `password_hash`. A hash the store cannot check, both forms of one secret, or a passkey without a valid public key MUST stop loading with a message naming the entry.
+
+#### Scenario: Seeded password hash
+- **GIVEN** a user seed with the `password_hash` of `alice-pass` and no `password`
+- **WHEN** the server starts and `alice` signs in with `alice-pass`
+- **THEN** the sign-in succeeds
+
+#### Scenario: Seed credential refused
+- **GIVEN** a user seed with both `password` and `password_hash`, then one with `password_hash` `plain`
+- **WHEN** each configuration is loaded
+- **THEN** loading fails naming the user and the field
