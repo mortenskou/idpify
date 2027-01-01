@@ -490,3 +490,11 @@ The repository SHALL have a `CHANGELOG.md` whose sections are `## [X.Y.Z] - YYYY
 - **GIVEN** a repository without `CHANGELOG.md`
 - **WHEN** the repository checks run
 - **THEN** they fail and name `CHANGELOG.md`
+
+### Requirement: The OpenSpec CLI in CI is checked by its hash
+The CI job that validates the specs MUST install the OpenSpec CLI as the release's standalone binary for a named version and check it against a SHA-256 written in the workflow before running it. No workflow SHALL run a package through `npx`, which resolves its dependencies afresh on each run.
+
+#### Scenario: OpenSpec CLI checked by its hash
+- **GIVEN** the repository's `ci.yml`
+- **WHEN** its `openspec` job's step "Install the OpenSpec CLI" and the whole file are read
+- **THEN** the step downloads from `https://github.com/Fission-AI/OpenSpec/releases/download/v…` and runs `sha256sum -c`, and the file has no `npx`
