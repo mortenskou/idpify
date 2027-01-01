@@ -928,3 +928,11 @@ When a stored OIDC, SAML or device request is resumed after sign-in, the system 
 - **GIVEN** an OIDC request of `web`, a SAML request of `http://sp.test/metadata` and a device sign-in of `cli`, each waiting at the sign-in page, and `alice` without a second factor
 - **WHEN** the application's MFA policy is set to `required` and `alice` then signs in with her password
 - **THEN** each gets the enrollment page of a second factor, not an answer to the application
+
+### Requirement: Unfinished sign-ins end with the user's credentials
+When a user's password is changed (account page, admin form, test API), all of their sessions are revoked, their second factors are reset, or they are disabled or deleted, the system MUST end that user's unfinished sign-ins: browser attempts that have proved a factor and Identity Toolkit sign-ins waiting for a second factor. Other users' sign-ins SHALL be kept.
+
+#### Scenario: Unfinished sign-ins end with the user's credentials
+- **GIVEN** a browser in which `bob` has proved his password and waits at the second-factor page
+- **WHEN** his password is changed on the account page or by the test API, his sessions are revoked, his second factors are reset, or he is disabled and enabled again
+- **THEN** that sign-in attempt is gone, while revoking `alice`'s sessions keeps it

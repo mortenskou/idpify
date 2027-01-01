@@ -349,6 +349,7 @@ func (s *Server) handleAdminUserResetMFA(w http.ResponseWriter, r *http.Request,
 		s.renderError(w, r, 400, "Could not reset", err.Error())
 		return
 	}
+	s.endUserFlows(id)
 	redirectMsg(w, r, "/admin/users/"+id, "mfa-reset")
 }
 
@@ -375,6 +376,7 @@ func (s *Server) revokeUserSessions(ctx context.Context, userID string, deleted 
 			ids = append(ids, k)
 		}
 	})
+	s.endUserFlows(userID)
 	this := func(id string) bool { return id == userID }
 	endRefresh := this
 	if !deleted && s.prof.reenableKeepsRefresh {

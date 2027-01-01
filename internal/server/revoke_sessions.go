@@ -99,6 +99,7 @@ func (s *Server) revokeAllSessions(ctx context.Context, userID string) revokeRes
 		}
 	}
 	s.endApprovedLocked(userID, "")
+	s.endUserFlows(userID)
 	if _, err := s.store.UpdateUser(userID, func(x *store.User) error { x.SessionsRevokedAt = s.now().UTC(); return nil }); err != nil {
 		s.log.WarnContext(ctx, "revoking sessions: could not record the time", "err", err)
 	}
@@ -241,6 +242,7 @@ func (s *Server) handleAccountSignOutEverywhere(w http.ResponseWriter, r *http.R
 // signed out. Refresh tokens follow the profile's rule
 // (revokeOnPasswordChange).
 func (s *Server) endPasswordSessions(ctx context.Context, userID, keep string) {
+	s.endUserFlows(userID)
 	var ids []string
 	s.sessions.each(func(k string, x *Session) {
 		if x.UserID == userID && k != keep {
@@ -254,4 +256,30 @@ func (s *Server) endPasswordSessions(ctx context.Context, userID, keep string) {
 		}
 	}
 	wg.Wait()
+}
+
+// endUserFlows ends the user's unfinished sign-ins: the browser attempts
+// that have proved a factor of the user (Flow.UserID) and the Identity
+// Toolkit's sign-ins waiting for a second factor. It runs wherever the
+// user's credentials or sessions are taken away (password change,
+// revoking all sessions, a second-factor reset, disabling or deleting),
+// so a factor proved before that cannot finish a sign-in after it.
+func (s *Server) endUserFlows(userID string) {
+	var flows, toolkit []string
+	s.flows.each(func(k string, f *Flow) {
+		if f.UserID == userID {
+			flows = append(flows, k)
+		}
+	})
+	s.toolkitMFA.each(func(k string, p *toolkitPending) {
+		if p.UserID == userID {
+			toolkit = append(toolkit, k)
+		}
+	})
+	for _, k := range flows {
+		s.flows.del(k)
+	}
+	for _, k := range toolkit {
+		s.toolkitMFA.del(k)
+	}
 }
