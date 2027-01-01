@@ -133,14 +133,16 @@ func (s *Server) deliverLogout(ctx context.Context, keys *keySnapshot, c *store.
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	res, err := client.Do(req)
 	if err != nil {
+		s.event(ctx, evLogoutToken, s.username(sess.UserID), c.ID, map[string]any{"error": "no answer", "confirmed": false})
 		s.log.WarnContext(ctx, "back-channel logout not confirmed", "client", c.ID, "uri", c.BackchannelLogoutURI, "err", err)
 		return false
 	}
 	io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
 	res.Body.Close()
-	if res.StatusCode < 200 || res.StatusCode > 299 {
+	ok := res.StatusCode >= 200 && res.StatusCode <= 299
+	s.event(ctx, evLogoutToken, s.username(sess.UserID), c.ID, map[string]any{"status": res.StatusCode, "confirmed": ok})
+	if !ok {
 		s.log.WarnContext(ctx, "back-channel logout not confirmed", "client", c.ID, "uri", c.BackchannelLogoutURI, "status", res.StatusCode)
-		return false
 	}
-	return true
+	return ok
 }

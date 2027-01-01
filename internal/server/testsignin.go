@@ -90,7 +90,8 @@ func (s *Server) handleTestSignIn(w http.ResponseWriter, r *http.Request) {
 			"This sign-in link is invalid, expired or already used, or its user is disabled or deleted. Ask the test API for a new one.")
 		return
 	}
-	s.createSession(w, r, u.ID, s.now(), withMFA(l.AMR))
+	sess := s.createSession(w, r, u.ID, s.now(), withMFA(l.AMR))
+	s.event(r.Context(), evSignIn, u.Username, "", map[string]any{"amr": sess.AMR, "method": "test_link"})
 	_, _ = s.store.UpdateUser(u.ID, func(x *store.User) error { x.LastLogin = s.now().UTC(); return nil })
 	s.log.InfoContext(r.Context(), "test API sign-in link used", "user", u.Username, "amr", strings.Join(l.AMR, " "))
 	http.Redirect(w, r, l.ReturnTo, http.StatusSeeOther)

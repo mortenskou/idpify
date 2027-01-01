@@ -22,6 +22,8 @@ func (s *Server) testAPIRoutes(mux *http.ServeMux) {
 	s.log.Warn("the test API is enabled: /test/ issues tokens for any user without a sign-in; use it only in test environments")
 	mux.HandleFunc("POST /test/reset", s.requireAPIKey(s.handleTestReset))
 	mux.HandleFunc("POST /test/token", s.requireAPIKey(s.handleTestToken))
+	mux.HandleFunc("GET /test/events", s.requireAPIKey(s.handleTestEvents))
+	mux.HandleFunc("GET /test/events/stream", s.requireAPIKey(s.handleTestEventStream))
 	mux.HandleFunc("POST /test/saml/response", s.requireAPIKey(s.handleTestSAMLResponse))
 	mux.HandleFunc("POST /test/users/{username}/sign-in", s.requireAPIKey(s.handleTestSignInLink))
 	// The browser opens the link without the key: the token is the credential.
@@ -97,6 +99,7 @@ func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
 	s.opaque.clear()
 	s.toolkitMFA.clear()
 	s.signInLinks.clear()
+	s.events.clear()
 	s.jwks.clear()
 	s.scimLog.clear()
 	s.startCycles()

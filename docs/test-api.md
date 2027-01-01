@@ -40,6 +40,8 @@ It follows the sign-in rules: a disabled user, and any sign-in that would ask fo
 | `DELETE /test/rate-limits` | Removes every rate limit. Answers 204. |
 | `POST /test/token` | Tokens for a configured client and user without signing in. JSON body: `client_id` and `username` (required), `scope` (default `openid`), `amr` (default `["pwd"]`; any of `pwd`, `otp`, `hwk`, `user`), `nonce`, `dpop_jkt` (a [DPoP](oidc.md#dpop) key's thumbprint: the access token is bound to that key, with `token_type` `DPoP`), `x5t_s256` (a TLS client certificate's SHA-256 thumbprint: the access token is bound to that certificate, `cnf.x5t#S256`; see [Mutual TLS](oidc.md#mutual-tls)), `audience` (only with the [Auth0 profile](profiles.md#replacing-auth0): the API, as Auth0's `audience` parameter). The response is the token endpoint's, with a refresh token when `scope` includes `offline_access` (the default `openid` gives none); two factors in `amr` give `acr: "mfa"`. The client's `fault` applies. Unknown client or user: 404; disabled user, unknown `amr`, a `dpop_jkt` or `x5t_s256` that is not 43 base64url characters, `audience` without the Auth0 profile or bad JSON: 400. |
 | `POST /test/saml/response` | The SAML Response IdPify would send a configured service provider for a user, without a browser: see [SAML responses](#saml-responses). |
+| `GET /test/events` | What IdPify did, for tests to wait on instead of sleeping; with `wait`, a long poll. See [Waiting for events](#waiting-for-events). |
+| `GET /test/events/stream` | The same events as Server-Sent Events. |
 | `POST /test/users/{username}/sign-in` | A one-time link that signs a browser in as the user, for [browser tests that skip the sign-in pages](#browser-sign-in). JSON body (optional): `amr` (as for `/test/token`, default `["pwd"]`) and `return_to` (a local path, default `/account`). Answers 200 with `{"url": "<issuer>/test/sign-in/<token>", "expires_in": 60}`. Unknown user: 404; disabled user, unknown `amr`, a `return_to` that is not a local path starting with one `/`, or bad JSON: 400. |
 | `GET /test/clock` | IdPify's time and how far the [test clock](#test-clock) is moved: `{"now": "<RFC 3339>", "offset": "1h30m0s", "offset_seconds": 5400}`. |
 | `POST /test/clock` | Moves the [test clock](#test-clock) forward. JSON body: `advance`, a duration such as `"1h"`, `"90m"` or `"25h"` (more than zero; at most 87600 hours in all). Moves add up. Answers 200 like `GET`; a missing, zero, negative or unreadable `advance`, too much in all, or another member: 400 naming the problem, and the clock does not move. |
@@ -87,6 +89,38 @@ curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: applicati
   -d '{"entity_id": "http://localhost:4000/saml/metadata", "username": "alice", "in_response_to": "_req1"}' \
   http://localhost:8080/test/saml/response | jq -r .saml_response | base64 -d
 ```
+
+## Waiting for events
+
+With the test API on, IdPify records what a test may want to wait for, the last 1000 events, in memory:
+
+| Type | When | `client` | `detail` |
+|---|---|---|---|
+| `sign_in` | A user signs in (the sign-in pages or a [sign-in link](#browser-sign-in)) | The app the sign-in started from, if any | `amr`; `method: "test_link"` for a link |
+| `token_issued` | Tokens are issued, by any grant or the authorization endpoint | The client | `grant` (the grant type, or `authorization_endpoint`), `scope` |
+| `logout_token_sent` | A back-channel logout token was delivered, or could not be | The client | `status` (or `error`), `confirmed` |
+| `saml_logout_sent` | A LogoutRequest went to a service provider | The SP's entity ID | `binding` (`soap`, `redirect`, `post`); `confirmed` for SOAP |
+| `ciba_request` | A CIBA request was made | The client | |
+| `provisioning_request` | A SCIM request was sent | The provisioning target | `method`, `path`, `status` |
+| `outage_used` | An [outage](faults.md#outages) answered a request | The request's client, when the outage names one | `endpoint`, `mode`, `outage` |
+
+Each event also has an increasing `id`, the `time` on IdPify's clock, the `user`'s username where there is one, and the `request_id` of the request it happened in (the `X-Request-Id` of that answer, see [Logging](configuration.md#logging)). No secret, token or code is recorded.
+
+`GET /test/events` answers `{"events": [...], "next": <id>}`. Query parameters:
+
+- `after`: only events after this ID (default 0). Pass the answer's `next` to the next call.
+- `type` (comma-separated), `user`, `client`: only matching events.
+- `wait`: a duration up to `60s`. When nothing matches yet, IdPify waits until something does or the time is up, then answers (with no events after a timeout).
+
+The answer has `"missed": true` when events after `after` have already left the buffer. `/test/reset` empties it, but IDs keep increasing. A wrong parameter gets 400.
+
+```sh
+# The app's back-channel logout endpoint was called, or give up after 10 seconds.
+curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" \
+  "http://localhost:8080/test/events?type=logout_token_sent&client=app&wait=10s" | jq '.events[0].detail'
+```
+
+`GET /test/events/stream` sends the same events as Server-Sent Events (`id`, `event` with the type, `data` with the event as JSON), with the same filters, starting after `Last-Event-ID` or `after`, and a comment every 15 seconds to keep the connection open. It ends when IdPify stops.
 
 ## Browser sign-in
 

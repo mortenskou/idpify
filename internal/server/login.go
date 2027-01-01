@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -335,6 +336,11 @@ func needsSecondFactor(u *store.User, policy string, requireMFA bool, amr []stri
 
 func (s *Server) complete(w http.ResponseWriter, r *http.Request, f *Flow, u *store.User) string {
 	sess := s.createSession(w, r, u.ID, f.AuthTime, f.AMR)
+	app := ""
+	if p, ok := s.pending.get(f.PendingID); ok {
+		app = cmp.Or(p.ClientID, p.SPEntityID)
+	}
+	s.event(r.Context(), evSignIn, u.Username, app, map[string]any{"amr": sess.AMR})
 	_, _ = s.store.UpdateUser(u.ID, func(x *store.User) error { x.LastLogin = s.now().UTC(); return nil })
 	if f.PendingID != "" {
 		s.pending.update(f.PendingID, func(p *Pending) { p.FreshSession = sess.ID })

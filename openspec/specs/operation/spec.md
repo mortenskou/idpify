@@ -1223,3 +1223,71 @@ With a test API key configured, `POST /test/saml/response` SHALL answer with the
 - **GIVEN** the test API key
 - **WHEN** a client asks for a Response for an unknown SP, for an unknown user, for a disabled user, to an ACS URL the SP has not registered, with an unknown `amr`, an `in_response_to` of 257 bytes, a `relay_state` of 8193 bytes, a `session_index` with a line break, or with a body that is not JSON
 - **THEN** the unknown SP and user get 404, the others 400, each with an `error_description` naming the problem, and a request without the key gets 401
+
+### Requirement: The test API records events
+
+With a test API key configured, the IdP SHALL record the last 1000 sign-ins, token issues, back-channel logout tokens, SAML LogoutRequests, CIBA requests, provisioning requests and outage uses as events, each with an increasing `id`, `time`, `type`, `user`, `client` and the `request_id` of its request, and never a secret, token or code. Without a test API key nothing SHALL be recorded.
+
+#### Scenario: Sign-in and tokens recorded
+
+- **GIVEN** the test API key
+- **WHEN** alice signs in to the client web with her password and the code is redeemed
+- **THEN** `GET /test/events` lists a `sign_in` event for alice and web with `amr` `["pwd"]` followed by a `token_issued` event for alice and web with grant `authorization_code`, with increasing IDs and the token request's `request_id`, and no event holds the code or a token
+
+#### Scenario: Logout, SAML, CIBA, provisioning and outage events recorded
+
+- **GIVEN** the test API key, a client with a back-channel logout URI, an SP with a SOAP logout URL, a CIBA client, a provisioning target and an outage on the token endpoint
+- **WHEN** a session of both apps ends, a CIBA request is made, a user is created through the test API and a token request meets the outage
+- **THEN** the events list `logout_token_sent` (client web, status 200), `saml_logout_sent` (the SP, binding `soap`, confirmed), `ciba_request` (the CIBA client, alice), `provisioning_request` (the target, method `POST`, path `/Users`, status 201) and `outage_used` (endpoint `token`, its mode)
+
+#### Scenario: No events without the test API
+
+- **GIVEN** no test API key
+- **WHEN** alice signs in
+- **THEN** the IdP holds no events and `/test/events` is not found
+
+### Requirement: Tests wait for events
+
+`GET /test/events` SHALL answer the events after `after` that match `type`, `user` and `client`, with the `next` ID to pass as `after`. With `wait` it SHALL wait until at least one event matches or the wait ends, at most 60 seconds. `GET /test/events/stream` SHALL send the same events as Server-Sent Events, starting after `Last-Event-ID` or `after`. `/test/reset` SHALL empty the buffer without reusing IDs. An answer SHALL say `missed` when events after `after` are no longer held.
+
+#### Scenario: Events filtered
+
+- **GIVEN** events for alice and bob at the clients web and api
+- **WHEN** a test asks for `type=token_issued&user=alice&client=web`
+- **THEN** only alice's token events at web are listed
+
+#### Scenario: Long poll answers when the event happens
+
+- **GIVEN** a browser session at a client with a back-channel logout URI
+- **WHEN** a test asks for `type=logout_token_sent&wait=10s` and the browser then signs out
+- **THEN** the answer arrives with the `logout_token_sent` event well before the 10 seconds
+
+#### Scenario: Long poll ends empty
+
+- **GIVEN** the test API key
+- **WHEN** a test asks for `type=ciba_request&wait=1s` and nothing happens
+- **THEN** after about a second the answer is 200 with no events and `next` unchanged
+
+#### Scenario: Event stream
+
+- **GIVEN** the test API key
+- **WHEN** a test opens `/test/events/stream` and alice signs in twice, then opens it again with `Last-Event-ID` the first event's ID
+- **THEN** the first stream sends each event with `id`, `event` (the type) and `data` (the event as JSON), and the second starts with the second sign-in's event
+
+#### Scenario: Reset empties the events
+
+- **GIVEN** recorded events up to ID n
+- **WHEN** the test API resets the IdP and alice signs in again
+- **THEN** the events before the reset are gone and the new event's ID is greater than n
+
+#### Scenario: Missed events reported
+
+- **GIVEN** more events than the buffer holds since ID 1
+- **WHEN** a test asks for the events after 1
+- **THEN** the answer lists the events still held and says `missed`
+
+#### Scenario: Refused event requests
+
+- **GIVEN** the test API key
+- **WHEN** a test asks without the key, with `wait=2m`, with `wait=soon`, with `after=-1` or with an unknown type
+- **THEN** the first gets 401 and the others 400, each naming the problem

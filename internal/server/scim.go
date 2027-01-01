@@ -406,6 +406,7 @@ func (r *scimRun) send(method, path string, q url.Values, body any, accept func(
 	res.Body.Close()
 	e.Status = res.StatusCode
 	e.Response = excerpt(data)
+	r.s.event(r.ctx, evProvisioning, "", r.t.ID, map[string]any{"method": method, "path": e.Path, "status": res.StatusCode})
 	if res.StatusCode == http.StatusUnauthorized {
 		r.out.denied = true
 	}

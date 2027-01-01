@@ -102,6 +102,8 @@ type Server struct {
 	// signInLinks are the test API's one-time browser sign-in links
 	// (testsignin.go).
 	signInLinks *cache[*signInLink]
+	// events are the test API's recorded events; nil without a test API key.
+	events *eventLog
 	// dpopJTIs holds the jtis of DPoP proofs already used, per key
 	// (dpop.go).
 	dpopJTIs *cache[struct{}]
@@ -330,6 +332,9 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	s.soapTimeout.Store(int64(defaultSOAPTimeout))
 	s.scimTimeout.Store(int64(defaultSCIMTimeout))
 	s.bclTransport = http.DefaultTransport.(*http.Transport).Clone()
+	if cfg.TestMode.APIKey != "" {
+		s.events = newEventLog()
+	}
 	if err := s.loadTemplates(); err != nil {
 		return nil, err
 	}
