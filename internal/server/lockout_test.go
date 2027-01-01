@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mortenskou/idpify/internal/config"
+	"github.com/mortenskou/idpify/internal/store"
 )
 
 const (
@@ -335,5 +336,34 @@ func TestLockoutGrowthReset(t *testing.T) {
 	e.lockAlice(1)
 	if got := e.lockedSeconds(); got != 60 {
 		t.Fatalf("lockout after a success: %d s", got)
+	}
+}
+
+// Spec: sign-in / Account-page password change counts toward the lockout
+func TestLockoutAccountPassword(t *testing.T) {
+	t.Parallel()
+	e := newEnvCfg(t, withLockout(3))
+	e.clock()
+	b, csrf := e.signIn("alice", "alice-pass")
+	change := func(cur string) (int, string) {
+		res, body := b.post("/account/password", url.Values{"csrf": {csrf}, "current": {cur}, "new": {"new-password"}, "confirm": {"new-password"}})
+		return res.StatusCode, body
+	}
+	for i := range 3 {
+		if st, body := change("wrong"); st != 400 || !strings.Contains(body, "Current password is incorrect.") {
+			t.Fatalf("wrong current password %d: %d", i+1, st)
+		}
+	}
+	st, body := change("alice-pass")
+	// Spec: sign-in / Account-page password change refused while locked
+	if st != 400 || !strings.Contains(body, lockedText) {
+		t.Fatalf("change while locked: %d, lock text %v", st, strings.Contains(body, lockedText))
+	}
+	if !store.CheckPassword(e.user("alice").PasswordHash, "alice-pass") {
+		t.Fatal("the password changed while the account was locked")
+	}
+	// The same lock refuses the sign-in page.
+	if st, body, in := e.postPassword("alice", "alice-pass"); st != 401 || !strings.Contains(body, lockedText) || in {
+		t.Fatalf("sign-in while locked: %d signed in %v", st, in)
 	}
 }
