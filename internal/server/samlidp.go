@@ -182,6 +182,7 @@ func (s *Server) handleSAMLResume(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resumeSAML(w http.ResponseWriter, r *http.Request, p *Pending) {
+	p = s.withCurrentMFA(p)
 	sess, user := s.currentSession(r)
 	needLogin := sess == nil || (p.ForceAuthn && p.FreshSession != sess.ID)
 	needStepUp := !needLogin && !hasMFA(sess.AMR) && (p.RequireMFA || user.MFA == store.MFARequired)

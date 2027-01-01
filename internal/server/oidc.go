@@ -649,6 +649,7 @@ func (s *Server) handleAuthorizeResume(w http.ResponseWriter, r *http.Request) {
 
 // resumeOIDC either issues a code or sends the browser through login.
 func (s *Server) resumeOIDC(w http.ResponseWriter, r *http.Request, p *Pending) {
+	p = s.withCurrentMFA(p)
 	sess, user := s.currentSession(r)
 	if s.prof.accountPicker != "" {
 		var done bool

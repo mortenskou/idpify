@@ -36,6 +36,33 @@ type Flow struct {
 }
 
 // Pending is an authorization request (OIDC or SAML) waiting for login.
+// withCurrentMFA is a copy of p with the MFA policy its application has
+// now: a request that waited for sign-in while the client or service
+// provider was set to require MFA gets the requirement (validateAuthorization
+// and /saml/sso copied the policy of their time). A requirement the
+// request already had stays, so lowering a policy never drops one.
+func (s *Server) withCurrentMFA(p *Pending) *Pending {
+	var mfa string
+	switch p.Kind {
+	case "saml":
+		sp, err := s.store.SP(p.SPEntityID)
+		if err != nil {
+			return p
+		}
+		mfa = sp.MFA
+	default:
+		c, err := s.store.Client(p.ClientID)
+		if err != nil {
+			return p
+		}
+		mfa = c.MFA
+	}
+	cp := *p
+	cp.Policy = mfa
+	cp.RequireMFA = p.RequireMFA || mfa == store.MFARequired
+	return &cp
+}
+
 type Pending struct {
 	ID         string
 	Kind       string // "oidc" | "saml" | "device" | "ciba"

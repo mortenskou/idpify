@@ -287,6 +287,7 @@ func (s *Server) handleDeviceResume(w http.ResponseWriter, r *http.Request) {
 // resumeDevice sends the browser through sign-in and step-up, as for an
 // authorization request, and then to the confirmation page.
 func (s *Server) resumeDevice(w http.ResponseWriter, r *http.Request, p *Pending) {
+	p = s.withCurrentMFA(p)
 	sess, user := s.currentSession(r)
 	needLogin, needStepUp := signInStep(p, sess, user, false)
 	switch {
