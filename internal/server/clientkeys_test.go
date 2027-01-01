@@ -49,7 +49,7 @@ func rsaKey(kid string) *clientKey {
 	k, ok := testRSAKeys[kid]
 	if !ok {
 		var err error
-		if k, err = rsa.GenerateKey(rand.Reader, 2048); err != nil {
+		if k, err = newRSAKey(); err != nil {
 			panic(err)
 		}
 		testRSAKeys[kid] = k
