@@ -99,6 +99,7 @@ func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
 	s.opaque.clear()
 	s.toolkitMFA.clear()
 	s.signInLinks.clear()
+	s.userinfoClaims.clear()
 	s.events.clear()
 	s.jwks.clear()
 	s.scimLog.clear()

@@ -22,6 +22,20 @@ import (
 // piece is already checked; this file holds what they share.
 
 // fapiOptions are the admin form's choices for the fapi setting.
+// claimsParameterOptions are the claims parameter select's choices.
+var claimsParameterOptions = []option{
+	{"", "Claims beyond the scopes"},
+	{config.ClaimsWithinScopes, "Only claims the scopes cover"},
+}
+
+// normalizeClaimsParameter stores the default, claims, as "".
+func normalizeClaimsParameter(v string) string {
+	if v == config.ClaimsBeyondScopes {
+		return ""
+	}
+	return v
+}
+
 var fapiOptions = []option{
 	{"", "None"},
 	{config.FAPI2, "FAPI 2.0 Security Profile"},

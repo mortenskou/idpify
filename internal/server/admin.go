@@ -443,8 +443,9 @@ type clientForm struct {
 	DeliveryModes, CIBASigningAlgs []option
 	// KeysFetch is the last fetch from the client's jwks_uri, nil for none.
 	KeysFetch *jwksStatus
-	// FAPIOptions are the FAPI 2.0 select's choices.
-	FAPIOptions []option
+	// FAPIOptions are the FAPI 2.0 select's choices, ClaimsOptions the
+	// claims parameter select's.
+	FAPIOptions, ClaimsOptions []option
 }
 
 // deliveryModes are the CIBA token delivery modes on the client form; ""
@@ -559,7 +560,7 @@ func (s *Server) newClientForm(c *store.Client, isNew bool) clientForm {
 		UserinfoAlgs:  append([]option{{"", "JSON (not signed)"}}, s.algOptions()...),
 		EncAlgs:       encAlgOptions,
 		EncEncs:       encEncOptions,
-		DeliveryModes: deliveryModes, CIBASigningAlgs: cibaSigningAlgs, FAPIOptions: fapiOptions}
+		DeliveryModes: deliveryModes, CIBASigningAlgs: cibaSigningAlgs, FAPIOptions: fapiOptions, ClaimsOptions: claimsParameterOptions}
 	// A stored fault of another profile (saved before a profile switch)
 	// stays selected, with a warning that it does nothing here.
 	if p := config.FaultProfile(c.Fault); p != "" && p != s.prof.name {
@@ -646,6 +647,7 @@ func (s *Server) handleAdminClientSave(w http.ResponseWriter, r *http.Request, s
 		AllowedOrigins:                        splitList(form.Get("allowed_origins")),
 		AllowAnyOrigin:                        form.Get("allow_any_origin") == "on",
 		EmptyGroups:                           form.Get("empty_groups") == "on",
+		ClaimsParameter:                       form.Get("claims_parameter"),
 		BackchannelUserCodeParameter:          form.Get("backchannel_user_code_parameter") == "on",
 		BackchannelAuthRequestSigningAlg:      form.Get("backchannel_authentication_request_signing_alg"),
 	}
@@ -768,6 +770,10 @@ func (s *Server) checkClient(c *store.Client, typ, jwksText, mode, storedFault s
 	if c.TokenExchange && c.Public {
 		errMsg = "Token exchange needs a confidential client. Turn off Public client or token exchange."
 	}
+	if err := config.CheckClaimsParameter(c.ClaimsParameter); err != nil {
+		errMsg = "Claims parameter: " + err.Error() + ". Choose one from the list."
+	}
+	c.ClaimsParameter = normalizeClaimsParameter(c.ClaimsParameter)
 	if err := config.CheckCIBADelivery(mode, c.BackchannelClientNotificationEndpoint); err != nil {
 		switch {
 		case mode != "" && mode != config.CIBAPoll && mode != config.CIBAPing:

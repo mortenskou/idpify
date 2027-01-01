@@ -640,6 +640,8 @@ func (s *Server) refuseProviderGrant(w http.ResponseWriter, r *http.Request) boo
 // lacks, noDiscovery members and DPoP.
 func (s *Server) providerDiscovery(doc map[string]any) {
 	p := s.prof
+	// The provider paths ignore the claims parameter.
+	doc["claims_parameter_supported"] = false
 	lacks := func(g string) bool { return p.grants != nil && !slices.Contains(p.grants, g) }
 	if g, ok := doc["grant_types_supported"].([]string); ok {
 		doc["grant_types_supported"] = slices.DeleteFunc(slices.Clone(g), func(g string) bool {

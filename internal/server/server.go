@@ -102,6 +102,9 @@ type Server struct {
 	// signInLinks are the test API's one-time browser sign-in links
 	// (testsignin.go).
 	signInLinks *cache[*signInLink]
+	// userinfoClaims are the claims a claims request asked for at userinfo,
+	// by access token (tokenKey).
+	userinfoClaims *cache[[]string]
 	// events are the test API's recorded events; nil without a test API key.
 	events *eventLog
 	// dpopJTIs holds the jtis of DPoP proofs already used, per key
@@ -300,7 +303,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 		rp:       webauthn.RP{ID: cfg.WebAuthn.RPID, Name: cfg.WebAuthn.RPName, Origins: cfg.WebAuthn.Origins},
 		sessions: newCache[*Session](), flows: newCache[*Flow](), pending: newCache[*Pending](),
 		codes: newCache[*codeGrant](), refresh: newCache[*refreshGrant](), logouts: newCache[*logoutState](), signOuts: newCache[*signOutPick](),
-		devices: newCache[*deviceGrant](), userCodes: newCache[string](), ciba: newCache[*cibaRequest](), cibaIDs: newCache[string](), assertions: newCache[struct{}](), pushed: newCache[*pushedRequest](), dpopJTIs: newCache[struct{}](), dpopNonces: newCache[struct{}](), opaque: newCache[*opaqueGrant](), toolkitMFA: newCache[*toolkitPending](), signInLinks: newCache[*signInLink](),
+		devices: newCache[*deviceGrant](), userCodes: newCache[string](), ciba: newCache[*cibaRequest](), cibaIDs: newCache[string](), assertions: newCache[struct{}](), pushed: newCache[*pushedRequest](), dpopJTIs: newCache[struct{}](), dpopNonces: newCache[struct{}](), opaque: newCache[*opaqueGrant](), toolkitMFA: newCache[*toolkitPending](), signInLinks: newCache[*signInLink](), userinfoClaims: newCache[[]string](),
 		scimLog: newSCIMLog(), cycles: newCycleSchedule(), done: make(chan struct{}), stopping: make(chan struct{}),
 	}
 	if f := prof.samlIssuer; f != nil {
@@ -314,7 +317,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	}
 	s.logouts.clock, s.signOuts.clock, s.devices.clock, s.userCodes.clock, s.ciba.clock = s.now, s.now, s.now, s.now, s.now
 	s.cibaIDs.clock, s.assertions.clock, s.pushed.clock, s.dpopJTIs.clock, s.dpopNonces.clock = s.now, s.now, s.now, s.now, s.now
-	s.opaque.clock, s.toolkitMFA.clock, s.signInLinks.clock = s.now, s.now, s.now
+	s.opaque.clock, s.toolkitMFA.clock, s.signInLinks.clock, s.userinfoClaims.clock = s.now, s.now, s.now, s.now
 	if prof.crossSiteSession && !cfg.Secure() {
 		log.Info("the session cookie is SameSite=Lax because the issuer is http: " + crossSiteNote + ", as SameSite=None cookies must be Secure")
 	}

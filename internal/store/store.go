@@ -95,6 +95,10 @@ type TLSSubject struct {
 	Value string `json:"value"`
 }
 
+// ClaimsWithinScopes is the Client.ClaimsParameter that keeps requested
+// claims within the granted scopes.
+const ClaimsWithinScopes = "scopes"
+
 type Client struct {
 	ID                     string   `json:"client_id"`
 	Secret                 string   `json:"client_secret,omitempty"`
@@ -179,6 +183,10 @@ type Client struct {
 	AllowAnyOrigin bool     `json:"allow_any_origin,omitempty"`
 	// EmptyGroups sends "groups": [] for users without groups.
 	EmptyGroups bool `json:"empty_groups,omitempty"`
+	// ClaimsParameter is how far a claims request reaches: "" (claims)
+	// adds requested claims beyond the granted scopes, ClaimsWithinScopes
+	// only those a granted scope covers.
+	ClaimsParameter string `json:"claims_parameter,omitempty"`
 	// BackchannelTokenDeliveryMode is the client's CIBA delivery mode: ""
 	// for poll, "ping" to be notified at
 	// BackchannelClientNotificationEndpoint (kept, and ignored, on a poll

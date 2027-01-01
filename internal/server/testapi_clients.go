@@ -60,6 +60,7 @@ type testClient struct {
 	AllowedOrigins                        *[]string        `json:"allowed_origins"`
 	AllowAnyOrigin                        *bool            `json:"allow_any_origin"`
 	EmptyGroups                           *bool            `json:"empty_groups"`
+	ClaimsParameter                       *string          `json:"claims_parameter"`
 	BackchannelTokenDeliveryMode          *string          `json:"backchannel_token_delivery_mode"`
 	BackchannelClientNotificationEndpoint *string          `json:"backchannel_client_notification_endpoint"`
 	BackchannelUserCodeParameter          *bool            `json:"backchannel_user_code_parameter"`
@@ -116,6 +117,7 @@ func (t testClient) apply(c *store.Client) (mode, jwksText string) {
 	set(&c.AllowedOrigins, t.AllowedOrigins)
 	set(&c.AllowAnyOrigin, t.AllowAnyOrigin)
 	set(&c.EmptyGroups, t.EmptyGroups)
+	set(&c.ClaimsParameter, t.ClaimsParameter)
 	set(&c.BackchannelClientNotificationEndpoint, t.BackchannelClientNotificationEndpoint)
 	set(&c.BackchannelUserCodeParameter, t.BackchannelUserCodeParameter)
 	set(&c.BackchannelAuthRequestSigningAlg, t.BackchannelAuthRequestSigningAlg)
