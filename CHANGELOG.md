@@ -4,7 +4,7 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 
 ## [1.5.0] - 2027-01-02
 
-IdPify 1.5.0 adds emulation of GitHub, AD FS, Azure AD B2C, Sign in with Apple, Keycloak and Entra External ID, FAPI 2.0 clients and mutual TLS, the claims parameter, state snapshots, configuration export, many users at once, provisioning cycles, and a test clock, events, SAML responses and browser sign-in links in the test API, and it fixes what a security review of the whole code found.
+IdPify 1.5.0 adds emulation of GitHub, AD FS, Azure AD B2C, Sign in with Apple, Keycloak and Entra External ID, FAPI 2.0 clients and mutual TLS, the claims parameter, state snapshots, configuration export, many users at once, provisioning cycles, and a test clock, events, SAML responses and browser sign-in links in the test API, and it fixes what a security review of the whole code found. Happy New Year!
 
 ### Added
 
