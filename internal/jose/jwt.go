@@ -157,20 +157,6 @@ func (s *Signer) alg() string {
 	return s.Alg
 }
 
-// Algorithm returns the signer's algorithm.
-func (s *Signer) Algorithm() string { return s.alg() }
-
-// Public returns the public key.
-func (s *Signer) Public() crypto.PublicKey {
-	switch {
-	case s.EC != nil:
-		return &s.EC.PublicKey
-	case s.Ed != nil:
-		return s.Ed.Public()
-	}
-	return &s.Key.PublicKey
-}
-
 // publicKey is the signer's public key in the form verifySignature takes.
 func (s *Signer) publicKey() ClientKey {
 	switch {
@@ -401,11 +387,6 @@ func (s *Signer) JWK() map[string]any {
 		"n":   b64.EncodeToString(pub.N.Bytes()),
 		"e":   b64.EncodeToString(big.NewInt(int64(pub.E)).Bytes()),
 	}
-}
-
-// JWKS returns the key set document served at the jwks_uri.
-func (s *Signer) JWKS() map[string]any {
-	return map[string]any{"keys": []any{s.JWK()}}
 }
 
 // Tamper flips a bit in the signature, producing a well-formed token with an

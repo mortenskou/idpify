@@ -106,7 +106,7 @@ func (e *env) signedAccessToken(claims map[string]any) string {
 	e.t.Helper()
 	now := time.Now()
 	claims["iat"], claims["nbf"], claims["exp"] = now.Unix(), now.Unix(), now.Add(time.Hour).Unix()
-	tok, err := e.srv.keys().set.Sign(claims, "at+jwt")
+	tok, err := e.srv.keys().set.SignAlg(jose.RS256, claims, "at+jwt")
 	if err != nil {
 		e.t.Fatal(err)
 	}

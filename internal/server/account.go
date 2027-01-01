@@ -264,7 +264,7 @@ func (s *Server) handleAccountPassword(w http.ResponseWriter, r *http.Request, s
 // (from an app whose MFA policy is none) could replace the factor that
 // protects the account, as Entra and Okta also prevent.
 func needsFactorStepUp(sess *Session, u *store.User) bool {
-	return !hasMFA(sess.AMR) && (u.TOTPEnabled || len(u.Passkeys) > 0)
+	return !hasMFA(sess.AMR) && u.HasSecondFactor()
 }
 
 // factorStepUp sends a session that needsFactorStepUp through the step-up,

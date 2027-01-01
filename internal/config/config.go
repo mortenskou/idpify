@@ -255,10 +255,6 @@ type ProvisioningSeed struct {
 	CycleInterval string `json:"cycle_interval"`
 }
 
-// CycleEvery is the target's cycle interval, 0 for none. The value has
-// been checked when loading.
-func (p ProvisioningSeed) CycleEvery() time.Duration { return CycleDuration(p.CycleInterval) }
-
 // Bounds of a provisioning target's cycle_interval.
 const (
 	MinCycleInterval = time.Minute

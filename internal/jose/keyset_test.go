@@ -40,7 +40,7 @@ func TestKeySetVerifyByKID(t *testing.T) {
 	ks := KeySet{Current: k2, Previous: []*Signer{k1}}
 	claims := map[string]any{"sub": "alice"}
 
-	tok, err := ks.Sign(claims, "JWT")
+	tok, err := ks.SignAlg(RS256, claims, "JWT")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestKeySetJWKS(t *testing.T) {
 func TestKeySetSignWithKID(t *testing.T) {
 	k := newTestSigner(t)
 	ks := KeySet{Current: k}
-	tok, err := ks.SignWithKID(map[string]any{"sub": "x"}, "JWT", "idpify-unknown-kid")
+	tok, err := ks.SignAlgWithKID(RS256, map[string]any{"sub": "x"}, "JWT", "idpify-unknown-kid")
 	if err != nil {
 		t.Fatal(err)
 	}

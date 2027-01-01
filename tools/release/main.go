@@ -35,7 +35,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -410,8 +409,6 @@ var allTargets = []target{
 	{"darwin", "amd64"}, {"darwin", "arm64"},
 	{"windows", "amd64"}, {"windows", "arm64"},
 }
-
-func hostTarget() target { return target{runtime.GOOS, runtime.GOARCH} }
 
 type buildOptions struct {
 	Tag     string

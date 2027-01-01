@@ -33,7 +33,6 @@ const (
 	NSProtocol  = "urn:oasis:names:tc:SAML:2.0:protocol"
 	NSAssertion = "urn:oasis:names:tc:SAML:2.0:assertion"
 	NSDSig      = "http://www.w3.org/2000/09/xmldsig#"
-	NSMetadata  = "urn:oasis:names:tc:SAML:2.0:metadata"
 )
 
 // Attr is an unprefixed attribute.
@@ -78,16 +77,6 @@ func (n *Node) Attr(name string) string {
 		}
 	}
 	return ""
-}
-
-// Find returns the first direct child with the given name.
-func (n *Node) Find(name string) *Node {
-	for _, c := range n.Children {
-		if c.Name == name {
-			return c
-		}
-	}
-	return nil
 }
 
 // Canonical renders n as a standalone exc-c14n subtree.

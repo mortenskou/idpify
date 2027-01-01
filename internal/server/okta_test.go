@@ -70,7 +70,7 @@ func TestOktaIssuer(t *testing.T) {
 
 	// Spec: emulation-profiles / Token with the configured issuer refused
 	now := time.Now()
-	plain, err := e.srv.keys().set.Sign(map[string]any{"iss": e.ts.URL, "sub": "alice", "uid": "00uixa271s6x7qt8I0h7", "aud": "api://default",
+	plain, err := e.srv.keys().set.SignAlg(jose.RS256, map[string]any{"iss": e.ts.URL, "sub": "alice", "uid": "00uixa271s6x7qt8I0h7", "aud": "api://default",
 		"cid": "web", "client_id": "web", "iat": now.Unix(), "nbf": now.Unix(), "exp": now.Add(time.Hour).Unix(), "scope": "openid"}, "at+jwt")
 	if err != nil {
 		t.Fatal(err)
@@ -442,7 +442,7 @@ func TestOktaDeletedUser(t *testing.T) {
 	}
 	// A token without uid (an app-only token) names no user either.
 	now := time.Now()
-	appOnly, err := e.srv.keys().set.Sign(map[string]any{"iss": e.ts.URL + oktaDefault, "sub": "bob", "client_id": "web", "cid": "web",
+	appOnly, err := e.srv.keys().set.SignAlg(jose.RS256, map[string]any{"iss": e.ts.URL + oktaDefault, "sub": "bob", "client_id": "web", "cid": "web",
 		"iat": now.Unix(), "nbf": now.Unix(), "exp": now.Add(time.Hour).Unix(), "scope": "openid"}, "at+jwt")
 	if err != nil {
 		t.Fatal(err)
@@ -546,7 +546,7 @@ func TestOktaLogout(t *testing.T) {
 	_, bobID := e.oktaSignedIn("bob", "bob-pass")
 	claims := payload(t, aliceID)
 	claims["iss"] = e.ts.URL
-	plain, err := e.srv.keys().set.Sign(claims, "JWT")
+	plain, err := e.srv.keys().set.SignAlg(jose.RS256, claims, "JWT")
 	if err != nil {
 		t.Fatal(err)
 	}

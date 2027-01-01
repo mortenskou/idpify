@@ -27,7 +27,7 @@ func p384JWK(k *ecdsa.PrivateKey, kid string) map[string]any {
 // kid is empty).
 func clientToken(t *testing.T, s *Signer, kid string) string {
 	t.Helper()
-	h := map[string]any{"alg": s.Algorithm(), "typ": "JWT"}
+	h := map[string]any{"alg": s.alg(), "typ": "JWT"}
 	if kid != "" {
 		h["kid"] = kid
 	}

@@ -161,7 +161,7 @@ func TestKeySetOrderWithAddedAlgs(t *testing.T) {
 	ks.Others[ES256] = Pair{Current: mustSignerAlg(t, ES256, newECKey(t))}
 	var got []string
 	for _, s := range ks.Signers() {
-		got = append(got, s.Algorithm())
+		got = append(got, s.alg())
 	}
 	if want := "RS256,PS256,ES256,RS384,RS512,ES384,EdDSA"; strings.Join(got, ",") != want {
 		t.Fatalf("order %v, want %s", got, want)

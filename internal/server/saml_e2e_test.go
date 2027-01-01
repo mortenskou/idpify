@@ -290,7 +290,11 @@ func TestSAMLPostBindingSignatures(t *testing.T) {
 	if res.StatusCode != http.StatusSeeOther || !strings.HasPrefix(res.Header.Get("Location"), "http://sp.test/slo?SAMLResponse=") {
 		t.Fatalf("signed LogoutRequest: %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
-	lr.Find("saml:NameID").Text = "mallory@x.test"
+	for _, c := range lr.Children {
+		if c.Name == "saml:NameID" {
+			c.Text = "mallory@x.test"
+		}
+	}
 	res, _ = b.post("/saml/slo", url.Values{"SAMLRequest": {base64.StdEncoding.EncodeToString([]byte(lr.Canonical()))}})
 	if res.StatusCode != 400 {
 		t.Fatalf("tampered LogoutRequest: %d", res.StatusCode)
