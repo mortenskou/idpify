@@ -1,10 +1,11 @@
 # Emulation profiles
 
-How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In, Firebase Authentication, a Keycloak realm or Sign in with Apple against IdPify.
+How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In, Firebase Authentication, a Keycloak realm, Sign in with Apple or Azure AD B2C against IdPify.
 
 - [Loopback redirect URIs](#loopback-redirect-uris)
 - [Account picker (Entra and Google)](#account-picker-entra-and-google)
 - [Replacing Entra ID](#replacing-entra-id)
+  - [Entra External ID tenants](#entra-external-id-tenants)
 - [Replacing Amazon Cognito](#replacing-amazon-cognito)
 - [Replacing Okta](#replacing-okta)
 - [Replacing Auth0](#replacing-auth0)
@@ -12,6 +13,7 @@ How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-
 - [Replacing Firebase Authentication](#replacing-firebase-authentication)
 - [Replacing Keycloak](#replacing-keycloak)
 - [Replacing Sign in with Apple](#replacing-sign-in-with-apple)
+- [Replacing Azure AD B2C](#replacing-azure-ad-b2c)
 
 An emulation profile makes IdPify present the protocol surface of a hosted identity provider: its issuer, endpoint paths, discovery documents, claims and SAML attribute names. An app built against that provider can then be tested without changing its configuration beyond the host. This is compatibility with the provider's protocols for testing; IdPify is not affiliated with any provider, and shows no provider branding. Provider and product names are trademarks of their owners and are used only to say what is emulated.
 
@@ -22,7 +24,7 @@ An emulation profile makes IdPify present the protocol surface of a hosted ident
 }
 ```
 
-- **The profiles:** `none` (the default, also when `profile` is empty or the block is left out), `entra` ([Replacing Entra ID](#replacing-entra-id)), `cognito` ([Replacing Amazon Cognito](#replacing-amazon-cognito)), `okta` ([Replacing Okta](#replacing-okta)), `auth0` ([Replacing Auth0](#replacing-auth0)), `google` ([Replacing Google Sign-In](#replacing-google-sign-in)), `firebase` ([Replacing Firebase Authentication](#replacing-firebase-authentication)), `keycloak` ([Replacing Keycloak](#replacing-keycloak)) and `apple` ([Replacing Sign in with Apple](#replacing-sign-in-with-apple)). Each profile's settings are an object under `emulate` named after it. They are checked when the file is loaded, even for a profile that is not chosen, and a chosen profile without its required settings stops the server with a message naming the setting.
+- **The profiles:** `none` (the default, also when `profile` is empty or the block is left out), `entra` ([Replacing Entra ID](#replacing-entra-id)), `cognito` ([Replacing Amazon Cognito](#replacing-amazon-cognito)), `okta` ([Replacing Okta](#replacing-okta)), `auth0` ([Replacing Auth0](#replacing-auth0)), `google` ([Replacing Google Sign-In](#replacing-google-sign-in)), `firebase` ([Replacing Firebase Authentication](#replacing-firebase-authentication)), `keycloak` ([Replacing Keycloak](#replacing-keycloak)), `apple` ([Replacing Sign in with Apple](#replacing-sign-in-with-apple)) and `b2c` ([Replacing Azure AD B2C](#replacing-azure-ad-b2c)). Each profile's settings are an object under `emulate` named after it. They are checked when the file is loaded, even for a profile that is not chosen, and a chosen profile without its required settings stops the server with a message naming the setting.
 - **IdPify's own endpoints stay:** the web UI, `/static/`, the test API, SAML and the root OIDC endpoints work as without a profile, except the root paths a profile presents as its provider's (Google's `/token`, `/revoke` and discovery; root discovery under the Auth0 and Apple profiles and Okta's `org` server). A profile's endpoints are extra paths next to them, and tokens from either are the same.
 - **The provider's paths offer only what the provider offers:** there, a grant the provider lacks is refused with the provider's error, discovery leaves out what it lacks, and a DPoP proof is ignored (tokens stay `Bearer`) where it has no DPoP, so an app set up to use something its provider doesn't have fails in tests as it would in production. IdPify's other root paths and the test API keep every feature on purpose: to use the password grant, CIBA or token exchange under any profile, send it to `/token` (its tokens carry the profile's issuer and claims) or use `/test/token`. Faults work everywhere. Where a provider doesn't document its error text, the error code follows RFC 6749 and the description is IdPify's; don't test for it.
 
@@ -36,8 +38,9 @@ An emulation profile makes IdPify present the protocol surface of a hosted ident
 | `firebase` | nothing: Firebase has no OAuth server of its own, so IdPify's flows issue its tokens | nothing | as at `/token` |
 | `keycloak` | on-behalf-of and any other grant Keycloak lacks: 400 `unsupported_grant_type` `Unsupported grant_type` | the `jwt-bearer` grant type | as at `/token` |
 | `apple` | at `/auth/token`, anything but `authorization_code` and `refresh_token`: 400 `{"error":"unsupported_grant_type"}` and nothing else | Apple's document lists its own members only: no grant types, userinfo, introspection, registration, PAR, device authorization, CIBA or DPoP | ignored |
+| `b2c` | at a policy's token path, anything but `authorization_code`, `refresh_token` and `client_credentials`: 400 `unsupported_grant_type` with `AADB2C90086` | the other grant types, userinfo, introspection, revocation, registration, PAR, DPoP | ignored |
 
-- **Mutual TLS:** only the Keycloak realm's paths offer [mutual TLS](oidc.md#mutual-tls) client authentication and certificate-bound tokens. The other providers' paths refuse a `tls_client_auth` or `self_signed_tls_client_auth` client with 401 `invalid_client` and a client with `tls_client_certificate_bound_access_tokens` with 400 `invalid_request`, and their discovery lists neither (Entra, Cognito, Google, Firebase and Apple have no mTLS; Okta and Auth0 offer it at a separate host IdPify does not emulate).
+- **Mutual TLS:** only the Keycloak realm's paths offer [mutual TLS](oidc.md#mutual-tls) client authentication and certificate-bound tokens. The other providers' paths refuse a `tls_client_auth` or `self_signed_tls_client_auth` client with 401 `invalid_client` and a client with `tls_client_certificate_bound_access_tokens` with 400 `invalid_request`, and their discovery lists neither (Entra, Cognito, Google, Firebase, Apple and B2C have no mTLS; Okta and Auth0 offer it at a separate host IdPify does not emulate).
 - **Upgrading:** earlier versions accepted every grant at a profile's token path and listed every feature in its discovery. A test that used a grant from the table there now gets the provider's error: send it to `/token` instead, or, under the Google profile, where `/token` is Google's, get its tokens from `/test/token`.
 - **One profile per server.** A server has one OIDC issuer, and the profile decides it. To test an app that signs in through two providers, run two instances, each with its own small config file:
 
@@ -124,6 +127,16 @@ Library settings (MSAL for Python is checked against IdPify; the others follow t
 Differences from Entra ID: `sub` is the same for every app (Entra's differs per app); an API's App ID URI is always `api://<client_id>`, and there are no pre-authorized client applications (see [APIs and token exchange](oidc.md#apis-and-token-exchange)); there are no v1.0 endpoints, WS-Federation metadata or Microsoft Graph; groups are names, not object IDs.
 
 Example: [`examples/emulate-entra-msal-python`](../examples/emulate-entra-msal-python/) (MSAL for Python), and [`examples/ci-azure-pipelines`](../examples/ci-azure-pipelines/) for a pipeline.
+
+### Entra External ID tenants
+
+An app built for Microsoft Entra External ID (an external tenant at `{tenant}.ciamlogin.com`) uses the Entra profile with `external_id`:
+
+```json
+"emulate": {"profile": "entra", "entra": {"tenant_id": "6f1c2e4a-0b9d-4c3e-8a7f-123456789abc", "external_id": true}}
+```
+
+Everything above applies, with what External ID tenants don't have left out: the `common` and `organizations` paths and `/common/userrealm/` answer 404, and the password grant (ROPC, which External ID does not support) is refused at the tenant token path with `AADSTS70003`; `/token` still takes it for tests. The overview shows "Entra External ID". MSAL's authority is `https://idp.test/{tenant_id}` as above, in place of `https://{tenant}.ciamlogin.com/`. Not emulated: native authentication, and the `{tenant}.ciamlogin.com` host itself (IdPify's issuer host stands for it).
 
 ## Replacing Amazon Cognito
 
@@ -441,3 +454,50 @@ Here IdPify runs at `http://idp.test:8080`:
 Not emulated: the native flows (AuthenticationServices), server-to-server notifications (email disabled, consent revoked, account deleted), account transfer between teams (`transfer_sub`), Sign in with Apple at Work & School, the user stopping use of Apple ID with the app (delete the client or use `/test/reset`), and mail through the relay. Apple has no OpenID Connect logout; IdPify's `/logout` works as without the profile.
 
 Example: [`examples/emulate-apple`](../examples/emulate-apple/).
+
+## Replacing Azure AD B2C
+
+Choose the B2C profile, and an app built for Azure AD B2C (user flows such as `B2C_1_signupsignin1`, or custom policies) can use IdPify with only its host changed. This is compatibility with B2C's OpenID Connect surface for testing; IdPify is not affiliated with Microsoft, and shows no Microsoft branding.
+
+```json
+"emulate": {"profile": "b2c", "b2c": {"tenant": "contosob2c", "tenant_id": "8a7f1c2e-4a0b-4d9c-8e3a-1234567890ab",
+  "policies": ["B2C_1_signupsignin1", "B2C_1A_signin"], "policy_claim": "tfp"}}
+```
+
+`tenant` (the name in `{tenant}.onmicrosoft.com`) and `tenant_id` are required; `policies` defaults to `["B2C_1_signupsignin1"]` and `policy_claim` to `tfp`.
+
+B2C's paths are served on IdPify's host, for every policy and with both tenant forms, `{tenant}.onmicrosoft.com` and the tenant ID. Here for `contosob2c` and `B2C_1_signupsignin1`:
+
+| Path | What |
+|---|---|
+| `/contosob2c.onmicrosoft.com/B2C_1_signupsignin1/v2.0/.well-known/openid-configuration` | the policy's discovery |
+| `/contosob2c.onmicrosoft.com/B2C_1_signupsignin1/oauth2/v2.0/authorize` | authorization |
+| `/contosob2c.onmicrosoft.com/B2C_1_signupsignin1/oauth2/v2.0/token` | token |
+| `/contosob2c.onmicrosoft.com/B2C_1_signupsignin1/oauth2/v2.0/logout` | sign-out |
+| `/contosob2c.onmicrosoft.com/B2C_1_signupsignin1/discovery/v2.0/keys` | JWKS |
+
+The policy segment may also be in lower case, or left out with the policy in `p` (`/contosob2c.onmicrosoft.com/oauth2/v2.0/authorize?p=B2C_1_signupsignin1`, any case), as MSAL sends it. A policy that is not configured is not served: 404 in the path, a 400 page in `p`.
+
+- **Issuer:** `{issuer}/{tenant_id}/v2.0/`, with the trailing slash, in every token and discovery document (B2C's default "issuer claim" setting).
+- **Claims:** `sub` and `oid` are the user's object ID (a GUID derived from the user, the same for every app), `ver` is `1.0`, and `tfp` names the policy the sign-in went through, as configured (`acr` instead with `"policy_claim": "acr"`). ID tokens carry `emails` (an array with the user's email), `name`, `given_name` and `family_name` (custom claims of those names, else `name` split at the first space), and no `email`, `preferred_username`, `groups` or IdPify's `acr`. `amr`, `auth_time` and `sid` stay.
+- **APIs:** an API is a client with `api_scopes`, and its scopes are named in B2C's form, `https://contosob2c.onmicrosoft.com/{api client ID}/{scope}` (or `/.default`). The access token has `aud` the API, `scp` and `azp`.
+- **Policies are kept apart:** a code or refresh token can be redeemed only at the token path of the policy that issued it; at another (or for a code from IdPify's own `/authorize`) the answer is 400 `invalid_grant` with `AADB2C90088`, and the code is used up.
+- **Grants:** authorization code (with PKCE), refresh (with `offline_access`) and client credentials. Other grants are refused with `AADB2C90086`; the test-mode password grant still works at `/token`.
+- **Errors:** every refusal at a policy's token path keeps its `error` and has an `error_description` of `AADB2C<code>: `, a text, and `Correlation ID` and `Timestamp` lines: `invalid_grant` `AADB2C90080`, `invalid_client` `AADB2C90081`, `invalid_request` `AADB2C90083`, `unsupported_grant_type` `AADB2C90086`, `invalid_scope` `AADB2C90117`. Microsoft documents the codes but not which error carries each, so test for the code, not the text. A cancelled sign-in returns `error=access_denied` with `AADB2C90091`.
+- **Token response:** also `not_before` and `expires_on` (Unix times), `id_token_expires_in`, and with a refresh token `refresh_token_expires_in`.
+- **Sign-out:** the policy's logout path ends the session as `/logout` does. It redirects only to a registered `post_logout_redirect_uri` (B2C can be set to allow any; IdPify never redirects to an unregistered URI).
+- **RS256 only**, as B2C signs with RS256.
+- **Faults:** `b2c_wrong_policy` names `B2C_1_wrong_policy` in `tfp`, for apps that must check which policy a token comes from (a sign-in token used for a password reset flow, for instance); `b2c_acr_policy` puts the policy in `acr` instead of `tfp`, the older policies' form. The built-in faults keep working. The B2C faults are accepted in the config file and the admin form only with the profile.
+- **Seeing it:** the admin overview shows "Azure AD B2C", the issuer and each policy's discovery URL.
+
+Here IdPify runs at `https://idp.test`:
+
+| Library | Settings |
+|---|---|
+| MSAL.js | `authority: "https://idp.test/contosob2c.onmicrosoft.com/B2C_1_signupsignin1"`, `knownAuthorities: ["idp.test"]`. |
+| Microsoft.Identity.Web | `"Instance": "https://idp.test/"`, `"Domain": "contosob2c.onmicrosoft.com"`, `"SignUpSignInPolicyId": "B2C_1_signupsignin1"`, `"ClientId"`. |
+| Generic OIDC libraries | the policy's discovery URL above. |
+
+Not emulated: the `tfp` issuer form, ROPC user flows, custom policy (Identity Experience Framework) behaviour, sign-up, profile edit and password reset pages (and their `newUser`, `idp` and `AADB2C90118`), SSO isolation and the "Require ID Token in logout requests" setting, custom domains, and `prompt` values other than IdPify's.
+
+Example: [`examples/emulate-b2c`](../examples/emulate-b2c/).

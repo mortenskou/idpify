@@ -76,7 +76,7 @@ func (s *Server) resolveScope(scope string) (*apiTarget, *oauthError) {
 		if slices.Contains(oidcScopes, sc) || slices.Contains(s.prof.extraScopes, sc) {
 			continue
 		}
-		id, name, ok := apiScopeParts(sc)
+		id, name, ok := apiScopeParts(s.unprefixScope(sc))
 		var c *store.Client
 		if ok {
 			if found, err := s.store.Client(id); err == nil && len(found.APIScopes) > 0 {
@@ -289,4 +289,12 @@ func (s *Server) addressedTo(claims map[string]any, id string) bool {
 		return slices.Contains(a, any(id))
 	}
 	return false
+}
+
+// unprefixScope removes the profile's API scope prefix from sc, if any.
+func (s *Server) unprefixScope(sc string) string {
+	if f := s.prof.apiScopePrefix; f != nil {
+		return strings.TrimPrefix(sc, f(s))
+	}
+	return sc
 }

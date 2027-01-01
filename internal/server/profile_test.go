@@ -149,6 +149,7 @@ var profileSamples = map[string]string{
 	"google":   googleBlock,
 	"keycloak": keycloakBlock,
 	"apple":    appleWith(""),
+	"b2c":      b2cWith(""),
 	// With the Identity Toolkit, so its routes are checked too.
 	"firebase": firebaseWith(`"toolkit_client": "web"`) +
 		`"clients": [{"client_id": "web", "client_secret": "s", "redirect_uris": ["http://app.test/cb"]}],`,

@@ -731,6 +731,11 @@ func TestProfileRoutesCORSAlias(t *testing.T) {
 			if method, path, _ := strings.Cut(rt.pattern, " "); roots == nil && method == "GET" {
 				rec := httptest.NewRecorder()
 				rt.h(rec, httptest.NewRequest("GET", path, nil))
+				// B2C's paths without a policy segment take it from p.
+				if b := srv.cfg.B2C(); b != nil && rec.Code == http.StatusNotFound {
+					rec = httptest.NewRecorder()
+					rt.h(rec, httptest.NewRequest("GET", path+"?p="+b.Policies[0], nil))
+				}
 				var doc map[string]any
 				json.Unmarshal(rec.Body.Bytes(), &doc)
 				switch {

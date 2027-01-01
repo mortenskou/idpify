@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/mortenskou/idpify/internal/config"
@@ -58,6 +59,17 @@ var entraProfile = profile{
 	// separate "Revoke sessions" step.
 	reenableKeepsRefresh: true,
 }
+
+// entraExternalProfile is the Entra profile for an External ID
+// (external, customer) tenant, entra.external_id: no password grant (ROPC
+// is not supported there), and no multi-tenant paths or user realm
+// discovery (entraRoutes).
+var entraExternalProfile = func() profile {
+	p := entraProfile
+	p.label = "Entra External ID"
+	p.grants = slices.DeleteFunc(slices.Clone(entraProfile.grants), func(g string) bool { return g == "password" })
+	return p
+}()
 
 // entraUnsupportedGrant is Entra's refusal of a grant it lacks: AADSTS70003
 // in Entra's error body (entraError). The description's wording is
@@ -133,7 +145,11 @@ func entraGroupsOverage(s *Server, c claimCtx, m map[string]any) {
 // answer CORS as the root paths they stand for.
 func entraRoutes(s *Server) []route {
 	var rs []route
-	for _, tenant := range []string{s.cfg.EntraTenantID(), "common", "organizations"} {
+	tenants := []string{s.cfg.EntraTenantID(), "common", "organizations"}
+	if s.cfg.EntraExternalID() {
+		tenants = tenants[:1]
+	}
+	for _, tenant := range tenants {
 		p := "/" + tenant
 		rs = append(rs,
 			route{"GET " + p + "/v2.0/.well-known/openid-configuration", s.tenantDiscovery(tenant), "/.well-known/openid-configuration"},
@@ -145,6 +161,9 @@ func entraRoutes(s *Server) []route {
 		if s.cfg.DeviceFlow.Enabled {
 			rs = append(rs, route{"POST " + p + "/oauth2/v2.0/devicecode", s.handleDeviceAuthorization, "/device_authorization"})
 		}
+	}
+	if s.cfg.EntraExternalID() {
+		return rs
 	}
 	// A literal prefix rather than a {username} wildcard (profile routes
 	// have none); the handler takes exactly one segment after it.

@@ -3001,3 +3001,117 @@ With the Apple profile the admin overview SHALL show the Apple issuer, discovery
 - **GIVEN** the Apple profile and a signed-in admin
 - **WHEN** the admin opens the overview
 - **THEN** it shows `https://appleid.apple.com` and `{issuer}/auth/keys`
+
+### Requirement: B2C profile setting
+The configuration SHALL accept `emulate.profile` `b2c` with `emulate.b2c.tenant` (3 to 26 lower-case letters and digits), `tenant_id` (a GUID), `policies` (names starting `B2C_1_` or `B2C_1A_`, unique ignoring case; default `["B2C_1_signupsignin1"]`) and `policy_claim` (`tfp`, the default, or `acr`). Loading MUST fail when the tenant or tenant ID is missing or a setting is malformed.
+
+#### Scenario: B2C profile chosen
+- **GIVEN** a configuration with `emulate.profile` `b2c`, `tenant` `contosob2c` and a tenant ID
+- **WHEN** the server starts
+- **THEN** it starts with the B2C profile and the default policy `B2C_1_signupsignin1`
+
+#### Scenario: Invalid B2C settings
+- **GIVEN** the B2C profile without `tenant_id`, or with `tenant` `Contoso`, a policy `signin`, the policies `B2C_1_a` and `b2c_1_A`, or `policy_claim` `sub`
+- **WHEN** the configuration is loaded
+- **THEN** loading fails with a message naming the setting
+
+### Requirement: B2C paths and discovery
+Under the B2C profile the server SHALL serve B2C's discovery, authorize, token, logout and key paths under `/{t}/{policy}/` for every configured policy (as configured and in lower case) and both tenant segments (`{tenant}.onmicrosoft.com`, the tenant ID), and the same paths without the policy segment with the policy in `p` (ignoring case). The issuer MUST be `{issuer}/{tenant_id}/v2.0/`, and each discovery document MUST name its own policy's endpoints. An unknown policy MUST NOT be served.
+
+#### Scenario: B2C discovery per policy
+- **GIVEN** the B2C profile with policies `B2C_1_signin` and `B2C_1A_custom`
+- **WHEN** an app fetches `/contosob2c.onmicrosoft.com/b2c_1_signin/v2.0/.well-known/openid-configuration` and `/{tenant_id}/v2.0/.well-known/openid-configuration?p=B2C_1A_CUSTOM`
+- **THEN** both answer 200 with issuer `{issuer}/{tenant_id}/v2.0/`, and each document's `authorization_endpoint`, `token_endpoint`, `end_session_endpoint` and `jwks_uri` name its own policy
+
+#### Scenario: Unknown B2C policy
+- **GIVEN** the B2C profile with policy `B2C_1_signin`
+- **WHEN** an app requests `/contosob2c.onmicrosoft.com/B2C_1_other/oauth2/v2.0/authorize` or `/contosob2c.onmicrosoft.com/oauth2/v2.0/authorize?p=B2C_1_other`
+- **THEN** the first is 404 and the second 400, and no sign-in starts
+
+### Requirement: B2C tokens and claims
+Tokens issued at a B2C policy's paths SHALL carry `sub` and `oid` the user's object ID, `ver` `1.0` and the policy in `tfp` (or `acr`); the ID token `emails` (an array), `name`, `given_name` and `family_name`, and no `email`, `preferred_username` or `groups`. An API access token MUST carry `aud` the API, `scp` and `azp`. The token response MUST carry `not_before`, `expires_on` and `id_token_expires_in`, and `refresh_token_expires_in` with a refresh token.
+
+#### Scenario: B2C code flow
+- **GIVEN** the B2C profile and a client `web` with redirect URI `http://app.test/cb`
+- **WHEN** alice signs in through `/contosob2c.onmicrosoft.com/B2C_1_signin/oauth2/v2.0/authorize` and `web` redeems the code at the same policy's token path
+- **THEN** the ID token has issuer `{issuer}/{tenant_id}/v2.0/`, `tfp` `B2C_1_signin`, `ver` `1.0`, `sub` equal to `oid`, `emails` `["alice@x.test"]` and no `email` or `preferred_username`, and the response has `not_before`, `expires_on` and `id_token_expires_in`
+
+#### Scenario: B2C API scope
+- **GIVEN** the B2C profile and an API client `api` exposing `read`
+- **WHEN** `web` asks for `https://contosob2c.onmicrosoft.com/api/read` and, in another request, `https://contosob2c.onmicrosoft.com/api/write`
+- **THEN** the first access token has `aud` `api`, `scp` `read` and `azp` `web`, and the second request is refused with `invalid_scope`
+
+### Requirement: B2C policy binding
+A code or refresh token issued at a B2C policy SHALL be redeemable only at that policy's token path. At another policy's token path, or for a code issued at IdPify's own `/authorize`, the answer MUST be 400 `invalid_grant` with `AADB2C90088` and the code MUST be used up.
+
+#### Scenario: Code redeemed at its policy
+- **GIVEN** a code issued at policy `B2C_1_signin`
+- **WHEN** `web` redeems it at `/contosob2c.onmicrosoft.com/oauth2/v2.0/token?p=b2c_1_signin`
+- **THEN** the answer is 200
+
+#### Scenario: Code redeemed at another policy
+- **GIVEN** a code issued at policy `B2C_1_signin`, and a refresh token issued at it
+- **WHEN** `web` redeems them at `B2C_1A_custom`'s token path
+- **THEN** each answer is 400 `invalid_grant` whose `error_description` starts with `AADB2C90088: `, and the code cannot be redeemed afterwards
+
+### Requirement: B2C grants and errors
+A B2C policy's token path SHALL accept the authorization code, refresh and client credentials grants and refuse every other with 400 `unsupported_grant_type` and `AADB2C90086`. Every refusal there MUST keep its `error` and have an `error_description` of `AADB2C<code>: `, a text, and lines `Correlation ID: <GUID>` and `Timestamp: <time>`. A cancelled sign-in at a B2C authorization path MUST return `error=access_denied` with an `error_description` starting `AADB2C90091: `.
+
+#### Scenario: Grants B2C lacks
+- **GIVEN** the B2C profile and the test-mode password grant turned on
+- **WHEN** `web` sends the password grant to a policy's token path
+- **THEN** the answer is 400 `unsupported_grant_type` with `AADB2C90086: ` and a `Correlation ID` line, and the password grant at `/token` still works
+
+#### Scenario: B2C cancelled sign-in
+- **GIVEN** a sign-in started at a B2C policy's authorization path
+- **WHEN** the user cancels it
+- **THEN** the app's redirect URI gets `error=access_denied`, an `error_description` starting `AADB2C90091: ` and the request's `state`
+
+#### Scenario: B2C client refused
+- **GIVEN** the B2C profile
+- **WHEN** `web` redeems a code at a policy's token path with a wrong client secret
+- **THEN** the answer is 401 `invalid_client` with `AADB2C90081: ` and the code stays unused
+
+### Requirement: B2C profile faults
+The faults `b2c_wrong_policy` and `b2c_acr_policy` SHALL apply under the B2C profile only: `b2c_wrong_policy` MUST set `tfp` (or `acr`) to `B2C_1_wrong_policy`, and `b2c_acr_policy` MUST put the policy in `acr` and leave out `tfp`. The configuration MUST refuse them under another profile.
+
+#### Scenario: Wrong policy claim
+- **GIVEN** client `web` with fault `b2c_wrong_policy`
+- **WHEN** alice signs in at `B2C_1_signin`
+- **THEN** the ID token's `tfp` is `B2C_1_wrong_policy`
+
+#### Scenario: Policy in acr
+- **GIVEN** client `web` with fault `b2c_acr_policy`
+- **WHEN** alice signs in at `B2C_1_signin`
+- **THEN** the ID token's `acr` is `B2C_1_signin` and it has no `tfp`
+
+#### Scenario: B2C fault under another profile
+- **GIVEN** a configuration without the B2C profile whose client has fault `b2c_wrong_policy`
+- **WHEN** the configuration is loaded
+- **THEN** loading fails with a message that the fault needs the B2C profile
+
+### Requirement: B2C sign-out and overview
+A B2C policy's logout path SHALL end the session as `/logout` does, redirecting only to a registered `post_logout_redirect_uri`. Clients under the profile MUST use RS256. The admin overview MUST show "Azure AD B2C", the issuer and each policy's discovery URL.
+
+#### Scenario: B2C sign-out
+- **GIVEN** alice signed in through `B2C_1_signin`
+- **WHEN** the browser opens the policy's logout path with a registered `post_logout_redirect_uri` and, later, with an unregistered one
+- **THEN** the first ends the session and redirects there, and the second shows an error page without redirecting
+
+#### Scenario: B2C overview
+- **GIVEN** the B2C profile with policy `B2C_1_signin`
+- **WHEN** an admin opens the overview
+- **THEN** the Instance card shows "Azure AD B2C", and the issuer and the policy's discovery URL are listed
+
+### Requirement: Entra External ID setting
+With `emulate.entra.external_id` true the Entra profile SHALL behave as an External ID tenant: the `common` and `organizations` paths and user realm discovery MUST NOT be served, the password grant at the tenant token path MUST be refused with `AADSTS70003`, and the overview MUST show "Entra External ID". Without the setting nothing changes.
+
+#### Scenario: External ID tenant
+- **GIVEN** the Entra profile with `external_id` true and the test-mode password grant on
+- **WHEN** an app fetches the tenant's discovery, `/common/v2.0/.well-known/openid-configuration` and `/common/userrealm/alice`, and sends the password grant to the tenant token path
+- **THEN** the tenant's discovery answers 200, the other two 404, and the password grant 400 `unsupported_grant_type` with `AADSTS70003`
+
+#### Scenario: Workforce tenant unchanged
+- **GIVEN** the Entra profile without `external_id`
+- **WHEN** an app fetches `/common/v2.0/.well-known/openid-configuration` and sends the password grant to the tenant token path
+- **THEN** both answer 200

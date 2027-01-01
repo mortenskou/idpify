@@ -74,7 +74,7 @@ func (s *Server) describeScopes(scope string, fixed []string) []consentScope {
 		if name, ok := strings.CutPrefix(sc, claimItemPrefix); ok {
 			d = claimDescriptions[name]
 		}
-		if id, name, ok := apiScopeParts(sc); d == "" && ok {
+		if id, name, ok := apiScopeParts(s.unprefixScope(sc)); d == "" && ok {
 			if c, err := s.store.Client(id); err == nil && len(c.APIScopes) > 0 {
 				d = "Use " + displayName(c.Name, c.ID)
 				if name != ".default" {

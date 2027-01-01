@@ -43,6 +43,8 @@ type codeGrant struct {
 	Claims string
 	// First marks a code from a first authorization (Apple profile).
 	First bool
+	// Policy is the B2C policy the code was issued at.
+	Policy string
 }
 
 type refreshGrant struct {
@@ -66,6 +68,8 @@ type refreshGrant struct {
 	Org      string `json:"org,omitempty"`
 	// Claims is the sign-in's claims parameter, for refreshed ID tokens.
 	Claims string `json:"claims,omitempty"`
+	// Policy is the B2C policy the grant was issued at, "" for none.
+	Policy string `json:"policy,omitempty"`
 	// Grant identifies the grant: the refresh token and the access tokens
 	// issued with it or from it (opaqueGrant.Grant).
 	Grant string `json:"grant,omitempty"`
@@ -343,6 +347,8 @@ type authzSource struct {
 	// par: posted to the pushed authorization request endpoint, to be
 	// stored rather than run.
 	par bool
+	// policy: the provider's policy the request names (B2C), "" for none.
+	policy string
 	// loopback: how a loopback redirect URI's port may differ at the path
 	// the request came in at (loopbackFor).
 	loopback loopbackRule
@@ -360,7 +366,16 @@ type authzError struct {
 // a browser: it validates them, then stores the request and signs the user
 // in, or reports the error.
 func (s *Server) authorizeWith(w http.ResponseWriter, r *http.Request, q url.Values) {
-	p, _, aerr := s.validateAuthorization(r.Context(), q, authzSource{provider: s.onProviderSurface(r), loopback: s.loopbackFor(r)})
+	src := authzSource{provider: s.onProviderSurface(r), loopback: s.loopbackFor(r)}
+	if f := s.prof.policy; f != nil && src.provider {
+		name, ok := f(s, r)
+		if !ok {
+			s.renderError(w, r, http.StatusBadRequest, "Unknown policy", "The request names no policy, or one this tenant does not have. Name one of the configured policies in the path or in p.")
+			return
+		}
+		src.policy = name
+	}
+	p, _, aerr := s.validateAuthorization(r.Context(), q, src)
 	if p != nil {
 		noteClient(r, p.ClientID)
 	}
@@ -392,7 +407,7 @@ func (s *Server) validateAuthorization(ctx context.Context, q url.Values, src au
 	if !src.pushed && !src.object && strings.HasPrefix(q.Get("request_uri"), requestURIPrefix) {
 		mine := func(pr *pushedRequest) bool { return pr.ClientID == client.ID }
 		if pr, ok := s.pushed.takeIf(q.Get("request_uri"), mine); ok {
-			return s.validateAuthorization(ctx, pr.Params, authzSource{pushed: true, object: pr.SignedObject, provider: src.provider, loopback: src.loopback})
+			return s.validateAuthorization(ctx, pr.Params, authzSource{pushed: true, object: pr.SignedObject, provider: src.provider, loopback: src.loopback, policy: src.policy})
 		}
 	}
 	redirectURI, provided := q.Get("redirect_uri"), q.Get("redirect_uri") != ""
@@ -424,7 +439,7 @@ func (s *Server) validateAuthorization(ctx context.Context, q url.Values, src au
 		ClientID: client.ID, RedirectURI: redirectURI, RedirectURIProvided: provided, State: q.Get("state"),
 		Scope: s.withDefaultScopes(q.Get("scope")), Nonce: q.Get("nonce"), Prompt: q.Get("prompt"), LoginHint: q.Get("login_hint"),
 		ResponseMode: q.Get("response_mode"), CodeChallenge: q.Get("code_challenge"), CodeChallengeMethod: q.Get("code_challenge_method"),
-		Provider: src.provider, Loopback: src.loopback,
+		Provider: src.provider, Loopback: src.loopback, UserFlow: src.policy,
 	}
 	fail := func(code, desc string) (*Pending, url.Values, *authzError) {
 		return p, nil, &authzError{code: code, desc: desc}
@@ -735,7 +750,7 @@ func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Reque
 			s.oidcErrorRedirect(w, r, p, "server_error", "the client or the user no longer exists")
 			return
 		}
-		resp, oerr := s.buildTokens(r.Context(), c, u, p.Scope, p.Nonce, sess.Handle, sess.AuthTime, sess.AMR, tokenOpts{code: code, noAccessToken: !rt.token, lineage: lin, audience: p.Audience, org: p.Org, front: true, provider: p.Provider, claims: p.Claims, first: p.AppleFirst})
+		resp, oerr := s.buildTokens(r.Context(), c, u, p.Scope, p.Nonce, sess.Handle, sess.AuthTime, sess.AMR, tokenOpts{code: code, noAccessToken: !rt.token, lineage: lin, audience: p.Audience, org: p.Org, front: true, provider: p.Provider, claims: p.Claims, first: p.AppleFirst, policy: p.UserFlow})
 		if oerr != nil {
 			s.oidcErrorRedirect(w, r, p, oerr.code, oerr.desc)
 			return
@@ -755,7 +770,7 @@ func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Reque
 		s.codes.put(code, &codeGrant{
 			ClientID: p.ClientID, RedirectURI: p.RedirectURI, RedirectURIProvided: p.RedirectURIProvided, UserID: sess.UserID,
 			Scope: p.Scope, Nonce: p.Nonce, SID: sess.Handle, Challenge: p.CodeChallenge, Method: p.CodeChallengeMethod,
-			AuthTime: sess.AuthTime, AMR: sess.AMR, DPoPJKT: p.DPoPJKT, Lineage: lin, Audience: p.Audience, Org: p.Org, Offline: p.Offline, Claims: p.Claims, First: p.AppleFirst,
+			AuthTime: sess.AuthTime, AMR: sess.AMR, DPoPJKT: p.DPoPJKT, Lineage: lin, Audience: p.Audience, Org: p.Org, Offline: p.Offline, Claims: p.Claims, First: p.AppleFirst, Policy: p.UserFlow,
 		}, time.Minute)
 	}
 	s.addApp(sess, "oidc:"+p.ClientID)
@@ -871,7 +886,7 @@ func tokenError(w http.ResponseWriter, e oauthError) {
 }
 
 func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
-	if bw := s.bareErrors(w, r); bw != nil {
+	if bw := s.providerErrors(w, r); bw != nil {
 		defer bw.flush()
 		w = bw
 	}
@@ -963,6 +978,11 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			s.refuse(w, r, oauthError{400, "invalid_grant", "authorization code is invalid, expired or already used"}, refusalCode, 0)
 			return
 		}
+		// After the code is taken, as PKCE: another policy uses it up.
+		if oerr := s.policyMismatch(r, g.Policy); oerr != nil {
+			tokenError(w, *oerr)
+			return
+		}
 		if ru := f.Get("redirect_uri"); (g.RedirectURIProvided || ru != "") && ru != g.RedirectURI {
 			s.refuse(w, r, oauthError{400, "invalid_grant", "redirect_uri does not match the authorization request"}, refusalRedirectURI, 0)
 			return
@@ -1004,7 +1024,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			spaExp = s.now().Add(min(s.prof.spaRefresh, s.cfg.Tokens.RefreshTokenTTL.Duration))
 		}
 		s.issueTokens(r.Context(), w, client, u, g.Scope, g.Nonce, g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: true, jkt: jkt, x5t: x5t, provider: prov, lineage: g.Lineage,
-			grant: "authorization_code", audience: g.Audience, org: g.Org, offline: g.Offline, spaExpires: spaExp, claims: g.Claims, first: g.First})
+			grant: "authorization_code", audience: g.Audience, org: g.Org, offline: g.Offline, spaExpires: spaExp, claims: g.Claims, first: g.First, policy: g.Policy})
 	case "refresh_token":
 		// A profile that keeps or reuses refresh tokens, and a FAPI client
 		// (keepsRefresh), reads the grant;
@@ -1029,6 +1049,10 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 		if g.ClientID != client.ID {
 			s.refuse(w, r, oauthError{400, "invalid_grant", "refresh token is invalid or expired"}, refusalRefresh, aadstsInvalidGrant)
+			return
+		}
+		if oerr := s.policyMismatch(r, g.Policy); oerr != nil {
+			tokenError(w, *oerr)
 			return
 		}
 		if g.Revoked {
@@ -1104,7 +1128,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.issueTokens(r.Context(), w, client, u, scope, "", g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: !s.keepsRefresh(client), jkt: jkt, x5t: x5t, provider: prov, lineage: g.Lineage,
-			grant: "refresh_token", audience: g.Audience, org: g.Org, grantID: g.Grant, exchange: g.Exchange, keepScope: keep, spaExpires: g.SPAExpires, claims: g.Claims})
+			grant: "refresh_token", audience: g.Audience, org: g.Org, grantID: g.Grant, exchange: g.Exchange, keepScope: keep, spaExpires: g.SPAExpires, claims: g.Claims, policy: g.Policy})
 	case "client_credentials":
 		if client.Public {
 			tokenError(w, oauthError{400, "unauthorized_client", "public clients cannot use client_credentials"})
@@ -1217,6 +1241,8 @@ func (s *Server) issueTokens(ctx context.Context, w http.ResponseWriter, c *stor
 // tokenOpts says what else a token response holds, for the token endpoint
 // and the authorization endpoint alike.
 type tokenOpts struct {
+	// policy: the B2C policy of the grant, "" for none.
+	policy string
 	// first: the tokens come from a first authorization (Apple profile).
 	first bool
 	// claims is the sign-in's claims request parameter (JSON), "" for none.
@@ -1358,7 +1384,7 @@ func (s *Server) buildTokens(ctx context.Context, c *store.Client, u *store.User
 			at["sid"] = sid
 		}
 	}
-	atCtx := claimCtx{kind: claimsAccessToken, user: u, client: c, api: target, scope: atScope, lineage: lin, grant: o.grant, org: o.org}
+	atCtx := claimCtx{kind: claimsAccessToken, user: u, client: c, api: target, scope: atScope, lineage: lin, grant: o.grant, org: o.org, policy: o.policy}
 	s.profileClaims(atCtx, at)
 	s.profileFault(atCtx, at)
 	tokenType := "Bearer"
@@ -1489,7 +1515,7 @@ func (s *Server) buildTokens(ctx context.Context, c *store.Client, u *store.User
 				claims["nonce"] = nonce
 			}
 		}
-		idCtx := claimCtx{kind: claimsIDToken, user: u, client: c, scope: scope, lineage: lin, grant: o.grant, org: o.org, front: o.front, first: o.first}
+		idCtx := claimCtx{kind: claimsIDToken, user: u, client: c, scope: scope, lineage: lin, grant: o.grant, org: o.org, front: o.front, first: o.first, policy: o.policy}
 		s.profileClaims(idCtx, claims)
 		s.profileFault(idCtx, claims)
 		idToken, err := sign(idAlg, claims, "JWT", false)
@@ -1518,7 +1544,7 @@ func (s *Server) buildTokens(ctx context.Context, c *store.Client, u *store.User
 		if o.keepScope != "" {
 			kept = o.keepScope
 		}
-		g := &refreshGrant{ClientID: c.ID, UserID: u.ID, Scope: kept, SID: sid, AuthTime: authTime, AMR: amr, JKT: bound, X5T: boundCert, Lineage: lin, Org: o.org, Claims: o.claims,
+		g := &refreshGrant{ClientID: c.ID, UserID: u.ID, Scope: kept, SID: sid, AuthTime: authTime, AMR: amr, JKT: bound, X5T: boundCert, Lineage: lin, Org: o.org, Claims: o.claims, Policy: o.policy,
 			Grant: grantID, Exchange: o.exchange, Toolkit: o.toolkit, Issued: s.now()}
 		if target != nil && target.ByAudience {
 			g.Audience = target.Client.ID
@@ -1830,7 +1856,7 @@ func (s *Server) accessTokenOfUser(tok string, opaque bool, claims map[string]an
 }
 
 func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
-	if bw := s.bareErrors(w, r); bw != nil {
+	if bw := s.providerErrors(w, r); bw != nil {
 		defer bw.flush()
 		w = bw
 	}

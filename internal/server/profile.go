@@ -279,20 +279,29 @@ type profile struct {
 	// permission and nonce rules for id_token) at the provider's
 	// authorization path: a refusal's error code and description, or "".
 	authzRules func(q url.Values, rt responseType, rtOK bool) (code, desc string)
-	// cancelError is the error a cancelled sign-in answers at the
-	// provider's path, with no description ("" keeps access_denied).
-	cancelError string
+	// cancelParams are the parameters a cancelled sign-in answers at the
+	// provider's paths (nil keeps access_denied with IdPify's description).
+	cancelParams func(s *Server) map[string]string
 	// firstAuthorization runs before a provider request's answer: it may
 	// answer itself (done), or return the request to answer.
 	firstAuthorization func(s *Server, w http.ResponseWriter, r *http.Request, p *Pending, sess *Session) (*Pending, bool)
 	// authzResponse adds members to a provider request's successful
 	// authorization response.
-	authzResponse   func(s *Server, p *Pending, sess *Session, params map[string]string)
+	authzResponse func(s *Server, p *Pending, sess *Session, params map[string]string)
+	// policy is the policy (B2C's user flow) a request at the provider's
+	// paths names, from its path or a parameter; ok false when it names
+	// none or an unknown one. nil: requests name no policy.
+	policy func(s *Server, r *http.Request) (name string, ok bool)
+	// apiScopePrefix is a prefix a provider puts before API scopes (B2C's
+	// https://{tenant}.onmicrosoft.com/), removed before the API is found.
+	apiScopePrefix  func(s *Server) string
 	clientSecretJWT bool
-	// bareErrors: the token endpoint and revocation answer an error at the
-	// provider's paths as 400 with {"error": code} only (Apple's).
-	bareErrors bool
-	noDPoP     bool
+	// errorForm gives the status and body of an error answer at the
+	// provider's token and revocation paths (providerErrors), from the
+	// status, error code and description written; a nil body is
+	// {"error": code} only.
+	errorForm func(s *Server, status int, code, desc string) (int, any)
+	noDPoP    bool
 	// mtls: the provider offers mutual TLS client authentication and
 	// certificate-bound tokens at its paths (RFC 8705). Without it the
 	// provider surface refuses them and discovery does not list them.
@@ -351,6 +360,8 @@ type claimCtx struct {
 	// first says the token comes from the user's first authorization of
 	// the client (Apple profile).
 	first bool
+	// policy is the B2C policy of the grant (tokens only).
+	policy string
 }
 
 // route is one profile endpoint. alias names the root path of the CORS
@@ -376,11 +387,15 @@ var profiles = map[string]*profile{
 	config.ProfileFirebase: &firebaseProfile,
 	config.ProfileKeycloak: &keycloakProfile,
 	config.ProfileApple:    &appleProfile,
+	config.ProfileB2C:      &b2cProfile,
 }
 
 // profileFor returns the profile the configuration chooses. Loading has
 // already refused unknown names; anything else falls back to none.
 func profileFor(cfg *config.Config) *profile {
+	if cfg.EntraExternalID() {
+		return &entraExternalProfile
+	}
 	if p := profiles[cfg.Profile()]; p != nil {
 		return p
 	}

@@ -1,0 +1,17 @@
+{
+  "issuer": "http://localhost:${IDP_PORT:-8080}",
+  "listen": "127.0.0.1:${IDP_PORT:-8080}",
+  "in_memory": true,
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "emulate": {"profile": "b2c", "b2c": {"tenant": "contosob2c", "tenant_id": "8a7f1c2e-4a0b-4d9c-8e3a-1234567890ab",
+    "policies": ["B2C_1_signupsignin1", "B2C_1A_signin"]}},
+  "users": [
+    {"id": "alice-1", "username": "alice", "password": "alice-pass", "email": "alice@example.test", "name": "Alice Example"}
+  ],
+  "clients": [
+    {"client_id": "web", "client_secret": "${IDP_CLIENT_SECRET}", "name": "Example web app",
+     "redirect_uris": ["http://localhost:3000/callback"], "post_logout_redirect_uris": ["http://localhost:3000/"]},
+    {"client_id": "tasks-api", "client_secret": "${IDP_API_SECRET}", "name": "Tasks API",
+     "redirect_uris": ["http://localhost:3001/callback"], "api_scopes": ["tasks.read"]}
+  ]
+}
