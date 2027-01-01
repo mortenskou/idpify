@@ -113,6 +113,7 @@ internal/server
   persist.go                 sessions file (sessions.persist): load, save on change
   testapi.go                 test API (/test/reset, /test/token), only with test_mode.api_key
   testsignin.go              the test API's browser sign-in links: POST /test/users/{username}/sign-in makes one (signInLinks, 60 s, testAMR shared with /test/token), GET /test/sign-in/{token} takes it once and calls createSession
+  testsaml.go                the test API's SAML responses: POST /test/saml/response, built by buildSAMLResponse (samlidp.go, shared with sendSAMLResponse), no session
   testclock.go               the test clock: /test/clock moves the server clock forward (clockOffset, added by now); realNow is the clock without the move
   testapi_clients.go         test API for clients (PATCH /test/clients/{id}, checked by the admin form's checkClient) and lockout (/test/lockout, /test/users/{username}/lock)
   scim.go                    SCIM 2.0 provisioning client: reconciliation of users and groups, PATCH styles, outbound client, the request log

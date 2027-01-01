@@ -207,8 +207,43 @@ func (s *Server) sendSAMLResponse(w http.ResponseWriter, r *http.Request, p *Pen
 		s.renderError(w, r, 400, "Unknown service provider", "The service provider was removed during sign-in.")
 		return
 	}
-	nameID := u.Email
-	switch p.NameIDFormat {
+	xmlStr, nameID, err := s.buildSAMLResponse(sp, u, samlAnswer{ACSURL: p.ACSURL, RequestID: p.RequestID,
+		NameIDFormat: p.NameIDFormat, SessionIndex: sess.SAMLIndex, AuthTime: sess.AuthTime, AMR: sess.AMR})
+	if err != nil {
+		var ee encryptionError
+		if errors.As(err, &ee) {
+			s.renderError(w, r, 500, "Can't encrypt for this service provider", ee.err.Error())
+		} else {
+			s.renderError(w, r, 500, "Could not build SAML response", err.Error())
+		}
+		return
+	}
+	s.addApp(sess, "saml:"+sp.EntityID)
+	s.addSAMLParticipant(sess, SAMLParticipant{EntityID: sp.EntityID, NameID: nameID, Format: p.NameIDFormat})
+	s.postToSP(w, p.ACSURL, xmlStr, p.RelayState)
+}
+
+// samlAnswer is what a SAML Response answers: where it goes, the request
+// it answers (empty for IdP-initiated), and the sign-in it reports.
+type samlAnswer struct {
+	ACSURL, RequestID, NameIDFormat, SessionIndex string
+	AuthTime                                      time.Time
+	AMR                                           []string
+}
+
+// encryptionError is a service provider's encryption settings that cannot
+// be used.
+type encryptionError struct{ err error }
+
+func (e encryptionError) Error() string { return e.err.Error() }
+
+// buildSAMLResponse builds the signed (and, as the SP asks, encrypted)
+// Response for the user, with the SP's settings and fault, and returns it
+// with the NameID it names the user by. Every SAML Response for a sign-in
+// is built here: SSO and the test API.
+func (s *Server) buildSAMLResponse(sp *store.ServiceProvider, u *store.User, a samlAnswer) (xml, nameID string, err error) {
+	nameID = u.Email
+	switch a.NameIDFormat {
 	case saml.NameIDPersistent:
 		nameID = u.ID
 	case saml.NameIDTransient:
@@ -250,20 +285,19 @@ func (s *Server) sendSAMLResponse(w http.ResponseWriter, r *http.Request, p *Pen
 		}
 		attrs = append(attrs, saml.Attribute{Name: k, Values: vals})
 	}
-	attrs = append(attrs, saml.Attribute{Name: "amr", Values: sess.AMR})
+	attrs = append(attrs, saml.Attribute{Name: "amr", Values: a.AMR})
 	attrs = append(attrs, s.profileSAMLAttrs(u)...)
 	ctx := saml.ACPasswordProtected
-	if hasMFA(sess.AMR) {
+	if hasMFA(a.AMR) {
 		ctx = saml.ACRefedsMFA
 	}
 	enc, err := spEncryption(sp)
 	if err != nil {
-		s.renderError(w, r, 500, "Can't encrypt for this service provider", err.Error())
-		return
+		return "", "", encryptionError{err}
 	}
 	params := saml.ResponseParams{
-		Issuer: s.samlIssuer, Destination: p.ACSURL, Audience: sp.EntityID, InResponseTo: p.RequestID,
-		NameID: nameID, NameIDFormat: p.NameIDFormat, SessionIndex: sess.SAMLIndex, AuthnInstant: sess.AuthTime,
+		Issuer: s.samlIssuer, Destination: a.ACSURL, Audience: sp.EntityID, InResponseTo: a.RequestID,
+		NameID: nameID, NameIDFormat: a.NameIDFormat, SessionIndex: a.SessionIndex, AuthnInstant: a.AuthTime,
 		AuthnContext: ctx, Attributes: attrs, SignAssertion: true, SignResponse: sp.SignResponse, Fault: sp.Fault,
 		Now:      s.now(),
 		Lifetime: 5 * time.Minute,
@@ -278,14 +312,8 @@ func (s *Server) sendSAMLResponse(w http.ResponseWriter, r *http.Request, p *Pen
 		params.EncryptAttributes = enc
 	}
 	ks := s.keys()
-	xmlStr, err := saml.BuildResponse(params, ks.current.key, ks.current.certDER)
-	if err != nil {
-		s.renderError(w, r, 500, "Could not build SAML response", err.Error())
-		return
-	}
-	s.addApp(sess, "saml:"+sp.EntityID)
-	s.addSAMLParticipant(sess, SAMLParticipant{EntityID: sp.EntityID, NameID: nameID, Format: p.NameIDFormat})
-	s.postToSP(w, p.ACSURL, xmlStr, p.RelayState)
+	xml, err = saml.BuildResponse(params, ks.current.key, ks.current.certDER)
+	return xml, nameID, err
 }
 
 func (s *Server) samlError(w http.ResponseWriter, r *http.Request, p *Pending, top, second, msg string) {

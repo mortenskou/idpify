@@ -1189,3 +1189,37 @@ Every HTTP call the IdP makes to an app while handling a request with a valid `t
 - **GIVEN** a client whose back-channel logout URI answers 500
 - **WHEN** its user signs out with a `traceparent`
 - **THEN** the log line about the failed delivery carries the sign-out request's `request_id` and the trace ID as `trace_id`
+
+### Requirement: SAML responses through the test API
+
+With a test API key configured, `POST /test/saml/response` SHALL answer with the SAML Response the IdP would send to a configured service provider for a configured user, built as a real SSO answer is (the SP's NameID format, attributes, signing, encryption and fault apply), without a browser and without creating a session. The answer SHALL carry the base64 Response, the ACS URL, the RelayState, the SessionIndex and the NameID.
+
+#### Scenario: SAML response for a service provider
+
+- **GIVEN** the test API key and a service provider with an email NameID format
+- **WHEN** a client posts `{"entity_id": <the SP>, "username": "alice"}` with the key
+- **THEN** the answer is 200, `acs_url` is the SP's first ACS URL, and the decoded Response has that Destination, no InResponseTo, the SP as Audience, NameID `alice@x.test`, an `amr` attribute `pwd`, the PasswordProtectedTransport authentication context and a SessionIndex equal to `session_index`, and its assertion signature verifies with the IdP's certificate
+
+#### Scenario: SAML response options carried
+
+- **GIVEN** the test API key and a service provider with two ACS URLs
+- **WHEN** a client posts with `acs_url` the second one, `in_response_to` `_req1`, `relay_state` `back-to-page`, `session_index` `_idx1` and `amr` `["pwd", "otp"]`
+- **THEN** the Response's Destination is the second ACS URL, its InResponseTo is `_req1`, its SessionIndex `_idx1`, its authentication context the REFEDS MFA profile, and the answer's `relay_state` is `back-to-page`
+
+#### Scenario: Service provider settings apply to test responses
+
+- **GIVEN** the test API key, a service provider that asks for encrypted assertions, and another whose fault is `bad_signature`
+- **WHEN** a client asks for a Response to each
+- **THEN** the first holds an EncryptedAssertion that decrypts with the SP's key to an assertion for alice, and the second's signature does not verify
+
+#### Scenario: No session from a test response
+
+- **GIVEN** the test API key and no sessions
+- **WHEN** a client asks for a SAML Response for alice
+- **THEN** the IdP holds no session afterwards
+
+#### Scenario: Refused SAML response requests
+
+- **GIVEN** the test API key
+- **WHEN** a client asks for a Response for an unknown SP, for an unknown user, for a disabled user, to an ACS URL the SP has not registered, with an unknown `amr`, an `in_response_to` of 257 bytes, a `relay_state` of 8193 bytes, a `session_index` with a line break, or with a body that is not JSON
+- **THEN** the unknown SP and user get 404, the others 400, each with an `error_description` naming the problem, and a request without the key gets 401
