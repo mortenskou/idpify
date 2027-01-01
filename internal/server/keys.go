@@ -50,7 +50,7 @@ func loadOrCreateKey(dir, commonName string) (*rsa.PrivateKey, []byte, error) {
 	}
 	if key == nil {
 		var err error
-		if key, err = rsa.GenerateKey(rand.Reader, 2048); err != nil {
+		if key, err = newRSAKey(); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -96,7 +96,7 @@ func SelfSignedTLS(dir, host string) (tls.Certificate, error) {
 			return c, nil
 		}
 	}
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := newRSAKey()
 	if err != nil {
 		return tls.Certificate{}, err
 	}
@@ -177,3 +177,8 @@ func loadConfiguredKey(keyPath, certPath string) (*rsa.PrivateKey, []byte, error
 	}
 	return key, cblk.Bytes, nil
 }
+
+// newRSAKey makes a 2048-bit RSA signing key. Every RSA key the server
+// makes for itself comes from here; the package's tests replace it once,
+// in TestMain, with a faster source of distinct keys (fastRSAKeys).
+var newRSAKey = func() (*rsa.PrivateKey, error) { return rsa.GenerateKey(rand.Reader, 2048) }
