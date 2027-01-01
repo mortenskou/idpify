@@ -375,7 +375,20 @@ func totpEnrollmentID(userID string) string {
 
 // toolkitTokens issues the toolkit client's ID token and refresh token
 // for a sign-in through buildTokens.
+// It holds issuing for reading, as the token endpoint does, and reads the
+// user again under it, so a disable, delete or revocation of all sessions
+// finishes before it or sees the grant it stored.
 func (s *Server) toolkitTokens(ctx context.Context, c *store.Client, u *store.User, authTime time.Time, amr []string) (map[string]any, *toolkitErr) {
+	s.hook(func(h *testHooks) func() { return h.beforeToolkitTokens })
+	s.issuing.RLock()
+	defer s.issuing.RUnlock()
+	u, err := s.store.User(u.ID)
+	switch {
+	case err != nil:
+		return nil, toolkitFail("USER_NOT_FOUND", "")
+	case u.Disabled:
+		return nil, toolkitFail("USER_DISABLED", "")
+	}
 	resp, oerr := s.buildTokens(ctx, c, u, "openid offline_access", "", "", authTime, amr,
 		tokenOpts{refresh: true, noAccessToken: true, grant: toolkitGrant, toolkit: true, provider: true})
 	if oerr != nil {
@@ -569,6 +582,8 @@ func (s *Server) handleSecureToken(w http.ResponseWriter, r *http.Request) {
 		writeToolkitError(w, terr)
 		return
 	}
+	s.issuing.RLock()
+	defer s.issuing.RUnlock()
 	g, ok := s.refresh.get(rt)
 	if !ok || !g.Toolkit || g.ClientID != c.ID {
 		writeToolkitError(w, toolkitFail("INVALID_REFRESH_TOKEN", ""))

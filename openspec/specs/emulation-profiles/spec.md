@@ -3366,3 +3366,11 @@ The admin overview SHALL show the GitHub profile as "GitHub" with the OAuth base
 - **GIVEN** the profile `none`
 - **WHEN** `/api/v3/user` is fetched
 - **THEN** the answer is 404
+
+### Requirement: Toolkit sign-ins are ordered with revocations
+The Firebase Identity Toolkit's sign-in, second-factor finalize and sign-up SHALL make their tokens under the same ordering as token requests, reading the user again when they do: a disable, a delete or a revocation of all of the user's sessions that happens while the tokens are being made MUST either come after them, and then end the refresh token, or come before them, and then the answer MUST be the error for that state with no tokens.
+
+#### Scenario: Toolkit sign-in racing a disable
+- **GIVEN** the Firebase profile with toolkit client `web`, and `alice` disabled after her password was checked but before her tokens are made
+- **WHEN** the sign-in answers
+- **THEN** the answer is 400 `USER_DISABLED` with no `idToken` or `refreshToken`

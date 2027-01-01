@@ -201,6 +201,12 @@ type testHooks struct {
 	// afterGrantTaken runs in the refresh grant after the old grant was
 	// taken or read, before the new tokens are made.
 	afterGrantTaken func()
+	// beforeAuthzIssue runs in the authorization response before its code
+	// or tokens are made.
+	beforeAuthzIssue func()
+	// beforeToolkitTokens runs before the Firebase toolkit mints a
+	// sign-in's tokens.
+	beforeToolkitTokens func()
 }
 
 // setHooks changes the test hooks.

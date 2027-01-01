@@ -133,34 +133,45 @@ func (s *Server) handleAccountConsentDelete(w http.ResponseWriter, r *http.Reque
 // codes and CIBA requests the user approved but the client has not yet
 // redeemed are denied. Requests still waiting for the user's answer stay:
 // answering them asks for consent again. It holds issuing, so a token
-// request in flight finishes before it or sees what it did.
+// request or authorization response in flight finishes before it or sees
+// what it did.
 func (s *Server) revokeAppGrants(userID, clientID string) {
 	s.issuing.Lock()
 	defer s.issuing.Unlock()
-	var toks, codes, devices, cibas []string
+	var toks []string
 	s.refresh.each(func(k string, g *refreshGrant) {
 		if g.UserID == userID && g.ClientID == clientID {
 			toks = append(toks, k)
 		}
 	})
+	for _, k := range toks {
+		s.refresh.del(k)
+	}
+	s.endApprovedLocked(userID, clientID)
+}
+
+// endApprovedLocked deletes the user's unredeemed authorization codes and
+// denies the device codes and CIBA requests the user approved that have
+// not been redeemed, for one client or, with clientID "", every client.
+// The caller holds issuing for writing.
+func (s *Server) endApprovedLocked(userID, clientID string) {
+	of := func(uid, cid string) bool { return uid == userID && (clientID == "" || cid == clientID) }
+	var codes, devices, cibas []string
 	s.codes.each(func(k string, g *codeGrant) {
-		if g.UserID == userID && g.ClientID == clientID {
+		if of(g.UserID, g.ClientID) {
 			codes = append(codes, k)
 		}
 	})
 	s.devices.each(func(k string, g *deviceGrant) {
-		if g.UserID == userID && g.ClientID == clientID && g.Status == deviceApproved {
+		if of(g.UserID, g.ClientID) && g.Status == deviceApproved {
 			devices = append(devices, k)
 		}
 	})
 	s.ciba.each(func(k string, x *cibaRequest) {
-		if x.UserID == userID && x.ClientID == clientID && x.Status == cibaApproved {
+		if of(x.UserID, x.ClientID) && x.Status == cibaApproved {
 			cibas = append(cibas, k)
 		}
 	})
-	for _, k := range toks {
-		s.refresh.del(k)
-	}
 	for _, k := range codes {
 		s.codes.del(k)
 	}

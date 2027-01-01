@@ -736,6 +736,18 @@ func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
+	// Issuing holds issuing for reading, like the token endpoint, so a
+	// revocation (all sessions, consent withdrawal, a disable) finishes
+	// before it or sees what it made. Under it the session and the consent
+	// are checked again: either may have ended since they were read.
+	s.hook(func(h *testHooks) func() { return h.beforeAuthzIssue })
+	s.issuing.RLock()
+	defer s.issuing.RUnlock()
+	if why := s.authzStillValid(p, sess); why != "" {
+		s.pending.del(p.ID)
+		s.oidcErrorRedirect(w, r, p, "access_denied", why)
+		return
+	}
 	rt := p.ResponseType
 	params := map[string]string{}
 	code, lin := "", lineage{}.orNew()
@@ -781,6 +793,26 @@ func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Reque
 		f(s, p, sess, params)
 	}
 	s.oidcRespond(w, r, p, params)
+}
+
+// authzStillValid says why an authorization response may no longer be
+// issued ("" when it may): the session ended or changed user, the user
+// was disabled or deleted, or the client asks for consent and the user's
+// consent to it was withdrawn. The caller holds issuing.
+func (s *Server) authzStillValid(p *Pending, sess *Session) string {
+	if x, ok := s.sessions.get(sess.ID); !ok || x.UserID != sess.UserID {
+		return "the session ended before the response was issued"
+	}
+	u, err := s.store.User(sess.UserID)
+	if err != nil || u.Disabled {
+		return "the user no longer exists or is disabled"
+	}
+	if c, err := s.store.Client(p.ClientID); err == nil && c.Consent {
+		if _, ok := u.Consents[c.ID]; !ok {
+			return "the user withdrew consent for this app"
+		}
+	}
+	return ""
 }
 
 // redirectRegistered reports whether the request's client still exists
