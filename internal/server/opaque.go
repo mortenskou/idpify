@@ -41,6 +41,9 @@ type opaqueGrant struct {
 // refused as expired rather than unknown.
 func (s *Server) issueOpaque(g *opaqueGrant) string {
 	tok := store.RandomToken(32)
+	if p := s.prof.opaquePrefix; p != "" {
+		tok = githubTokenString(p)
+	}
 	ttl := g.Expiry.Sub(s.now())
 	if ttl < time.Minute {
 		ttl = time.Minute

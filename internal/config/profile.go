@@ -17,7 +17,7 @@ const (
 )
 
 // Profiles lists the accepted values of emulate.profile.
-var Profiles = []string{ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak, ProfileApple, ProfileB2C, ProfileADFS}
+var Profiles = []string{ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak, ProfileApple, ProfileB2C, ProfileADFS, ProfileGitHub}
 
 // ProfileFaults are the client faults that only one profile has, by
 // profile. A client in the file may name one only with that profile.
@@ -32,6 +32,7 @@ var ProfileFaults = map[string][]string{
 	ProfileApple:    {"apple_string_booleans", "apple_no_user"},
 	ProfileB2C:      {"b2c_wrong_policy", "b2c_acr_policy"},
 	ProfileADFS:     {"adfs_access_issuer", "adfs_no_upn"},
+	ProfileGitHub:   {"github_null_email", "github_unverified_email"},
 }
 
 // FaultProfile names the profile a fault belongs to, or "" for a fault
@@ -60,6 +61,7 @@ type Emulate struct {
 	Apple    AppleSettings    `json:"apple"`
 	B2C      B2CSettings      `json:"b2c"`
 	ADFS     ADFSSettings     `json:"adfs"`
+	GitHub   GitHubSettings   `json:"github"`
 }
 
 // CognitoSettings are the Cognito profile's settings.
@@ -85,7 +87,7 @@ type EntraSettings struct {
 func (c *Config) checkEmulate() error {
 	e := &c.Emulate
 	switch e.Profile {
-	case "", ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak, ProfileApple, ProfileB2C, ProfileADFS:
+	case "", ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak, ProfileApple, ProfileB2C, ProfileADFS, ProfileGitHub:
 	default:
 		return fmt.Errorf("emulate.profile %q is not one of: %s", e.Profile, strings.Join(Profiles, ", "))
 	}

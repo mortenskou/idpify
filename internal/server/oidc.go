@@ -1361,6 +1361,11 @@ func (s *Server) buildTokens(ctx context.Context, c *store.Client, u *store.User
 	}
 	iat := now
 	atExp, idExp := now.Add(s.cfg.Tokens.AccessTokenTTL.Duration), now.Add(s.cfg.Tokens.IDTokenTTL.Duration)
+	if f := s.prof.accessTTL; f != nil {
+		if d := f(s, scope); d > 0 {
+			atExp = now.Add(d)
+		}
+	}
 	switch c.Fault {
 	case faultExpired:
 		iat, atExp, idExp = now.Add(-2*time.Hour), now.Add(-time.Hour), now.Add(-time.Hour)

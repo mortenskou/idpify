@@ -34,6 +34,12 @@ type profile struct {
 	// registered redirect URIs as the post_logout_redirect_uri (AD FS
 	// checks the client's RedirectUris); exact match only.
 	logoutToRedirectURIs bool
+	// opaquePrefix makes opaque access tokens GitHub-style: the prefix
+	// and 36 letters and digits (GitHub's gho_).
+	opaquePrefix string
+	// accessTTL gives an access token for scope its lifetime when not 0
+	// (GitHub's tokens that do not expire).
+	accessTTL func(s *Server, scope string) time.Duration
 	// accessIssuer is the access tokens' iss when it is not the OIDC
 	// issuer (AD FS's access_token_issuer); nil keeps the OIDC issuer.
 	accessIssuer func(s *Server) string
@@ -403,6 +409,7 @@ var profiles = map[string]*profile{
 	config.ProfileApple:    &appleProfile,
 	config.ProfileB2C:      &b2cProfile,
 	config.ProfileADFS:     &adfsProfile,
+	config.ProfileGitHub:   &githubProfile,
 }
 
 // profileFor returns the profile the configuration chooses. Loading has

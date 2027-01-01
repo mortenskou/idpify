@@ -151,6 +151,7 @@ var profileSamples = map[string]string{
 	"apple":    appleWith(""),
 	"b2c":      b2cWith(""),
 	"adfs":     adfsBlock,
+	"github":   githubBlock,
 	// With the Identity Toolkit, so its routes are checked too.
 	"firebase": firebaseWith(`"toolkit_client": "web"`) +
 		`"clients": [{"client_id": "web", "client_secret": "s", "redirect_uris": ["http://app.test/cb"]}],`,
@@ -162,8 +163,12 @@ var ownPrefixes = []string{"/static/", "/admin", "/account", "/login", "/logout"
 
 // ownPrefixExceptions are the profile routes allowed under an own prefix,
 // by profile and pattern: Google's device authorization endpoint sits
-// beside IdPify's /device pages, which have no POST /device/code.
-var ownPrefixExceptions = map[string]bool{"google POST " + googleDevicePath: true}
+// beside IdPify's /device pages, which have no POST /device/code, and
+// GitHub's beside IdPify's /login pages.
+var ownPrefixExceptions = map[string]bool{"google POST " + googleDevicePath: true,
+	// GitHub's OAuth paths sit beside IdPify's /login pages, which have
+	// none of them.
+	"github /login/oauth/authorize": true, "github POST /login/oauth/access_token": true, "github POST /login/device/code": true}
 
 // TestProfileRoutesLiteral checks every registered profile's routes: literal
 // patterns only, none under IdPify's own paths, none that clash with a root

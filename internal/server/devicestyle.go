@@ -28,6 +28,9 @@ type deviceStyle struct {
 	// scopes, when set, are the only scopes the device authorization path
 	// accepts (invalid_scope otherwise).
 	scopes []string
+	// slowDownInterval adds the new polling interval to slow_down
+	// (GitHub's interval member).
+	slowDownInterval bool
 }
 
 // deviceError is one polling refusal: status, error, description (with %d
@@ -124,6 +127,10 @@ func (s *Server) devicePollError(w http.ResponseWriter, r *http.Request, st *dev
 				if strings.Contains(d.desc, "%d") {
 					e.desc = fmt.Sprintf(d.desc, int(interval.Seconds()))
 				}
+			}
+			if result == pollSlowDown && st.slowDownInterval {
+				writeJSON(w, e.status, map[string]any{"error": e.code, "error_description": e.desc, "interval": int(interval.Seconds())})
+				return
 			}
 			s.tokenErrorCode(w, r, e, d.aadsts)
 			return

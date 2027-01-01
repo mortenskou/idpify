@@ -3252,3 +3252,117 @@ The admin overview SHALL show the AD FS profile as "AD FS" with the ID token iss
 - **GIVEN** the profile `none`
 - **WHEN** the admin opens the overview
 - **THEN** the page lists no AD FS issuer
+
+### Requirement: GitHub profile setting
+The `emulate.profile` value `github` SHALL choose the GitHub profile. `emulate.github.expiring_tokens` MUST be optional and default to true. The GitHub faults MUST be accepted in the config file only with the profile.
+
+#### Scenario: GitHub profile chosen
+- **GIVEN** `"emulate": {"profile": "github"}`
+- **WHEN** the configuration is loaded
+- **THEN** the profile is `github` and expiring tokens are on
+
+#### Scenario: GitHub fault outside the profile
+- **GIVEN** a client with the fault `github_null_email` under the profile `none`
+- **WHEN** the configuration is loaded
+- **THEN** loading fails naming the fault and the profile it needs
+
+### Requirement: GitHub token endpoint
+Under the GitHub profile, `/login/oauth/authorize` and `POST /login/oauth/access_token` SHALL serve the code flow. The token answer MUST be form-encoded by default and JSON or XML when `Accept` asks, with `access_token` (starting `gho_`), `token_type` `bearer` and the scopes separated by commas, and no ID token. Errors MUST be answered with HTTP 200 and GitHub's `error`, `error_description` and `error_uri`. The endpoint MUST send no CORS headers.
+
+#### Scenario: GitHub code flow
+- **GIVEN** the GitHub profile
+- **WHEN** `web` signs `alice` in for `read:user user:email` and redeems the code with `Accept: application/json`
+- **THEN** the answer is 200 with an `access_token` starting `gho_`, `token_type` `bearer`, `scope` `read:user,user:email`, and no `id_token`
+
+#### Scenario: GitHub form and XML answers
+- **GIVEN** a code for `web`
+- **WHEN** it is redeemed without `Accept`, and another with `Accept: application/xml`
+- **THEN** the first answer is `application/x-www-form-urlencoded` with `access_token=gho_`, the second an `<OAuth>` document with `<access_token>`
+
+#### Scenario: GitHub token errors
+- **GIVEN** the GitHub profile
+- **WHEN** `web` redeems a code with a wrong secret, then an unknown code
+- **THEN** each answer is HTTP 200 with `error` `incorrect_client_credentials`, then `bad_verification_code`, each with GitHub's description and `error_uri`
+
+### Requirement: GitHub tokens and refresh
+With expiring tokens (the setting, or `offline_access` in the request) a GitHub token answer SHALL carry `expires_in` 28800, a `refresh_token` and `refresh_token_expires_in` 15897600, and a refresh MUST return a new pair and end the old access token; a refused refresh MUST be `bad_refresh_token`. Without expiring tokens the answer MUST have no `refresh_token` and no `expires_in`.
+
+#### Scenario: GitHub refresh rotates
+- **GIVEN** a GitHub token answer with a refresh token
+- **WHEN** `web` refreshes it, then sends the same refresh token again
+- **THEN** the first refresh answers a new access and refresh token and the old access token is refused at `/api/v3/user`; the second answers `bad_refresh_token`
+
+#### Scenario: GitHub tokens that do not expire
+- **GIVEN** `"expiring_tokens": false`
+- **WHEN** `web` redeems a code for `read:user`
+- **THEN** the answer has no `refresh_token` and no `expires_in`
+
+### Requirement: GitHub REST user
+`/api/v3/user` SHALL answer the token's user (`login`, a numeric `id`, `name`, `email` and GitHub's other fields) with `X-OAuth-Scopes`, taking `Authorization: Bearer` and `token`. `/api/v3/user/emails` MUST answer the user's addresses with `email`, `primary`, `verified` and `visibility` for a token with `user:email` or `user`, and 404 otherwise. An unknown, expired or sender-constrained (DPoP or certificate-bound) token MUST get 401 with `{"message": "Bad credentials"}`.
+
+#### Scenario: GitHub user endpoint
+- **GIVEN** a GitHub access token of `alice` for `read:user user:email`
+- **WHEN** it is sent as `token <value>` to `/api/v3/user` and as `Bearer` to `/api/v3/user/emails`
+- **THEN** `/user` answers `login` `alice` and a numeric `id` with `X-OAuth-Scopes: read:user, user:email`, and `/user/emails` one primary, verified address
+
+#### Scenario: GitHub user endpoint refusals
+- **GIVEN** a GitHub access token for `read:user` only, and a made-up token
+- **WHEN** the first is sent to `/api/v3/user/emails` and the second to `/api/v3/user`
+- **THEN** the first gets 404, the second 401 with `message` `Bad credentials`
+
+#### Scenario: GitHub user endpoint refuses a bound token
+- **GIVEN** an access token bound to a DPoP key at IdPify's own `/token`
+- **WHEN** it is sent as `Bearer` to `/api/v3/user`
+- **THEN** the answer is 401 with `message` `Bad credentials`
+
+### Requirement: GitHub authorization
+GitHub's authorization path SHALL take `login` as the sign-in hint, accept PKCE with S256 only (refusing `plain`), match a loopback redirect URI on any port, and answer a cancelled sign-in with `error=access_denied`, `The user has denied your application access.` and GitHub's `error_uri`.
+
+#### Scenario: GitHub PKCE
+- **GIVEN** the GitHub profile
+- **WHEN** `web` asks with `code_challenge_method=plain`, and with S256 and then redeems the code without the verifier
+- **THEN** the first is refused, and the redemption answers `bad_verification_code`
+
+#### Scenario: GitHub cancelled sign-in
+- **GIVEN** a sign-in started at `/login/oauth/authorize`
+- **WHEN** the user cancels it
+- **THEN** the app's redirect URI gets `error=access_denied` with GitHub's description and the request's `state`
+
+### Requirement: GitHub device flow
+`POST /login/device/code` SHALL answer `device_code`, `user_code` (eight characters with a hyphen), `verification_uri`, `expires_in` and `interval`, form-encoded by default or JSON by `Accept`. Polling at `/login/oauth/access_token` MUST answer with HTTP 200 and `authorization_pending`, `slow_down` with the new `interval`, `expired_token`, `access_denied` or `incorrect_device_code`.
+
+#### Scenario: GitHub device flow
+- **GIVEN** the GitHub profile with the device flow on
+- **WHEN** `cli` asks for a device code with `Accept: application/json`, polls, and polls again after `alice` approves
+- **THEN** the first poll is 200 `authorization_pending`, the second 200 with a `gho_` token
+
+#### Scenario: GitHub device code unknown
+- **GIVEN** the GitHub profile with the device flow on
+- **WHEN** `cli` polls with a made-up device code
+- **THEN** the answer is 200 `incorrect_device_code`
+
+### Requirement: GitHub profile faults
+The faults `github_null_email` and `github_unverified_email` SHALL be offered only under the GitHub profile: the first MUST make `/api/v3/user` answer `email` null, the second MUST make `/api/v3/user/emails` answer the primary address with `verified` false.
+
+#### Scenario: GitHub email faults
+- **GIVEN** `web` with the fault `github_null_email`, then with `github_unverified_email`
+- **WHEN** its token is sent to `/api/v3/user`, then to `/api/v3/user/emails`
+- **THEN** `email` is null, then the primary address has `verified` false
+
+#### Scenario: GitHub email faults leave other clients
+- **GIVEN** `web` with the fault `github_null_email` and `other` without a fault
+- **WHEN** `other`'s token is sent to `/api/v3/user`
+- **THEN** `email` is the user's address
+
+### Requirement: GitHub overview
+The admin overview SHALL show the GitHub profile as "GitHub" with the OAuth base URL and the API base URL.
+
+#### Scenario: GitHub overview rows
+- **GIVEN** the GitHub profile
+- **WHEN** the admin opens the overview
+- **THEN** the Instance card shows "GitHub" and the page lists `{issuer}/api/v3`
+
+#### Scenario: GitHub paths absent without the profile
+- **GIVEN** the profile `none`
+- **WHEN** `/api/v3/user` is fetched
+- **THEN** the answer is 404

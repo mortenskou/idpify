@@ -62,6 +62,7 @@ Small, complete examples of running IdPify by hand and in pipelines. Each folder
 | [`emulate-firebase-admin-python`](emulate-firebase-admin-python/) | The Firebase Admin SDK for Python against the Firebase profile | syntax |
 | [`emulate-keycloak`](emulate-keycloak/) | An app built for a Keycloak realm, in Python's standard library: code flow, roles, refresh, server-side sign-out, SAML descriptor | run |
 | [`emulate-adfs`](emulate-adfs/) | An app built for AD FS, in Python's standard library: discovery with both issuers, the code flow, `upn` and `unique_name`, userinfo, a multi-resource refresh, MSIS errors, sign-out to a redirect URI | run |
+| [`emulate-github`](emulate-github/) | An app with "Sign in with GitHub", in Python's standard library: the code flow with PKCE, GitHub's form, JSON and XML answers, `gho_` tokens, `/api/v3/user` and `/user/emails`, a rotating refresh, errors with status 200 | run |
 | [`emulate-apple`](emulate-apple/) | An app with Sign in with Apple, in Python's standard library and `openssl`: a signed client secret, form_post, the `user` field, Hide My Email, refresh, revocation | run |
 | [`emulate-b2c`](emulate-b2c/) | An app built for Azure AD B2C, in Python's standard library: policy discovery, code flow, `tfp` and `emails`, API scopes in B2C's form, policy binding, AADB2C errors, sign-out | run |
 
