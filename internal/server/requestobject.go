@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,14 +21,14 @@ import (
 
 // requestObjectParams verifies a request object for the client and returns
 // its parameters, or a description of why it is refused.
-func (s *Server) requestObjectParams(c *store.Client, tok string) (url.Values, string) {
+func (s *Server) requestObjectParams(ctx context.Context, c *store.Client, tok string) (url.Values, string) {
 	if len(c.JWKS) == 0 && c.JWKSURI == "" {
 		return nil, "this client has no public keys to verify a request object with; add them to the client first"
 	}
 	if alg := unverifiedAlg(tok); c.IsFAPI() && !slices.Contains(config.FAPIAlgs, alg) {
 		return nil, fmt.Sprintf("request object: a FAPI 2.0 client's request objects must be signed with PS256, ES256 or EdDSA, not %q", alg)
 	}
-	claims, msg := s.verifyClientJWT(c, tok)
+	claims, msg := s.verifyClientJWT(ctx, c, tok)
 	if msg != "" {
 		return nil, "request object: " + msg
 	}
@@ -108,22 +109,22 @@ func (s *Server) registeredRequestURI(c *store.Client, q url.Values, src authzSo
 
 // fetchRequestObject GETs a registered request URI without its fragment and
 // returns the request object it holds; a failure is logged.
-func (s *Server) fetchRequestObject(c *store.Client, uri string) (string, bool) {
-	tok, err := s.getRequestObject(uri)
+func (s *Server) fetchRequestObject(ctx context.Context, c *store.Client, uri string) (string, bool) {
+	tok, err := s.getRequestObject(ctx, uri)
 	if err != nil {
-		s.log.Warn("request object could not be fetched", "client", c.ID, "request_uri", uri, "err", err)
+		s.log.WarnContext(ctx, "request object could not be fetched", "client", c.ID, "request_uri", uri, "err", err)
 		return "", false
 	}
 	return tok, true
 }
 
-func (s *Server) getRequestObject(uri string) (string, error) {
+func (s *Server) getRequestObject(ctx context.Context, uri string) (string, error) {
 	u, err := url.Parse(uri)
 	if err != nil {
 		return "", err
 	}
 	u.Fragment, u.RawFragment = "", ""
-	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
+	req, err := outboundRequest(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return "", err
 	}

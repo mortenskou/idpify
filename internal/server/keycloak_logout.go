@@ -112,7 +112,7 @@ func (s *Server) keycloakServerLogout(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if ended, ok := s.sessions.take(id); ok && id != "" {
-		s.endSessionNotify(ended)
+		s.endSessionNotify(r.Context(), ended)
 	} else {
 		// The browser session already ended: its refresh tokens go.
 		s.keycloakEndRefresh(g.SID, false)

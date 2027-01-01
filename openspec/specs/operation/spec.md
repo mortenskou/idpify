@@ -1133,3 +1133,59 @@ With `log.requests` (default `true`) IdPify SHALL write one line at INFO per req
 - **GIVEN** `log.requests` `false` and `log.level` `debug`
 - **WHEN** IdPify answers a request and refuses another
 - **THEN** the log has no request line, and still has the refusal line
+
+### Requirement: Trace context from the request is logged
+
+The IdP SHALL read a W3C Trace Context `traceparent` header on every request. When it is valid (version `00`, a 32-character lower-case hex trace ID and a 16-character lower-case hex parent ID, neither all zeros, and two hex characters of flags), every log line written for that request SHALL carry the trace ID as `trace_id`. An invalid or missing header SHALL be ignored: the request is handled as before and its log lines have no `trace_id`.
+
+#### Scenario: Trace ID in the log
+
+- **GIVEN** the default log settings
+- **WHEN** a client requests the discovery document with `traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`
+- **THEN** the answer is 200 and the request line carries `trace_id=4bf92f3577b34da6a3ce929d0e0e4736` and the request's `request_id`
+
+#### Scenario: Invalid traceparent ignored
+
+- **GIVEN** the default log settings
+- **WHEN** clients request the discovery document with `traceparent` values of version `ff`, an all-zero trace ID, an all-zero parent ID, upper-case hex, and a trace ID one character short
+- **THEN** every answer is 200 and no log line carries `trace_id` or the sent value
+
+### Requirement: Trace context is passed on to outbound calls
+
+Every HTTP call the IdP makes to an app while handling a request with a valid `traceparent` SHALL send `traceparent` with the same trace ID and flags and a new, random, non-zero parent ID, and the request's `tracestate` unchanged when it had one. A call made without a valid incoming `traceparent`, or outside any request, SHALL send neither header. Log lines about those calls SHALL carry the request's `request_id` and `trace_id`.
+
+#### Scenario: Logout calls carry the trace
+
+- **GIVEN** a browser session that signed in to a client with a back-channel logout URI and to an SP with a SOAP logout URL
+- **WHEN** the browser signs out with `traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01` and `tracestate: vendor=abc`
+- **THEN** the logout token POST and the SOAP LogoutRequest each carry a `traceparent` of the form `00-4bf92f3577b34da6a3ce929d0e0e4736-<16 hex>-01` whose parent ID is neither `00f067aa0ba902b7` nor all zeros, and `tracestate: vendor=abc`
+
+#### Scenario: Provisioning calls carry the trace
+
+- **GIVEN** a provisioning target and the test API
+- **WHEN** a user is created through the test API with a `traceparent`
+- **THEN** the SCIM request that creates the user carries that trace ID in its `traceparent`
+
+#### Scenario: Fetches carry the trace
+
+- **GIVEN** a `private_key_jwt` client whose keys are at a `jwks_uri`, and a client with a registered `request_uris` entry
+- **WHEN** the first client authenticates at the token endpoint and the second sends an authorization request by reference, each with a `traceparent`
+- **THEN** the key set fetch and the request object fetch each carry that trace ID in their `traceparent`
+
+#### Scenario: CIBA ping carries the trace
+
+- **GIVEN** a CIBA ping client with a pending request
+- **WHEN** the test API approves it with a `traceparent`
+- **THEN** the ping to the client's notification endpoint carries that trace ID in its `traceparent`
+
+#### Scenario: No trace without an incoming one
+
+- **GIVEN** a browser session that signed in to a client with a back-channel logout URI
+- **WHEN** the browser signs out without a `traceparent`, or with an invalid one
+- **THEN** the logout token POST carries neither `traceparent` nor `tracestate`
+
+#### Scenario: Failed delivery logged with the request's IDs
+
+- **GIVEN** a client whose back-channel logout URI answers 500
+- **WHEN** its user signs out with a `traceparent`
+- **THEN** the log line about the failed delivery carries the sign-out request's `request_id` and the trace ID as `trace_id`

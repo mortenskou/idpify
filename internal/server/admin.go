@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -262,7 +263,7 @@ func (s *Server) handleAdminUserSave(w http.ResponseWriter, r *http.Request, ses
 			s.adminUserFormError(w, r, sess, admin, id, err.Error())
 			return
 		}
-		s.redirectProvisioned(w, r, "/admin/users/"+created.ID, "created", s.provisionUser(trigUserCreated, created.ID))
+		s.redirectProvisioned(w, r, "/admin/users/"+created.ID, "created", s.provisionUser(r.Context(), trigUserCreated, created.ID))
 		return
 	}
 	if id == admin.ID && form.Get("admin") != "on" && !admin.Managed {
@@ -278,12 +279,12 @@ func (s *Server) handleAdminUserSave(w http.ResponseWriter, r *http.Request, ses
 		return
 	}
 	if updated.Disabled {
-		s.revokeUserSessions(id, false)
+		s.revokeUserSessions(r.Context(), id, false)
 	}
 	if password != "" {
 		s.revokeOnPasswordChange(id, false)
 	}
-	s.redirectProvisioned(w, r, "/admin/users/"+id, "saved", s.provisionUser(trigUserUpdated, id))
+	s.redirectProvisioned(w, r, "/admin/users/"+id, "saved", s.provisionUser(r.Context(), trigUserUpdated, id))
 }
 
 // redirectProvisioned redirects after a user change with msg, or, when a
@@ -325,8 +326,8 @@ func (s *Server) handleAdminUserDelete(w http.ResponseWriter, r *http.Request, s
 		s.renderError(w, r, 400, "Could not delete", err.Error())
 		return
 	}
-	s.revokeUserSessions(id, true)
-	s.redirectProvisioned(w, r, "/admin/users", "deleted", s.provisionUser(trigUserDeleted, id))
+	s.revokeUserSessions(r.Context(), id, true)
+	s.redirectProvisioned(w, r, "/admin/users", "deleted", s.provisionUser(r.Context(), trigUserDeleted, id))
 }
 
 func (s *Server) handleAdminUserResetMFA(w http.ResponseWriter, r *http.Request, sess *Session, admin *store.User) {
@@ -357,7 +358,7 @@ func (s *Server) handleAdminUserPasskeyDelete(w http.ResponseWriter, r *http.Req
 // (endUserTokens): opaque access tokens always, refresh tokens for a
 // deleted user and, unless the profile keeps them (reenableKeepsRefresh),
 // for a disabled one.
-func (s *Server) revokeUserSessions(userID string, deleted bool) {
+func (s *Server) revokeUserSessions(ctx context.Context, userID string, deleted bool) {
 	var ids []string
 	s.sessions.each(func(k string, x *Session) {
 		if x.UserID == userID {
@@ -373,7 +374,7 @@ func (s *Server) revokeUserSessions(userID string, deleted bool) {
 	var wg sync.WaitGroup
 	for _, k := range ids {
 		if sess, ok := s.sessions.take(k); ok {
-			wg.Go(func() { s.endSessionNotify(sess) })
+			wg.Go(func() { s.endSessionNotify(ctx, sess) })
 		}
 	}
 	wg.Wait()
@@ -1088,7 +1089,7 @@ func (s *Server) handleAdminSessionRevoke(w http.ResponseWriter, r *http.Request
 	}
 	ended, ok := s.sessions.take(id)
 	msg := "revoked"
-	if bc, _ := s.endSessionNotify(ended); ok && len(bc.Unconfirmed) > 0 {
+	if bc, _ := s.endSessionNotify(r.Context(), ended); ok && len(bc.Unconfirmed) > 0 {
 		msg = "revoked-unconfirmed"
 	}
 	redirectMsg(w, r, "/admin/sessions", msg)

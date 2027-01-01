@@ -110,7 +110,7 @@ func (s *Server) logoutTo(w http.ResponseWriter, r *http.Request, final string) 
 func (s *Server) logoutSession(w http.ResponseWriter, r *http.Request, final, id string) {
 	sess := s.endSessionID(w, r, id)
 	st := &logoutState{ID: store.RandomToken(24), Final: final}
-	st.Done, st.Failed = s.notifyLogout(sess)
+	st.Done, st.Failed = s.notifyLogout(r.Context(), sess)
 	st.setFrames(s.frontchannelFrames(sess))
 	if sess != nil {
 		st.Remaining, st.SessionIndex = sess.SAMLParts, sess.SAMLIndex
@@ -122,7 +122,7 @@ func (s *Server) logoutSession(w http.ResponseWriter, r *http.Request, final, id
 // back to the app: the sign-out address is not one the client registered.
 func (s *Server) logoutRefused(w http.ResponseWriter, r *http.Request, msg string) {
 	sess := s.endSession(w, r)
-	s.notifyLogout(sess)
+	s.notifyLogout(r.Context(), sess)
 	s.render(w, http.StatusBadRequest, "error", page{Title: "Signed out", Error: msg,
 		D:      map[string]string{"Link": "/login", "LinkText": "Sign in again"},
 		Frames: s.frontchannelFrames(sess)})
@@ -292,7 +292,7 @@ func (s *Server) handleSAMLSLO(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		st.Done = append(st.Done, sp.EntityID)
-		done, failed := s.notifyLogout(sess)
+		done, failed := s.notifyLogout(r.Context(), sess)
 		st.Done, st.Failed = append(st.Done, done...), append(st.Failed, failed...)
 		st.setFrames(s.frontchannelFrames(sess))
 		s.log.InfoContext(r.Context(), "SLO: session ended by SP", "sp", sp.EntityID, "others", len(st.Remaining))
@@ -375,7 +375,7 @@ func (s *Server) continueLogout(w http.ResponseWriter, r *http.Request, st *logo
 		}
 		if sp.SLOSOAPURL != "" {
 			// Told directly, server to server; the browser stays here.
-			if s.soapLogout(sp, p, st.SessionIndex) {
+			if s.soapLogout(r.Context(), sp, p, st.SessionIndex) {
 				st.Done = append(st.Done, sp.EntityID)
 			} else {
 				st.Failed = append(st.Failed, sp.EntityID)

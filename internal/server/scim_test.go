@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1465,7 +1466,7 @@ func seededUsers(c *config.Config) {
 
 func (s *scimEnv) sync(restart bool) scimOutcome {
 	s.t.Helper()
-	out, err := s.srv.syncTarget("app", restart)
+	out, err := s.srv.syncTarget(context.Background(), "app", restart)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -1546,7 +1547,7 @@ func TestSCIMOnDemand(t *testing.T) {
 	t.Parallel()
 	f := newFakeSCIM(t)
 	s := newSCIMEnv(t, f, nil, seededUsers)
-	out, err := s.srv.provisionOnDemand("app", "alice")
+	out, err := s.srv.provisionOnDemand(context.Background(), "app", "alice")
 	if err != nil || out.Succeeded != 2 {
 		t.Fatalf("%+v %v", out, err)
 	}
@@ -1554,10 +1555,10 @@ func TestSCIMOnDemand(t *testing.T) {
 	if l := s.logOf("app"); l[0].Trigger != "on demand" {
 		t.Fatalf("trigger %q", l[0].Trigger)
 	}
-	if _, err := s.srv.provisionOnDemand("app", "nobody"); err != errNoUser {
+	if _, err := s.srv.provisionOnDemand(context.Background(), "app", "nobody"); err != errNoUser {
 		t.Fatalf("unknown user: %v", err)
 	}
-	if _, err := s.srv.provisionOnDemand("nope", "alice"); err == nil {
+	if _, err := s.srv.provisionOnDemand(context.Background(), "nope", "alice"); err == nil {
 		t.Fatal("unknown target accepted")
 	}
 }
@@ -1572,7 +1573,7 @@ func TestSCIMDeprovisionedOnDemand(t *testing.T) {
 	s.sync(false)
 	aid, _ := f.user("alice")
 	f.forget()
-	out, err := s.srv.deprovisionOnDemand("app", "alice")
+	out, err := s.srv.deprovisionOnDemand(context.Background(), "app", "alice")
 	if err != nil || out.Succeeded != 1 || out.Failed != 0 {
 		t.Fatalf("%+v %v", out, err)
 	}
@@ -1586,7 +1587,7 @@ func TestSCIMDeprovisionedOnDemand(t *testing.T) {
 	s.sync(false)
 	wantLines(t, f, "PATCH /Users/"+aid)
 	wantOps(t, f.received()[0], "replace active=true")
-	if _, err := s.srv.deprovisionOnDemand("app", "nobody"); err != errNoUser {
+	if _, err := s.srv.deprovisionOnDemand(context.Background(), "app", "nobody"); err != errNoUser {
 		t.Fatalf("unknown user: %v", err)
 	}
 }
@@ -1596,13 +1597,13 @@ func TestSCIMDeprovisionedOnDemandWithDelete(t *testing.T) {
 	t.Parallel()
 	f := newFakeSCIM(t)
 	s := newSCIMEnv(t, f, func(p *config.ProvisioningSeed) { p.Deprovision = config.DeprovisionDelete }, seededUsers)
-	s.srv.provisionOnDemand("app", "alice")
+	s.srv.provisionOnDemand(context.Background(), "app", "alice")
 	aid, _ := f.user("alice")
 	f.forget()
-	if _, err := s.srv.deprovisionOnDemand("app", "alice"); err != nil {
+	if _, err := s.srv.deprovisionOnDemand(context.Background(), "app", "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.srv.provisionOnDemand("app", "alice"); err != nil {
+	if _, err := s.srv.provisionOnDemand(context.Background(), "app", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	wantLines(t, f, "DELETE /Users/"+aid, `GET /Users?filter=userName eq "alice"`, "POST /Users")
@@ -1672,16 +1673,16 @@ func TestSCIMSyncOfSwitchedOffTarget(t *testing.T) {
 	f := newFakeSCIM(t)
 	s := newSCIMEnv(t, f, nil, seededUsers)
 	s.setEnabled(false)
-	if _, err := s.srv.syncTarget("app", false); err != errTargetOff {
+	if _, err := s.srv.syncTarget(context.Background(), "app", false); err != errTargetOff {
 		t.Fatalf("sync: %v", err)
 	}
-	if _, err := s.srv.syncTarget("app", true); err != errTargetOff {
+	if _, err := s.srv.syncTarget(context.Background(), "app", true); err != errTargetOff {
 		t.Fatalf("restart: %v", err)
 	}
-	if _, err := s.srv.provisionOnDemand("app", "alice"); err != errTargetOff {
+	if _, err := s.srv.provisionOnDemand(context.Background(), "app", "alice"); err != errTargetOff {
 		t.Fatalf("on demand: %v", err)
 	}
-	if _, err := s.srv.deprovisionOnDemand("app", "alice"); err != errTargetOff {
+	if _, err := s.srv.deprovisionOnDemand(context.Background(), "app", "alice"); err != errTargetOff {
 		t.Fatalf("deprovision on demand: %v", err)
 	}
 	wantLines(t, f)

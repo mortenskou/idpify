@@ -124,6 +124,7 @@ func TestBackchannelAdvertised(t *testing.T) {
 // bclRequest is one request an app's back-channel logout URI received.
 type bclRequest struct {
 	Method, ContentType, Token string
+	Header                     http.Header
 }
 
 // bclApp is an app's back-channel logout endpoint that records what it
@@ -143,7 +144,7 @@ func newBCLApp(t *testing.T) *bclApp {
 	a.ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		a.mu.Lock()
-		a.reqs = append(a.reqs, bclRequest{r.Method, r.Header.Get("Content-Type"), r.PostForm.Get("logout_token")})
+		a.reqs = append(a.reqs, bclRequest{r.Method, r.Header.Get("Content-Type"), r.PostForm.Get("logout_token"), r.Header.Clone()})
 		status, delay, redirect := a.status, a.delay, a.redirect
 		a.mu.Unlock()
 		if delay > 0 {

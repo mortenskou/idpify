@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -118,7 +119,7 @@ func TestStepUpEndsWithSession(t *testing.T) {
 		t.Fatalf("step-up enrollment page: %d", res.StatusCode)
 	}
 	flow, secret := match(t, reFlow, body), match(t, reSecret, body)
-	e.srv.revokeAllSessions(e.user("alice").ID)
+	e.srv.revokeAllSessions(context.Background(), e.user("alice").ID)
 	code, _ := totp.Code(secret, time.Now())
 	res, body = b.post("/login/enroll/totp", url.Values{"flow": {flow}, "code": {code}})
 	// Spec: sign-in / Step-up after the session was revoked
@@ -275,7 +276,7 @@ func TestRefreshRacingRevocation(t *testing.T) {
 	t.Parallel()
 	e := newEnvCfg(t, withAPI)
 	rt := e.testToken("web", "alice", "openid offline_access")["refresh_token"].(string)
-	wait := e.duringGrant(func() { e.srv.revokeAllSessions(e.user("alice").ID) })
+	wait := e.duringGrant(func() { e.srv.revokeAllSessions(context.Background(), e.user("alice").ID) })
 	st, out := e.refreshWith(rt)
 	wait()
 	next, _ := out["refresh_token"].(string)
@@ -312,7 +313,7 @@ func TestRefreshRacingRevocation(t *testing.T) {
 	// Nothing in flight.
 	e = newEnvCfg(t, withAPI)
 	rt = e.testToken("web", "alice", "openid offline_access")["refresh_token"].(string)
-	e.srv.revokeAllSessions(e.user("alice").ID)
+	e.srv.revokeAllSessions(context.Background(), e.user("alice").ID)
 	// Spec: oidc / Revocation with nothing in flight
 	e.wantInvalidGrant("refresh after the revocation", rt)
 }

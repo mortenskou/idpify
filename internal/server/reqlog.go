@@ -26,6 +26,9 @@ var safeRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 // reqLog is what the log knows about one request.
 type reqLog struct {
 	ID string
+	// Trace is the request's W3C trace context, nil without a valid
+	// traceparent. Set before the handler runs and never changed.
+	Trace *traceContext
 
 	mu     sync.Mutex
 	client string
@@ -89,6 +92,9 @@ type contextHandler struct{ slog.Handler }
 func (h contextHandler) Handle(ctx context.Context, rec slog.Record) error {
 	if l := reqLogOf(ctx); l != nil {
 		rec.AddAttrs(slog.String("request_id", l.ID))
+		if l.Trace != nil {
+			rec.AddAttrs(slog.String("trace_id", l.Trace.TraceID))
+		}
 	}
 	return h.Handler.Handle(ctx, rec)
 }

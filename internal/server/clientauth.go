@@ -114,7 +114,7 @@ func (s *Server) authenticateAssertion(r *http.Request) (*store.Client, *oauthEr
 	switch c.AuthMethod {
 	case config.AuthPrivateKeyJWT:
 		var msg string
-		if claims, msg = s.verifyClientJWT(c, tok); msg != "" {
+		if claims, msg = s.verifyClientJWT(r.Context(), c, tok); msg != "" {
 			return fail("client assertion: " + msg)
 		}
 	case config.AuthClientSecretJWT:

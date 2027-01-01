@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -340,7 +341,7 @@ func (s *Server) handleToolkitSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.now()
-	resp, terr := s.toolkitTokens(c, u, now, amr)
+	resp, terr := s.toolkitTokens(r.Context(), c, u, now, amr)
 	if terr != nil {
 		writeToolkitError(w, terr)
 		return
@@ -374,8 +375,8 @@ func totpEnrollmentID(userID string) string {
 
 // toolkitTokens issues the toolkit client's ID token and refresh token
 // for a sign-in through buildTokens.
-func (s *Server) toolkitTokens(c *store.Client, u *store.User, authTime time.Time, amr []string) (map[string]any, *toolkitErr) {
-	resp, oerr := s.buildTokens(c, u, "openid offline_access", "", "", authTime, amr,
+func (s *Server) toolkitTokens(ctx context.Context, c *store.Client, u *store.User, authTime time.Time, amr []string) (map[string]any, *toolkitErr) {
+	resp, oerr := s.buildTokens(ctx, c, u, "openid offline_access", "", "", authTime, amr,
 		tokenOpts{refresh: true, noAccessToken: true, grant: toolkitGrant, toolkit: true, provider: true})
 	if oerr != nil {
 		return nil, &toolkitErr{status: http.StatusInternalServerError, msg: "INTERNAL_ERROR : " + oerr.desc}
@@ -446,7 +447,7 @@ func (s *Server) handleToolkitFinalize(w http.ResponseWriter, r *http.Request) {
 		writeToolkitError(w, toolkitFail("INVALID_MFA_PENDING_CREDENTIAL", ""))
 		return
 	}
-	resp, terr := s.toolkitTokens(c, u, p.AuthTime, withMFA(append(slices.Clone(p.AMR), "otp")))
+	resp, terr := s.toolkitTokens(r.Context(), c, u, p.AuthTime, withMFA(append(slices.Clone(p.AMR), "otp")))
 	if terr != nil {
 		writeToolkitError(w, terr)
 		return
@@ -592,7 +593,7 @@ func (s *Server) handleSecureToken(w http.ResponseWriter, r *http.Request) {
 		writeToolkitError(w, terr)
 		return
 	}
-	resp, oerr := s.buildTokens(c, u, g.Scope, "", "", g.AuthTime, g.AMR,
+	resp, oerr := s.buildTokens(r.Context(), c, u, g.Scope, "", "", g.AuthTime, g.AMR,
 		tokenOpts{noAccessToken: true, grant: toolkitGrant, lineage: g.Lineage, grantID: g.Grant, provider: true})
 	if oerr != nil {
 		writeToolkitError(w, &toolkitErr{status: http.StatusInternalServerError, msg: "INTERNAL_ERROR : " + oerr.desc})

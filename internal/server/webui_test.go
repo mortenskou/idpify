@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/url"
 	"os"
 	"regexp"
@@ -270,7 +271,7 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 	if err := e.srv.store.PutTarget(&store.ProvisioningTarget{ID: "quiet", BaseURL: scim.base, Disabled: true}, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.srv.provisionOnDemand("app", "alice"); err != nil {
+	if _, err := e.srv.provisionOnDemand(context.Background(), "app", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	for name, path := range map[string]string{

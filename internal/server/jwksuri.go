@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -95,8 +96,8 @@ func (s *Server) jwksStatus(c *store.Client) *jwksStatus {
 
 // fetchJWKS GETs a key set: no redirects, the outbound timeout, status
 // 200, at most jwksMaxBody bytes, checked like inline keys.
-func (s *Server) fetchJWKS(url string) (jose.ClientKeys, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+func (s *Server) fetchJWKS(ctx context.Context, url string) (jose.ClientKeys, error) {
+	req, err := outboundRequest(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return jose.ClientKeys{}, err
 	}
@@ -120,11 +121,11 @@ func (s *Server) fetchJWKS(url string) (jose.ClientKeys, error) {
 }
 
 // refetchJWKS fetches the entry's set again (e.mu held) and records the result.
-func (s *Server) refetchJWKS(c *store.Client, e *jwksEntry, now time.Time) {
-	ks, err := s.fetchJWKS(e.url)
+func (s *Server) refetchJWKS(ctx context.Context, c *store.Client, e *jwksEntry, now time.Time) {
+	ks, err := s.fetchJWKS(ctx, e.url)
 	e.fetched, e.err = now, err
 	if err != nil {
-		s.log.Warn("client key set could not be fetched", "client", c.ID, "jwks_uri", e.url, "err", err)
+		s.log.WarnContext(ctx, "client key set could not be fetched", "client", c.ID, "jwks_uri", e.url, "err", err)
 		return
 	}
 	e.keys, e.ok, e.good = ks, true, now
@@ -132,10 +133,10 @@ func (s *Server) refetchJWKS(c *store.Client, e *jwksEntry, now time.Time) {
 
 // verifyClientJWT verifies a JWT signed by the client with its inline keys
 // or the keys at its jwks_uri. The error is the description for the caller.
-func (s *Server) verifyClientJWT(c *store.Client, tok string) (map[string]any, string) {
+func (s *Server) verifyClientJWT(ctx context.Context, c *store.Client, tok string) (map[string]any, string) {
 	var claims map[string]any
 	var err error
-	_, msg := s.clientKeys(c, func(ks jose.ClientKeys) bool {
+	_, msg := s.clientKeys(ctx, c, func(ks jose.ClientKeys) bool {
 		_, claims, err = jose.VerifyClientJWT(tok, ks)
 		return !errors.Is(err, jose.ErrNoClientKey)
 	})
@@ -154,7 +155,7 @@ func (s *Server) verifyClientJWT(c *store.Client, tok string) (map[string]any, s
 // jwksRefetch: the app may have rotated its keys) and use called once
 // more. The message is the description for the caller when there are no
 // usable keys.
-func (s *Server) clientKeys(c *store.Client, use func(jose.ClientKeys) bool) (jose.ClientKeys, string) {
+func (s *Server) clientKeys(ctx context.Context, c *store.Client, use func(jose.ClientKeys) bool) (jose.ClientKeys, string) {
 	if c.JWKSURI == "" {
 		ks, err := jose.ParseClientKeys(c.JWKS)
 		if err != nil {
@@ -169,13 +170,13 @@ func (s *Server) clientKeys(c *store.Client, use func(jose.ClientKeys) bool) (jo
 	now := s.now()
 	refetchable := func() bool { return now.Sub(e.fetched) >= jwksRefetch }
 	if (!e.ok || now.Sub(e.good) >= jwksFresh) && (e.fetched.IsZero() || refetchable()) {
-		s.refetchJWKS(c, e, now)
+		s.refetchJWKS(ctx, c, e, now)
 	}
 	if !e.ok {
 		return jose.ClientKeys{}, errJWKSFetch
 	}
 	if !use(e.keys) && refetchable() {
-		s.refetchJWKS(c, e, now)
+		s.refetchJWKS(ctx, c, e, now)
 		if e.err != nil {
 			return jose.ClientKeys{}, errJWKSFetch
 		}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -47,16 +48,16 @@ func (s *Server) logoutRequestTo(sp *store.ServiceProvider, p SAMLParticipant, s
 
 // soapLogout sends participant p's LogoutRequest to sp's SOAP logout URL and
 // reports whether the provider confirmed it. Failures are logged.
-func (s *Server) soapLogout(sp *store.ServiceProvider, p SAMLParticipant, sessionIndex string) bool {
-	err := s.soapLogoutCall(sp, p, sessionIndex)
+func (s *Server) soapLogout(ctx context.Context, sp *store.ServiceProvider, p SAMLParticipant, sessionIndex string) bool {
+	err := s.soapLogoutCall(ctx, sp, p, sessionIndex)
 	if err != nil {
-		s.log.Warn("SOAP logout not confirmed", "sp", sp.EntityID, "url", sp.SLOSOAPURL, "err", err)
+		s.log.WarnContext(ctx, "SOAP logout not confirmed", "sp", sp.EntityID, "url", sp.SLOSOAPURL, "err", err)
 		return false
 	}
 	return true
 }
 
-func (s *Server) soapLogoutCall(sp *store.ServiceProvider, p SAMLParticipant, sessionIndex string) error {
+func (s *Server) soapLogoutCall(ctx context.Context, sp *store.ServiceProvider, p SAMLParticipant, sessionIndex string) error {
 	msg, err := s.logoutRequestTo(sp, p, sessionIndex, sp.SLOSOAPURL)
 	if err != nil {
 		return err
@@ -67,10 +68,10 @@ func (s *Server) soapLogoutCall(sp *store.ServiceProvider, p SAMLParticipant, se
 	}
 	client := &http.Client{
 		Timeout:       time.Duration(s.soapTimeout.Load()),
-		Transport:     s.bclTransport,
+		Transport:     traceTransport{s.bclTransport},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	req, err := http.NewRequest(http.MethodPost, sp.SLOSOAPURL, strings.NewReader(saml.SOAPEnvelope(msg)))
+	req, err := outboundRequest(ctx, http.MethodPost, sp.SLOSOAPURL, strings.NewReader(saml.SOAPEnvelope(msg)))
 	if err != nil {
 		return err
 	}
@@ -113,9 +114,9 @@ func (s *Server) soapLogoutCall(sp *store.ServiceProvider, p SAMLParticipant, se
 // then the SAML participants with a SOAP logout URL (soapLogoutAll). It
 // returns who confirmed and who did not, per channel. No front-channel
 // logout: there is no browser to walk.
-func (s *Server) endSessionNotify(sess *Session) (bc, soap recipients) {
-	bc.Confirmed, bc.Unconfirmed = s.notifyLogout(sess)
-	soap.Confirmed, soap.Unconfirmed = s.soapLogoutAll(sess)
+func (s *Server) endSessionNotify(ctx context.Context, sess *Session) (bc, soap recipients) {
+	bc.Confirmed, bc.Unconfirmed = s.notifyLogout(ctx, sess)
+	soap.Confirmed, soap.Unconfirmed = s.soapLogoutAll(ctx, sess)
 	return bc, soap
 }
 
@@ -123,13 +124,13 @@ func (s *Server) endSessionNotify(sess *Session) (bc, soap recipients) {
 // SOAP logout URL, one at a time, and returns the entity IDs of those that
 // confirmed and of those that did not. Used where there is no browser to
 // walk (endSessionNotify); failures are logged.
-func (s *Server) soapLogoutAll(sess *Session) (done, failed []string) {
+func (s *Server) soapLogoutAll(ctx context.Context, sess *Session) (done, failed []string) {
 	if sess == nil {
 		return nil, nil
 	}
 	for _, p := range sess.SAMLParts {
 		if sp, err := s.store.SP(p.EntityID); err == nil && sp.SLOSOAPURL != "" {
-			if s.soapLogout(sp, p, sess.SAMLIndex) {
+			if s.soapLogout(ctx, sp, p, sess.SAMLIndex) {
 				done = append(done, sp.EntityID)
 			} else {
 				failed = append(failed, sp.EntityID)
