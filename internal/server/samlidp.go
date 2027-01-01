@@ -201,10 +201,29 @@ func (s *Server) resumeSAML(w http.ResponseWriter, r *http.Request, p *Pending) 
 	}
 }
 
-func (s *Server) sendSAMLResponse(w http.ResponseWriter, r *http.Request, p *Pending, sess *Session, u *store.User) {
+// acsRegistered reports whether the stored request's service provider
+// still exists and still has its ACS URL, and otherwise answers with the
+// 400 page: a request stored before the URL was removed must not send
+// anything to it (the check at /saml/sso is not enough now).
+func (s *Server) acsRegistered(w http.ResponseWriter, r *http.Request, p *Pending) (*store.ServiceProvider, bool) {
 	sp, err := s.store.SP(p.SPEntityID)
 	if err != nil {
+		s.pending.del(p.ID)
 		s.renderError(w, r, 400, "Unknown service provider", "The service provider was removed during sign-in.")
+		return nil, false
+	}
+	if !slices.Contains(sp.ACSURLs, p.ACSURL) {
+		s.pending.del(p.ID)
+		s.renderError(w, r, 400, "Invalid ACS URL",
+			fmt.Sprintf("The assertion consumer service URL %q is no longer registered for service provider %q. Go back to the application and start again.", p.ACSURL, p.SPEntityID))
+		return nil, false
+	}
+	return sp, true
+}
+
+func (s *Server) sendSAMLResponse(w http.ResponseWriter, r *http.Request, p *Pending, sess *Session, u *store.User) {
+	sp, ok := s.acsRegistered(w, r, p)
+	if !ok {
 		return
 	}
 	xmlStr, nameID, err := s.buildSAMLResponse(sp, u, samlAnswer{ACSURL: p.ACSURL, RequestID: p.RequestID,
@@ -317,6 +336,9 @@ func (s *Server) buildSAMLResponse(sp *store.ServiceProvider, u *store.User, a s
 }
 
 func (s *Server) samlError(w http.ResponseWriter, r *http.Request, p *Pending, top, second, msg string) {
+	if _, ok := s.acsRegistered(w, r, p); !ok {
+		return
+	}
 	noteClient(r, p.SPEntityID)
 	noteRefusal(w, cmp.Or(second, top), msg)
 	xmlStr := saml.BuildErrorResponse(s.samlIssuer, p.ACSURL, p.RequestID, top, second, msg, s.now())
