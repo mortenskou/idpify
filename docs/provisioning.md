@@ -51,7 +51,7 @@ Only string claims are sent, and empty values are left out. The manager is sent 
 - **Provision now** (admin UI or test API): every user and group, as above. **Restart provisioning** forgets the recorded IDs first and looks everything up again; nothing is deleted.
 - **On demand:** one user and that user's groups, or one user deprovisioned at that app (the user stays as it is in IdPify).
 
-**Delivery:** synchronous, one target at a time and one request at a time per target, 5 seconds per request, no redirects followed, no retries of a single request (only a target's cycles send again), answers read up to 64 KiB. A target that can't be reached gets no further requests in that run; they are logged as not sent. Users are provisioned one by one, so a test sees exactly the order IdPify sends.
+**Delivery:** synchronous, one target at a time and one request at a time per target, 5 seconds per request, no redirects followed, no retries of a single request (only a target's cycles send again), answers read up to 64 KiB. A target that can't be reached gets no further requests in that run; they are logged as not sent. Users are provisioned one by one, so a test sees exactly the order IdPify sends. An [import or generation](test-api.md#many-users) is one run per target: every new user in turn, then each of their groups once with all its new members.
 
 **Errors:** an error from the app never undoes the change in IdPify. The admin page says "Saved, but a provisioning request failed" and links to the target's log; the test API answers with each target's `succeeded` and `failed` counts. The app's answer must be SCIM: a created resource without an `id`, or a list without `totalResults`, counts as failed.
 

@@ -172,13 +172,11 @@ func (s *Store) changeProvisionedLocked(target string, fn func(p *Provisioned)) 
 func (s *Store) SetProvisionedUser(target, userID string, rec *ProvisionedUser) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.changeProvisionedLocked(target, func(p *Provisioned) {
-		if rec == nil {
-			delete(p.Users, userID)
-		} else {
-			p.Users[userID] = rec
-		}
-	})
+	p, undoP, err := s.recordsLocked(target)
+	if err != nil {
+		return err
+	}
+	return changeEntryLocked(s, p.Users, userID, rec, undoP)
 }
 
 // SetProvisionedGroup records what the target holds for a group; nil
@@ -186,13 +184,55 @@ func (s *Store) SetProvisionedUser(target, userID string, rec *ProvisionedUser) 
 func (s *Store) SetProvisionedGroup(target, name string, rec *ProvisionedGroup) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.changeProvisionedLocked(target, func(p *Provisioned) {
-		if rec == nil {
-			delete(p.Groups, name)
-		} else {
-			p.Groups[name] = rec
+	p, undoP, err := s.recordsLocked(target)
+	if err != nil {
+		return err
+	}
+	return changeEntryLocked(s, p.Groups, name, rec, undoP)
+}
+
+// recordsLocked returns the target's live records, with non-nil maps,
+// creating them when the target has none; undo takes a created record
+// away again. The target must exist.
+func (s *Store) recordsLocked(target string) (p *Provisioned, undo func(), err error) {
+	if _, ok := s.d.Targets[target]; !ok {
+		return nil, nil, ErrNotFound
+	}
+	undo = func() {}
+	p = s.d.Provisioned[target]
+	if p == nil {
+		p = &Provisioned{}
+		s.d.Provisioned[target] = p
+		undo = func() { delete(s.d.Provisioned, target) }
+	}
+	if p.Users == nil {
+		p.Users = map[string]*ProvisionedUser{}
+	}
+	if p.Groups == nil {
+		p.Groups = map[string]*ProvisionedGroup{}
+	}
+	return p, undo, nil
+}
+
+// changeEntryLocked sets (or, for nil, deletes) one record in place and
+// commits; only that record is copied, so a change costs the same however
+// many records the target has. A failed commit puts the old record back.
+func changeEntryLocked[T any](s *Store, m map[string]*T, key string, rec *T, undoP func()) error {
+	var in *T
+	if rec != nil {
+		var err error
+		if in, err = copyIn(rec); err != nil {
+			undoP()
+			return err
 		}
-	})
+	}
+	undo := restore(m, key)
+	if in == nil {
+		delete(m, key)
+	} else {
+		m[key] = in
+	}
+	return s.commitLocked(func() { undo(); undoP() })
 }
 
 // ForgetProvisioned forgets every record of the target.

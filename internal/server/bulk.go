@@ -294,21 +294,14 @@ func (s *Server) bulkCreate(ctx context.Context, b *bulkSeeds) (*bulkResult, err
 		return nil, badRequest{err}
 	}
 	res := &bulkResult{Created: len(created), Users: make([]bulkUser, len(created)), Provisioning: []scimOutcome{}}
-	byTarget := map[string]int{}
+	ids := make([]string, len(created))
 	for i, u := range created {
 		res.Users[i] = bulkUser{ID: u.ID, Username: u.Username}
-		for _, o := range s.provisionUser(ctx, trigUserCreated, u.ID) {
-			j, ok := byTarget[o.Target]
-			if !ok {
-				j = len(res.Provisioning)
-				byTarget[o.Target] = j
-				res.Provisioning = append(res.Provisioning, scimOutcome{Target: o.Target})
-			}
-			p := &res.Provisioning[j]
-			p.Succeeded += o.Succeeded
-			p.Failed += o.Failed
-			p.Held = p.Held || o.Held
-		}
+		ids[i] = u.ID
+	}
+	// One run per target for the whole import (provisionUsers).
+	for _, o := range s.provisionUsers(ctx, trigUserCreated, ids) {
+		res.Provisioning = append(res.Provisioning, scimOutcome{Target: o.Target, Succeeded: o.Succeeded, Failed: o.Failed, Held: o.Held})
 	}
 	return res, nil
 }
