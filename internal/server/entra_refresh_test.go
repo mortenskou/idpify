@@ -359,6 +359,15 @@ func TestEntraRefreshAdminPassword(t *testing.T) {
 	e.wantRefreshes("after the administrator's change", rts, "cli", "cli2")
 }
 
+// Spec: emulation-profiles / Test API sets the password
+func TestEntraRefreshTestAPIPassword(t *testing.T) {
+	t.Parallel()
+	e := entraRefreshEnv(t, func(c *config.Config) { withCLI2(c); withAPI(c) })
+	rts, _, _ := e.threeRefreshTokens()
+	e.testUserPatch("alice", `{"password": "api-set-pass"}`)
+	e.wantRefreshes("after the test API's change", rts, "cli", "cli2")
+}
+
 // Spec: emulation-profiles / Sign-out leaves refresh tokens
 func TestEntraRefreshSignOut(t *testing.T) {
 	t.Parallel()

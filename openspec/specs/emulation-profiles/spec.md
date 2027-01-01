@@ -3374,3 +3374,11 @@ The Firebase Identity Toolkit's sign-in, second-factor finalize and sign-up SHAL
 - **GIVEN** the Firebase profile with toolkit client `web`, and `alice` disabled after her password was checked but before her tokens are made
 - **WHEN** the sign-in answers
 - **THEN** the answer is 400 `USER_DISABLED` with no `idToken` or `refreshToken`
+
+### Requirement: The test API's password change revokes as an administrator's
+Under the Entra profile, a password set through `PATCH /test/users/{username}` MUST revoke the user's public clients' refresh tokens as an administrator setting it on the admin form does.
+
+#### Scenario: Test API sets the password
+- **GIVEN** Entra tenant ID `T`, and refresh tokens for `alice` of public client `cli` from a password sign-in, of public client `cli2` from a passkey sign-in, and of confidential client `web`
+- **WHEN** the test API sets `alice`'s password
+- **THEN** the tokens of `cli` and `cli2` get 400 `invalid_grant` with `AADSTS50173`, and `web`'s refreshes with 200
