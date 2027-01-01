@@ -1060,3 +1060,11 @@ A LogoutRequest from a service provider with a `NotOnOrAfter` attribute SHALL be
 - **GIVEN** alice with a session that signed her in to the service provider
 - **WHEN** the provider sends a LogoutRequest for that session whose `NotOnOrAfter` is an hour ahead in UTC, written without a time zone
 - **THEN** the provider gets its LogoutResponse and alice's session has ended
+
+### Requirement: A stored request answers only a registered ACS URL
+The system MUST NOT send an answer of a stored SAML request (a Response or an error Response) to its ACS URL unless, when the answer is sent, the service provider still exists and that URL is still one of its ACS URLs. Otherwise the browser SHALL get a 400 page saying the ACS URL is no longer registered.
+
+#### Scenario: A stored request answers only a registered ACS URL
+- **GIVEN** an AuthnRequest of `http://sp.test/metadata` for the ACS URL `http://sp.test/old-acs`, waiting for sign-in
+- **WHEN** `http://sp.test/old-acs` is removed from the service provider and `alice` then signs in
+- **THEN** the response is 400 and no SAML Response is posted

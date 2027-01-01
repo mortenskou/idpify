@@ -35,6 +35,7 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 ### Fixed
 
 - **Security review:** the source code was reviewed for security defects before this release; the entries marked *(security review)* are the fixes it led to.
+- **Removed ACS URLs** *(security review)*: a SAML request that waited for sign-in is answered only if its ACS URL is still registered for the service provider; otherwise the browser gets a 400 page. Before, the assertion was posted to a URL removed meanwhile.
 - **Password check timing** *(security review)*: a sign-in for an account without a password, or a locked one, now costs one hash like any other refused password. Before, it answered faster, so the time told such accounts apart from unknown usernames.
 - **Stale keys from `jwks_uri`** *(security review)*: when a client's key set is fetched again and the fetch fails or the set is refused (an empty one included), the earlier set is no longer used. Before, a key the app had removed kept authenticating as the client while its URL failed.
 - **Entra refresh scopes** *(security review)*: under the Entra profile, a refresh that names a scope which is neither an OIDC scope nor an API's is refused with `AADSTS65001` unless the original grant has it. Before, such a scope was added to the new access token.
