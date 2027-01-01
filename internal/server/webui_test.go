@@ -107,6 +107,15 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 	_, body = b.follow(b.get("/authorize?" + spaQuery().Encode()))
 	res, body = b.follow(b.password(body, "alice", "alice-pass"))
 	add("enroll", body, res.StatusCode, false)
+	// The second step offering the password, after a passkey that did not
+	// verify the user (its own server, so alice keeps no passkey here).
+	e2 := newEnv(t)
+	b2, _, to := e2.passkeyStep(e2.keyWithoutUV(), "/authorize?"+with(webQuery, "acr_values", "mfa").Encode())
+	res, body = b2.follow(b2.get(to))
+	if !strings.Contains(body, `name="password"`) {
+		t.Fatalf("second step without the password: %d", res.StatusCode)
+	}
+	add("mfa_password", body, res.StatusCode, false)
 	res, body = e.browser().get("/login/mfa")
 	add("error", body, res.StatusCode, false)
 	b = e.browser()
@@ -454,7 +463,7 @@ func TestWebUI(t *testing.T) {
 				t.Errorf("%s has %d primary buttons", name, n)
 			}
 		})
-		for _, name := range []string{"login", "mfa", "enroll", "totp_setup", "device_code", "device_confirm", "admin_users", "admin_user", "admin_client_new", "admin_sp",
+		for _, name := range []string{"login", "mfa", "mfa_password", "enroll", "totp_setup", "device_code", "device_confirm", "admin_users", "admin_user", "admin_client_new", "admin_sp",
 			"admin_provisioning", "admin_target_new", "admin_target"} {
 			if strings.Count(p.all[name], "ma-btn--primary") != 1 {
 				t.Errorf("%s has no primary button", name)

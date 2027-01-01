@@ -175,6 +175,7 @@ type loginData struct {
 	User       *store.User
 	TOTP       bool
 	Passkey    bool
+	Password   bool
 	TestCode   string
 	Secret     string
 	OTPAuthURI template.URL
@@ -236,6 +237,12 @@ func (s *Server) handleLoginPassword(w http.ResponseWriter, r *http.Request) {
 			msg = "This account is disabled."
 		}
 		s.log.InfoContext(r.Context(), "login failed", "username", username)
+		// At the second step (the attempt has its user), the page with the
+		// attempt's other choices is shown again.
+		if fu := s.flowUserFor(f); fu != nil {
+			s.renderMFA(w, http.StatusUnauthorized, f, fu, msg)
+			return
+		}
 		s.render(w, http.StatusUnauthorized, "login", page{Title: "Sign in", Error: msg,
 			D: loginData{FlowID: f.ID, AppName: f.AppName, Username: username}})
 		return
@@ -261,6 +268,19 @@ func (s *Server) handleLoginPassword(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, s.nextURL(w, r, f), http.StatusSeeOther)
 }
 
+// flowUserFor returns the enabled user an attempt is bound to, or nil.
+func (s *Server) flowUserFor(f *Flow) *store.User {
+	x, ok := s.flows.get(f.ID)
+	if !ok || x.UserID == "" {
+		return nil
+	}
+	u, err := s.store.User(x.UserID)
+	if err != nil || u.Disabled {
+		return nil
+	}
+	return u
+}
+
 // withMFA adds "mfa" when two distinct factors were used, or a passkey with
 // user verification (possession + inherence/knowledge on the device).
 func withMFA(amr []string) []string {
@@ -280,6 +300,14 @@ func withMFA(amr []string) []string {
 // secondFactors lists factors the user can still use in this flow.
 func secondFactors(u *store.User, amr []string) (totpOK, passkeyOK bool) {
 	return u.TOTPEnabled && !slices.Contains(amr, "otp"), len(u.Passkeys) > 0 && !slices.Contains(amr, "hwk")
+}
+
+// passwordLeft reports whether the user's password is a factor left to use
+// in this flow: a second step after a passkey that did not verify the user.
+// It counts against enrollment and is offered at the second step, but never
+// makes a second factor necessary (needsSecondFactor leaves it out).
+func passwordLeft(u *store.User, amr []string) bool {
+	return u.PasswordHash != "" && !slices.Contains(amr, "pwd")
 }
 
 // nextURL decides the next step of a flow after a factor succeeded.
@@ -326,7 +354,7 @@ func (s *Server) stepUpLive(f *Flow) bool {
 // and endpoints act only then.
 func enrollIsNext(u *store.User, f *Flow) bool {
 	t, p := secondFactors(u, f.AMR)
-	return !t && !p && needsSecondFactor(u, f.Policy, f.RequireMFA, f.AMR)
+	return !t && !p && !passwordLeft(u, f.AMR) && needsSecondFactor(u, f.Policy, f.RequireMFA, f.AMR)
 }
 
 // needsSecondFactor reports whether a sign-in with the methods in amr must
@@ -380,7 +408,7 @@ func (s *Server) handleMFAPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) renderMFA(w http.ResponseWriter, status int, f *Flow, u *store.User, errMsg string) {
 	t, p := secondFactors(u, f.AMR)
-	d := loginData{FlowID: f.ID, AppName: f.AppName, User: u, TOTP: t, Passkey: p,
+	d := loginData{FlowID: f.ID, AppName: f.AppName, User: u, TOTP: t, Passkey: p, Password: passwordLeft(u, f.AMR),
 		Required: f.RequireMFA || u.MFA == store.MFARequired, StepUp: slices.Contains(f.AMR, "pwd") || slices.Contains(f.AMR, "hwk")}
 	if t && s.cfg.TestMode.ShowTOTPCodes {
 		d.TestCode, _ = totp.Code(u.TOTPSecret, s.now())
@@ -615,7 +643,7 @@ func (s *Server) enrollFlow(r *http.Request, submitted string, post bool) (f *Fl
 // second-factor page when the user has a factor to use there, else ""
 // (the expired page).
 func enrollRefusedTo(u *store.User, f *Flow) string {
-	if t, p := secondFactors(u, f.AMR); t || p {
+	if t, p := secondFactors(u, f.AMR); t || p || passwordLeft(u, f.AMR) {
 		return "/login/mfa"
 	}
 	return ""

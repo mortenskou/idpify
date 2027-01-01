@@ -520,8 +520,8 @@ func TestForcedEnrollment(t *testing.T) {
 	_, body = b3.follow(b3.password(`name="flow" value="`+flow3+`"`, "alice", "alice-pass"))
 	// Spec: sign-in / User with a passkey only
 	// Spec: sign-in / Passkey enrolled during sign-in is offered next time
-	if !strings.Contains(body, "data-passkey-login") {
-		t.Fatalf("MFA page doesn't offer the passkey:\n%s", body)
+	if !strings.Contains(body, "data-passkey-login") || strings.Contains(body, `name="password"`) {
+		t.Fatalf("MFA page doesn't offer the passkey, or offers the used password:\n%s", body)
 	}
 	st, opts = b3.postJSON("/login/passkey/begin", map[string]string{"flow": flow3}, "")
 	// Spec: sign-in / Passkey after the password

@@ -4,6 +4,7 @@
 How a user signs in: the sign-in attempt and its steps, passwords, TOTP codes and passkeys, the MFA policy per app, user and request, and enrolling a second factor when one is required.
 
 ## Requirements
+
 ### Requirement: Sign-in attempt is bound to the browser
 The system SHALL create a sign-in attempt when the sign-in page is opened without one, and SHALL identify it to the browser with the `idpify_flow` cookie. Every sign-in step that changes state MUST carry the attempt's identifier in the request body, and the system MUST refuse the step when that identifier is missing or differs from the cookie.
 
@@ -554,7 +555,7 @@ With the `none` policy, the system SHALL complete the sign-in after the first fa
 - **THEN** sign-in completes and the application's ID token has `acr` `1fa` and `amr` `pwd`
 
 ### Requirement: Only unused factors are offered at the second step
-The second-step page SHALL offer the factors the user has enrolled and has not already used in this attempt: the one-time code when TOTP is enabled, the passkey when at least one passkey is registered.
+The second-step page SHALL offer the factors the user has and has not already used in this attempt: the one-time code when TOTP is enabled, the passkey when at least one passkey is registered, and the password when the user has one and the attempt's methods do not include `pwd`. A password given there SHALL be checked as on the sign-in page, lockout included; a wrong one SHALL show the second-step page again with an error, keep the attempt and create no session.
 
 #### Scenario: User with TOTP only
 - **GIVEN** a user with TOTP enabled and no passkey
@@ -564,7 +565,17 @@ The second-step page SHALL offer the factors the user has enrolled and has not a
 #### Scenario: User with a passkey only
 - **GIVEN** a user with a passkey and no TOTP
 - **WHEN** the second-step page is shown after the password
-- **THEN** it offers the passkey
+- **THEN** it offers the passkey and does not offer the password
+
+#### Scenario: Password after a passkey without user verification
+- **GIVEN** `alice`, with a password and one passkey that does not verify the user, and an OIDC request with `acr_values=mfa`
+- **WHEN** she signs in with that passkey and then posts her password from the second-step page
+- **THEN** the passkey step redirects to `/login/mfa`, which offers the password, and after the password the ID token has `amr` `hwk`, `pwd`, `mfa` and `acr` `mfa`
+
+#### Scenario: Wrong password at the second step
+- **GIVEN** `alice` at the second step after a passkey without user verification
+- **WHEN** she posts a wrong password
+- **THEN** the answer is 401 with the second-step page and an error, the browser holds no session, and the correct password then completes the attempt
 
 ### Requirement: Single-factor session is stepped up, not restarted
 When a request requires MFA and the browser already holds a session that was established with one factor, the system SHALL ask only for the second factor, or for enrollment when the user has none, and MUST NOT ask for the first factor again. The response to the application SHALL then report MFA.
@@ -870,3 +881,21 @@ With the key and lockout on, `POST /test/users/{username}/lock` SHALL lock the a
 #### Scenario: Lock refused
 - **WHEN** a test locks an account on a server without lockout, or locks user `nosuch`
 - **THEN** the answers are 409 and 404
+
+### Requirement: Enrollment is not offered while the password can be used
+A sign-in attempt that needs a second factor MUST NOT go to enrollment while its user has a password the attempt has not used: the attempt SHALL go to the second step, and the enrollment page and endpoints SHALL refuse it as for a user with a factor left to use. This SHALL hold for sign-in and for the account page's step-up.
+
+#### Scenario: Passkey without user verification does not lead to enrollment
+- **GIVEN** `alice`, with a password and one passkey that does not verify the user, no TOTP, and an OIDC request with `acr_values=mfa`
+- **WHEN** she signs in with that passkey and the browser then requests `GET /login/enroll` and posts a code to `/login/enroll/totp` with a secret of its own
+- **THEN** the passkey step redirects to `/login/mfa`, both enrollment requests answer 303 to `/login/mfa`, `alice` does not have TOTP enabled, and the browser holds no session
+
+#### Scenario: Account step-up after a passkey without user verification
+- **GIVEN** `alice`, with a password and one passkey that does not verify the user, signed in with that passkey only
+- **WHEN** she starts the step-up for adding an authenticator app on the account page
+- **THEN** it leads to `/login/mfa` offering the password, not to enrollment
+
+#### Scenario: Passkey sign-in with no second factor needed
+- **GIVEN** `alice`, with a password and one passkey that does not verify the user, and an application whose MFA policy is `optional`
+- **WHEN** she signs in with that passkey
+- **THEN** the sign-in completes with `amr` `hwk` and no second step is asked
