@@ -309,7 +309,7 @@ func writeSigningFiles(t *testing.T, dir string, key any, certKey *rsa.PrivateKe
 
 func TestConfiguredSigningKey(t *testing.T) {
 	t.Parallel()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := newRSAKey()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestConfiguredSigningKey(t *testing.T) {
 	}
 
 	// Spec: operation / Certificate for another key
-	other, _ := rsa.GenerateKey(rand.Reader, 2048)
+	other, _ := newRSAKey()
 	k2, c2 := writeSigningFiles(t, t.TempDir(), key, other, false)
 	_, err = tryNew(t, func(c *config.Config) { c.Signing.Key, c.Signing.Certificate = k2, c2 })
 	wantErr(t, "certificate for another key", err, "does not match")

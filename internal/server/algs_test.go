@@ -286,7 +286,7 @@ func TestConfiguredAlgorithmKeys(t *testing.T) {
 	// On disk too, nothing is written for a configured key; SEC 1 and
 	// PKCS#1 files are accepted.
 	sec1 := writeKeyPEM(t, ek, "EC PRIVATE KEY")
-	rk, _ := rsa.GenerateKey(rand.Reader, 2048)
+	rk, _ := newRSAKey()
 	pkcs1 := writeKeyPEM(t, rk, "RSA PRIVATE KEY")
 	d, dir := diskEnv(t, chain(withAlgs("ES256", "PS256"), func(c *config.Config) {
 		c.Signing.Keys = map[string]string{"ES256": sec1, "PS256": pkcs1}
@@ -306,7 +306,7 @@ func TestConfiguredAlgorithmKeys(t *testing.T) {
 // (the key files; the configuration's half is in internal/config)
 func TestConfiguredAlgorithmKeyWrongType(t *testing.T) {
 	t.Parallel()
-	rk, _ := rsa.GenerateKey(rand.Reader, 2048)
+	rk, _ := newRSAKey()
 	small, _ := rsa.GenerateKey(rand.Reader, 1024)
 	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	p256, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -1218,7 +1218,7 @@ func TestWriteServerAlgCrossCheck(t *testing.T) {
 // Spec: signing-keys / Nothing left to retire
 func TestRetireAfterRestartConfiguredRS256(t *testing.T) {
 	t.Parallel()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := newRSAKey()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"crypto"
-	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
@@ -238,7 +237,7 @@ func TestForeignKeyWithPublishedKID(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.keysCall("rotate")
-	other, _ := rsa.GenerateKey(rand.Reader, 2048)
+	other, _ := newRSAKey()
 	forged, err := (&jose.Signer{Key: other, KID: k1[0]}).Sign(claims, "at+jwt")
 	if err != nil {
 		t.Fatal(err)
@@ -366,7 +365,7 @@ func TestRotationSurvivesRestart(t *testing.T) {
 // Spec: signing-keys / Configured key after rotation
 func TestConfiguredKeyAfterRotation(t *testing.T) {
 	t.Parallel()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := newRSAKey()
 	if err != nil {
 		t.Fatal(err)
 	}

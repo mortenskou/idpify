@@ -28,7 +28,7 @@ import (
 
 func spKeyPair(t *testing.T) (*rsa.PrivateKey, string) {
 	t.Helper()
-	k, _ := rsa.GenerateKey(rand.Reader, 2048)
+	k, _ := newRSAKey()
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "sp"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &k.PublicKey, k)
