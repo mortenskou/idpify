@@ -916,10 +916,20 @@ var funcs = template.FuncMap{
 }
 
 func (s *Server) loadTemplates() error {
-	s.tmpl = map[string]*template.Template{}
+	t, err := pageTemplates()
+	s.tmpl = t
+	return err
+}
+
+// pageTemplates parses the embedded pages once per process: they and
+// funcs never change, and a parsed html/template is safe to execute from
+// many goroutines, so every Server shares one read-only map. (Parsing
+// them per server made the test suite's memory grow with its servers.)
+var pageTemplates = sync.OnceValues(func() (map[string]*template.Template, error) {
+	out := map[string]*template.Template{}
 	pages, err := fs.Glob(webFS, "web/templates/*.html")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, p := range pages {
 		name := strings.TrimSuffix(filepath.Base(p), ".html")
@@ -928,12 +938,12 @@ func (s *Server) loadTemplates() error {
 		}
 		t, err := template.New(name).Funcs(funcs).ParseFS(webFS, "web/templates/layout.html", p)
 		if err != nil {
-			return fmt.Errorf("template %s: %w", name, err)
+			return nil, fmt.Errorf("template %s: %w", name, err)
 		}
-		s.tmpl[name] = t
+		out[name] = t
 	}
-	return nil
-}
+	return out, nil
+})
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, p page) {
 	t, ok := s.tmpl[name]
