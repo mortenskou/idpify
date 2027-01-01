@@ -1,0 +1,2421 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "IdPify test API",
+    "version": "1",
+    "summary": "Drive a test identity provider from a test suite.",
+    "description": "The test API of IdPify, a test identity provider: on only when test_mode.api_key is set, every operation then needs that key as a bearer token unless it says otherwise. Not for production. The endpoints are described in docs/test-api.md and docs/provisioning.md.",
+    "license": {"name": "MIT", "identifier": "MIT"}
+  },
+  "servers": [{"url": "http://localhost:8080"}],
+  "security": [{"testApiKey": []}],
+  "tags": [
+    {"name": "Description", "description": "This OpenAPI description."},
+    {"name": "State", "description": "Reset the server and export its configuration."},
+    {"name": "Tokens", "description": "Tokens for a client and user without signing in."},
+    {"name": "Sign-in", "description": "One-time links that sign a browser in without the sign-in pages."},
+    {
+      "name": "Users",
+      "description": "Create, change and delete users, one by one or in bulk, and revoke their sessions."
+    },
+    {"name": "Lockout", "description": "Account lockout settings, and locking and unlocking accounts."},
+    {"name": "Clients", "description": "Change an OIDC client's settings between tests."},
+    {"name": "Keys", "description": "Rotate and retire the signing keys."},
+    {"name": "CIBA", "description": "Answer CIBA requests as the user would (only with ciba.enabled)."},
+    {"name": "Faults", "description": "Outages and rate limits: availability faults of the endpoints."},
+    {"name": "Clock", "description": "The test clock: move IdPify's time forward."},
+    {"name": "Events", "description": "What IdPify did, for tests to wait on."},
+    {"name": "SAML", "description": "SAML Responses without a browser."},
+    {"name": "Snapshots", "description": "Save and restore the state under a name."},
+    {
+      "name": "Provisioning",
+      "description": "SCIM provisioning targets: syncs, on-demand runs, status and log."
+    }
+  ],
+  "paths": {
+    "/test/ciba": {
+      "get": {
+        "operationId": "listCIBARequests",
+        "tags": ["CIBA"],
+        "summary": "List a user's waiting CIBA requests",
+        "description": "With CIBA on: the user's requests that wait for an answer, newest first.",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "query",
+            "description": "The user's username.",
+            "required": true,
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The waiting requests",
+            "content": {
+              "application/json": {
+                "schema": {"type": "array", "items": {"$ref": "#/components/schemas/CIBARequest"}}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown user (error not_found)",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/ciba/approve": {
+      "post": {
+        "operationId": "approveCIBARequest",
+        "tags": ["CIBA"],
+        "summary": "Approve a CIBA request",
+        "description": "With CIBA on: answers a request with Allow, as the user would on the account page, pings included, but without consent and without a session (no sid).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/CIBAApproval"}}
+          }
+        },
+        "responses": {
+          "204": {"description": "Approved"},
+          "400": {
+            "description": "Bad JSON, an unknown amr, or amr that does not meet the request's need for a second factor (error invalid_request)",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "An unknown, expired or answered request (error not_found)",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/ciba/deny": {
+      "post": {
+        "operationId": "denyCIBARequest",
+        "tags": ["CIBA"],
+        "summary": "Deny a CIBA request",
+        "description": "With CIBA on: answers a request with Deny, pings included.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/CIBADenial"}}
+          }
+        },
+        "responses": {
+          "204": {"description": "Denied"},
+          "400": {
+            "description": "Bad JSON (error invalid_request)",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "An unknown, expired or answered request (error not_found)",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/clients/{client_id}": {
+      "patch": {
+        "operationId": "changeClient",
+        "tags": ["Clients"],
+        "summary": "Change an OIDC client's settings",
+        "description": "Changes the settings given of an OIDC client, each optional (missing or null leaves the setting), checked as on the admin form, all or nothing. The client's type and credentials cannot be changed here; /test/reset restores the configured clients.",
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "description": "The client's client_id.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/ClientChange"}}
+          }
+        },
+        "responses": {
+          "204": {"description": "Changed"},
+          "400": {
+            "description": "Bad JSON, an unknown member or a refused value, named in error_description; nothing changed",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown client",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "500": {
+            "description": "The client could not be saved",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/clock": {
+      "get": {
+        "operationId": "getClock",
+        "tags": ["Clock"],
+        "summary": "Get IdPify's time",
+        "description": "IdPify's time and how far the test clock is moved.",
+        "responses": {
+          "200": {
+            "description": "The clock",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ClockState"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      },
+      "post": {
+        "operationId": "advanceClock",
+        "tags": ["Clock"],
+        "summary": "Move the test clock forward",
+        "description": "Moves IdPify's clock forward; moves add up, to at most 87600 hours in all. Provisioning cycles and retries that became due run before the answer.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["advance"],
+                "properties": {
+                  "advance": {
+                    "type": "string",
+                    "description": "A positive Go duration, such as 1h, 90m or 25h.",
+                    "examples": ["2h"]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The clock after the move",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ClockState"}}
+            }
+          },
+          "400": {
+            "description": "A missing, zero, negative or unreadable advance, too much in all, or another member; the clock does not move",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      },
+      "delete": {
+        "operationId": "resetClock",
+        "tags": ["Clock"],
+        "summary": "Return the test clock to real time",
+        "description": "Returns the test clock to real time. /test/reset and a restart do the same.",
+        "responses": {
+          "204": {"description": "Returned to real time"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    },
+    "/test/config": {
+      "get": {
+        "operationId": "getConfig",
+        "tags": ["State"],
+        "summary": "Export the running server as a configuration file",
+        "description": "The running server as a config.json: secrets as ${NAME} variables, or with credentials=true the stored password hashes, TOTP seeds, passkeys and secrets.",
+        "parameters": [
+          {
+            "name": "credentials",
+            "in": "query",
+            "description": "true includes the stored credentials instead of ${NAME} variables; any other value leaves them out.",
+            "schema": {"type": "string", "enum": ["true", "false"], "default": "false"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The configuration document (sent as an attachment named config.json)",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ConfigDocument"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {
+            "description": "The configuration could not be exported",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/events": {
+      "get": {
+        "operationId": "listEvents",
+        "tags": ["Events"],
+        "summary": "Get what IdPify did",
+        "description": "The recorded events (the last 1000, in memory), for tests to wait on instead of sleeping. With wait, a long poll: when nothing matches yet, IdPify waits until something does or the time is up.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Only events after this ID (default 0). Pass the answer's next to the next call.",
+            "schema": {"type": "integer", "minimum": 0, "default": 0}
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "Only events of these types, comma-separated: sign_in, token_issued, logout_token_sent, saml_logout_sent, ciba_request, provisioning_request, outage_used.",
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "description": "Only events of this username.",
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "client",
+            "in": "query",
+            "description": "Only events of this client (a client ID, an SP's entity ID or a provisioning target).",
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "description": "A duration from 0s to 60s, such as 10s: how long to wait for a matching event.",
+            "schema": {"type": "string", "examples": ["10s"]}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The events",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/EventsAnswer"}}
+            }
+          },
+          "400": {
+            "description": "A wrong parameter (error invalid_request)",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    },
+    "/test/events/stream": {
+      "get": {
+        "operationId": "streamEvents",
+        "tags": ["Events"],
+        "summary": "Stream events as Server-Sent Events",
+        "description": "The same events as Server-Sent Events (id, event with the type, data with the event as JSON), with the same filters, starting after Last-Event-ID or after, and a comment every 15 seconds to keep the connection open. It ends when IdPify stops.",
+        "parameters": [
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "Resume after this event ID; takes precedence over after.",
+            "schema": {"type": "integer", "minimum": 0}
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Only events after this ID (default 0).",
+            "schema": {"type": "integer", "minimum": 0, "default": 0}
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "Only events of these types, comma-separated: sign_in, token_issued, logout_token_sent, saml_logout_sent, ciba_request, provisioning_request, outage_used.",
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "description": "Only events of this username.",
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "client",
+            "in": "query",
+            "description": "Only events of this client (a client ID, an SP's entity ID or a provisioning target).",
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The stream. When events after the start have already left the buffer, it begins with an event named missed (data {}).",
+            "content": {
+              "text/event-stream": {"schema": {"type": "string"}}
+            }
+          },
+          "400": {
+            "description": "A wrong parameter (error invalid_request)",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    },
+    "/test/keys/retire": {
+      "post": {
+        "operationId": "retireKeys",
+        "tags": ["Keys"],
+        "summary": "Retire the previous signing keys",
+        "description": "Stops publishing the previous keys of every algorithm that has any; when none has a previous key nothing changes.",
+        "responses": {
+          "200": {
+            "description": "The key IDs after retiring",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/KeysAnswer"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {
+            "description": "The keys could not be saved; nothing changed",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/keys/rotate": {
+      "post": {
+        "operationId": "rotateKeys",
+        "tags": ["Keys"],
+        "summary": "Rotate the signing keys",
+        "description": "Makes a new key the signing key of every enabled algorithm and keeps the old one published as the previous key.",
+        "responses": {
+          "200": {
+            "description": "The key IDs after the rotation",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/KeysAnswer"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {
+            "description": "The keys could not be saved; nothing changed",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/lockout": {
+      "get": {
+        "operationId": "getLockout",
+        "tags": ["Lockout"],
+        "summary": "Get the lockout settings and locked accounts",
+        "description": "The lockout settings in force (null when lockout is off) and the locked accounts, sorted by username.",
+        "responses": {
+          "200": {
+            "description": "The settings and locked accounts",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/LockoutState"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      },
+      "put": {
+        "operationId": "setLockout",
+        "tags": ["Lockout"],
+        "summary": "Set the lockout settings",
+        "description": "Sets the lockout settings, as the configuration's lockout block, checked as there. Wrong-password counts and current locks stay.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/LockoutSettings"}}
+          }
+        },
+        "responses": {
+          "204": {"description": "Set"},
+          "400": {
+            "description": "Bad JSON, an unknown member or a value out of range; nothing changed",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      },
+      "delete": {
+        "operationId": "turnLockoutOff",
+        "tags": ["Lockout"],
+        "summary": "Turn lockout off",
+        "description": "Turns lockout off: no account is counted or locked, and every count and lock is cleared. /test/reset and a restart restore the configuration's lockout block.",
+        "responses": {
+          "204": {"description": "Turned off"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    },
+    "/test/openapi.json": {
+      "get": {
+        "operationId": "getOpenAPIDescription",
+        "tags": ["Description"],
+        "summary": "Get this OpenAPI description",
+        "description": "The test API's OpenAPI 3.1 description, with servers set to the issuer. Served without the key: it holds no secret, and tools load it by URL.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The description",
+            "content": {
+              "application/json": {"schema": {"type": "object"}}
+            }
+          },
+          "500": {
+            "description": "The embedded description does not parse",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/outages": {
+      "post": {
+        "operationId": "startOutage",
+        "tags": ["Faults"],
+        "summary": "Start an outage",
+        "description": "Starts an outage: the endpoints named answer late, with a 5xx status, not at all, or with half a body. A setting the mode does not use, an unknown member or value, or a client_id of no client is refused and nothing starts.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [{"$ref": "#/components/schemas/OutageSettings"}],
+                "required": ["endpoints", "mode"],
+                "unevaluatedProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Started",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Outage"}}
+            }
+          },
+          "400": {
+            "description": "Bad JSON or a refused setting, named in error_description; nothing started",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      },
+      "get": {
+        "operationId": "listOutages",
+        "tags": ["Faults"],
+        "summary": "List the outages in effect",
+        "description": "The outages in effect, in the order they were added; configured is true for those from the configuration file.",
+        "responses": {
+          "200": {
+            "description": "The outages",
+            "content": {
+              "application/json": {
+                "schema": {"type": "array", "items": {"$ref": "#/components/schemas/Outage"}}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      },
+      "delete": {
+        "operationId": "endAllOutages",
+        "tags": ["Faults"],
+        "summary": "End every outage",
+        "description": "Ends every outage, configured ones included, until /test/reset or a restart.",
+        "responses": {
+          "204": {"description": "Ended"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    },
+    "/test/outages/{id}": {
+      "delete": {
+        "operationId": "endOutage",
+        "tags": ["Faults"],
+        "summary": "End an outage",
+        "description": "Ends one outage.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The outage's id.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "204": {"description": "Ended"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "An unknown or used-up id",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/provisioning/{target}": {
+      "patch": {
+        "operationId": "switchProvisioningTarget",
+        "tags": ["Provisioning"],
+        "summary": "Switch a target on or off",
+        "description": "Switches the target off or on; sends nothing. A switched-off target keeps what it knows, and a sync after switching it on catches up.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "required": true,
+            "description": "The provisioning target's id.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["enabled"],
+                "properties": {"enabled": {"type": "boolean"}}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Switched",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["target", "enabled"],
+                  "properties": {
+                    "target": {"type": "string"},
+                    "enabled": {"type": "boolean"}
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad JSON, an unknown member or no enabled",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown target",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "500": {
+            "description": "The target could not be saved",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "getProvisioningTarget",
+        "tags": ["Provisioning"],
+        "summary": "Get a target's schedule and quarantine",
+        "description": "The target's enabled, cycle_interval, next_cycle (null without cycles, switched off or in quarantine) and quarantine (null when not in quarantine).",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "required": true,
+            "description": "The provisioning target's id.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The target's status",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ProvisioningStatus"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown target",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/provisioning/{target}/log": {
+      "get": {
+        "operationId": "getProvisioningLog",
+        "tags": ["Provisioning"],
+        "summary": "Get a target's request log",
+        "description": "The target's last 200 requests, newest first, only entries after after when given.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "required": true,
+            "description": "The provisioning target's id.",
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Only entries with a seq above this.",
+            "schema": {"type": "integer", "format": "int64"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The log entries",
+            "content": {
+              "application/json": {
+                "schema": {"type": "array", "items": {"$ref": "#/components/schemas/ProvisioningLogEntry"}}
+              }
+            }
+          },
+          "400": {
+            "description": "after is not a sequence number",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown target",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/provisioning/{target}/sync": {
+      "post": {
+        "operationId": "syncProvisioningTarget",
+        "tags": ["Provisioning"],
+        "summary": "Provision every user and group now",
+        "description": "Provision now: every user and group in scope. With restart true, Restart provisioning: forgets the recorded IDs first and looks everything up again; nothing is deleted.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "required": true,
+            "description": "The provisioning target's id.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "requestBody": {
+          "description": "Optional; an empty body is a plain sync.",
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "restart": {"type": "boolean", "default": false, "description": "true runs Restart provisioning."}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What was sent",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ProvisioningOutcome"}}
+            }
+          },
+          "400": {
+            "description": "Bad JSON or an unknown member",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown target",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "409": {
+            "description": "The target is switched off",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "500": {
+            "description": "The run failed",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/provisioning/{target}/users/{username}": {
+      "post": {
+        "operationId": "provisionUserOnDemand",
+        "tags": ["Provisioning"],
+        "summary": "Provision one user on demand",
+        "description": "Provisions one user and that user's groups at the target, also while it is in quarantine.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "required": true,
+            "description": "The provisioning target's id.",
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "description": "The user's username.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was sent",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ProvisioningOutcome"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown target, or unknown user",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "409": {
+            "description": "The target is switched off",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "500": {
+            "description": "The run failed",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deprovisionUserOnDemand",
+        "tags": ["Provisioning"],
+        "summary": "Deprovision one user on demand",
+        "description": "Deprovisions the user at that app; the user stays as it is in IdPify.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "required": true,
+            "description": "The provisioning target's id.",
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "description": "The user's username.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was sent",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ProvisioningOutcome"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown target, or unknown user",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "409": {
+            "description": "The target is switched off",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "500": {
+            "description": "The run failed",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/rate-limits": {
+      "post": {
+        "operationId": "setRateLimit",
+        "tags": ["Faults"],
+        "summary": "Set a rate limit",
+        "description": "Sets a rate limit: requests of the endpoints named over limit per window, counted per client, get 429. An unknown member or value, or a client_id of no client, is refused and nothing is set.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [{"$ref": "#/components/schemas/RateLimitSettings"}],
+                "required": ["endpoints", "limit", "window"],
+                "unevaluatedProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Set",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RateLimit"}}
+            }
+          },
+          "400": {
+            "description": "Bad JSON or a refused setting, named in error_description; nothing was set",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      },
+      "get": {
+        "operationId": "listRateLimits",
+        "tags": ["Faults"],
+        "summary": "List the rate limits in effect",
+        "description": "The rate limits in effect, in the order they were added; configured is true for those from the configuration file.",
+        "responses": {
+          "200": {
+            "description": "The rate limits",
+            "content": {
+              "application/json": {
+                "schema": {"type": "array", "items": {"$ref": "#/components/schemas/RateLimit"}}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      },
+      "delete": {
+        "operationId": "removeAllRateLimits",
+        "tags": ["Faults"],
+        "summary": "Remove every rate limit",
+        "description": "Removes every rate limit, configured ones included, until /test/reset or a restart.",
+        "responses": {
+          "204": {"description": "Removed"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    },
+    "/test/rate-limits/{id}": {
+      "delete": {
+        "operationId": "removeRateLimit",
+        "tags": ["Faults"],
+        "summary": "Remove a rate limit",
+        "description": "Removes one rate limit.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The rate limit's id.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "204": {"description": "Removed"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "An unknown id",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/reset": {
+      "post": {
+        "operationId": "reset",
+        "tags": ["State"],
+        "summary": "Return to the state of a fresh start",
+        "description": "Users, clients and service providers become exactly those in the configuration file, and every session, sign-in in progress, code, refresh token and other in-memory state is gone; outages, rate limits, lockout and the test clock return to the configuration's. The signing key stays, so tokens already issued still verify.",
+        "responses": {
+          "204": {"description": "Reset"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {
+            "description": "The store could not be saved; nothing changed",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/saml/response": {
+      "post": {
+        "operationId": "buildSAMLResponse",
+        "tags": ["SAML"],
+        "summary": "Build a SAML Response without a browser",
+        "description": "The SAML Response IdPify would post to a configured service provider after a user's sign-in, built by the same code, so the SP's NameID format, signing, encryption and fault apply. No session is created.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/SAMLResponseRequest"}}
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The Response and what to post with it",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/SAMLResponseAnswer"}}
+            }
+          },
+          "400": {
+            "description": "A disabled user, an ACS URL the SP has not registered, an unknown amr, a value over its limit, or bad JSON (error invalid_request)",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown service provider or user (error invalid_request)",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "500": {
+            "description": "The Response could not be built (error server_error)",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/sign-in/{token}": {
+      "get": {
+        "operationId": "useSignInLink",
+        "tags": ["Sign-in"],
+        "summary": "Sign a browser in with a link",
+        "description": "Opened by the browser without the key: the random token is the credential. Signs the browser in as the link's user, with a normal session, and redirects to the link's return_to.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "The token from the link's URL.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Signed in: the session cookie is set and the browser goes on to return_to",
+            "headers": {
+              "Location": {"description": "The link's return_to.", "schema": {"type": "string"}},
+              "Set-Cookie": {"description": "The session cookie (idpify_session).", "schema": {"type": "string"}}
+            }
+          },
+          "400": {
+            "description": "A used, unknown or expired link, or one whose user was disabled or deleted: an HTML error page, and no session",
+            "content": {
+              "text/html": {"schema": {"type": "string"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/snapshots": {
+      "post": {
+        "operationId": "saveSnapshot",
+        "tags": ["Snapshots"],
+        "summary": "Save the current state as a snapshot",
+        "description": "Saves the current state under a name, replacing a snapshot of that name. With sessions true it includes sessions, refresh tokens and opaque access tokens.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$",
+                    "description": "1 to 64 letters, digits, ., _ or -, not starting with ."
+                  },
+                  "sessions": {"type": "boolean", "default": false, "description": "true includes sessions and tokens."}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Saved",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/SnapshotInfo"}}
+            }
+          },
+          "400": {
+            "description": "Bad JSON, an unknown member, a bad name, or a snapshot over 8 MiB",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "409": {
+            "description": "20 snapshots are kept already",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "500": {
+            "description": "The snapshot failed; nothing changed",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listSnapshots",
+        "tags": ["Snapshots"],
+        "summary": "List the snapshots",
+        "description": "The snapshots kept in memory, by name.",
+        "responses": {
+          "200": {
+            "description": "The snapshots",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/SnapshotList"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    },
+    "/test/snapshots/{name}": {
+      "get": {
+        "operationId": "getSnapshot",
+        "tags": ["Snapshots"],
+        "summary": "Download a snapshot",
+        "description": "The snapshot's document: a configuration file with a snapshot block, which can be uploaded again or used to start a server.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "The snapshot's name.",
+            "schema": {"type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The document (sent as an attachment named <name>.json)",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ConfigDocument"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown name",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "uploadSnapshot",
+        "tags": ["Snapshots"],
+        "summary": "Upload a snapshot",
+        "description": "Uploads a snapshot document (at most 8 MiB) under the name, replacing one of that name. It is checked as a configuration against this server's settings before it is kept; only its records and state are used.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "The snapshot's name.",
+            "schema": {"type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$"}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/ConfigDocument"}}
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Kept",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/SnapshotInfo"}}
+            }
+          },
+          "400": {
+            "description": "A bad name, a document over 8 MiB, or a document that does not check out, named in error_description",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "409": {
+            "description": "20 snapshots are kept already",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteSnapshot",
+        "tags": ["Snapshots"],
+        "summary": "Delete a snapshot",
+        "description": "Deletes the snapshot.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "The snapshot's name.",
+            "schema": {"type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$"}
+          }
+        ],
+        "responses": {
+          "204": {"description": "Deleted"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown name",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/snapshots/{name}/restore": {
+      "post": {
+        "operationId": "restoreSnapshot",
+        "tags": ["Snapshots"],
+        "summary": "Restore a snapshot",
+        "description": "Makes the snapshot the current state, all or nothing, and ends every other session and token without notifying anyone, as /test/reset does. The signing keys, the settings, the test clock and the snapshots stay.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "The snapshot's name.",
+            "schema": {"type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$"}
+          }
+        ],
+        "responses": {
+          "204": {"description": "Restored"},
+          "400": {
+            "description": "The snapshot no longer checks out against this server's settings",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown name",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "500": {
+            "description": "The restore failed; nothing changed",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/token": {
+      "post": {
+        "operationId": "issueToken",
+        "tags": ["Tokens"],
+        "summary": "Issue tokens without signing in",
+        "description": "Tokens for a configured client and user without signing in: the token endpoint's response, with a refresh token when scope includes offline_access. The client's fault applies; two factors in amr give acr mfa.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/TokenRequest"}}
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The token response",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/TokenResponse"}}
+            }
+          },
+          "400": {
+            "description": "Bad JSON, an unknown member, a disabled user, an unknown amr, a dpop_jkt or x5t_s256 that is not 43 base64url characters, audience without the Auth0 profile, or a scope the token endpoint refuses",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown client or user",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/users": {
+      "post": {
+        "operationId": "createUser",
+        "tags": ["Users"],
+        "summary": "Create a user",
+        "description": "Creates a user and provisions it to every enabled provisioning target before answering.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [{"$ref": "#/components/schemas/TestUser"}],
+                "required": ["username"],
+                "unevaluatedProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/TestUserAnswer"}}
+            }
+          },
+          "400": {
+            "description": "Bad JSON, an unknown member, no username, or a value the store refuses (such as a CIBA user code under 4 characters)",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "409": {
+            "description": "A user with that username exists",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/users/generate": {
+      "post": {
+        "operationId": "generateUsers",
+        "tags": ["Users"],
+        "summary": "Create numbered users",
+        "description": "Creates count numbered users from patterns: {n} is the number, with leading zeros to the width of the largest. Answers as the import does; all or none.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/GenerateUsersRequest"}}
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/BulkResult"}}
+            }
+          },
+          "400": {
+            "description": "Bad JSON, an unknown member, a username without {n}, a count out of range, or a refused user; nothing was created",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "409": {
+            "description": "A generated username that exists; nothing was created",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "500": {
+            "description": "The users could not be saved; nothing was created",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/users/import": {
+      "post": {
+        "operationId": "importUsers",
+        "tags": ["Users"],
+        "summary": "Create many users from JSON or CSV",
+        "description": "Creates users from a JSON list of users as in the configuration file (or an object whose users is one), or from CSV with Content-Type text/csv; at most 10000 users and 8 MiB. All or none.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {"type": "array", "items": {"$ref": "#/components/schemas/UserSeed"}, "maxItems": 10000},
+                  {
+                    "type": "object",
+                    "description": "A configuration file or an export: only users is read, its other members are ignored.",
+                    "properties": {
+                      "users": {"type": "array", "items": {"$ref": "#/components/schemas/UserSeed"}, "maxItems": 10000}
+                    }
+                  }
+                ]
+              }
+            },
+            "text/csv": {
+              "schema": {
+                "type": "string",
+                "description": "A header row naming its columns, then one user per row. Columns: username (required), password, password_hash, email, name, groups (separated by ;), admin and disabled (true or false), mfa, id, totp_secret, and claim:<name> for a claim with a string value. An empty cell leaves the value unset; an unknown or repeated column is refused."
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/BulkResult"}}
+            }
+          },
+          "400": {
+            "description": "A refused row (named as users[1] or line 3) and the problem, a body over 8 MiB, or more than 10000 users; nothing was created",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "409": {
+            "description": "A username or ID that exists; nothing was created",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "500": {
+            "description": "The users could not be saved; nothing was created",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/users/{username}": {
+      "patch": {
+        "operationId": "changeUser",
+        "tags": ["Users"],
+        "summary": "Change a user",
+        "description": "Applies only the members given and provisions the user. Setting disabled to true ends the user's sessions as the admin pages do, with back-channel and SOAP logout.",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "description": "The user's username.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/TestUser"}}
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/TestUserAnswer"}}
+            }
+          },
+          "400": {
+            "description": "Bad JSON, an unknown member, a refused value, or the configured admin, which cannot be changed here",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown user",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "409": {
+            "description": "Another user has the new username",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteUser",
+        "tags": ["Users"],
+        "summary": "Delete a user",
+        "description": "Deletes the user, ends its sessions with back-channel and SOAP logout, and deprovisions it from the provisioning targets.",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "description": "The user's username.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/TestUserAnswer"}}
+            }
+          },
+          "400": {
+            "description": "The configured admin, which cannot be deleted",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown user",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/users/{username}/lock": {
+      "post": {
+        "operationId": "lockUser",
+        "tags": ["Lockout"],
+        "summary": "Lock a user's account",
+        "description": "Locks the account as attempts wrong passwords would: the same length, longer each time with max_duration. On a locked account nothing changes.",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "description": "The user's username.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "requestBody": {
+          "description": "Empty, or an empty JSON object.",
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"type": "object", "additionalProperties": false, "maxProperties": 0}}
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The lock",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/LockedAccount"}}
+            }
+          },
+          "400": {
+            "description": "A body with any member, or bad JSON",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown user",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "409": {
+            "description": "Lockout is off",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/users/{username}/revoke-sessions": {
+      "post": {
+        "operationId": "revokeUserSessions",
+        "tags": ["Users"],
+        "summary": "Revoke all of a user's sessions",
+        "description": "Does what the administrator's Revoke all sessions does: ends every session of the user with back-channel and SOAP logout (no front-channel), revokes every refresh token issued to the user for good, and removes the user's opaque access tokens. The configured admin is allowed.",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "description": "The user's username.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "requestBody": {
+          "description": "Empty, or an empty JSON object.",
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"type": "object", "additionalProperties": false, "maxProperties": 0}}
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What this call ended, and who was told",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RevokeResult"}}
+            }
+          },
+          "400": {
+            "description": "A body with any member, or bad JSON",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown user",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/users/{username}/sign-in": {
+      "post": {
+        "operationId": "createSignInLink",
+        "tags": ["Sign-in"],
+        "summary": "Create a one-time browser sign-in link",
+        "description": "A one-time link that signs a browser in as the user, for browser tests that skip the sign-in pages. It works once, within 60 seconds of IdPify's clock, without the API key.",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "description": "The user's username.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "requestBody": {
+          "description": "Optional; an empty body takes the defaults.",
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/SignInLinkRequest"}}
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The link",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/SignInLink"}}
+            }
+          },
+          "400": {
+            "description": "A disabled user, an unknown amr, a return_to that is not a local path starting with one /, or bad JSON",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown user",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    },
+    "/test/users/{username}/unlock": {
+      "post": {
+        "operationId": "unlockUser",
+        "tags": ["Lockout"],
+        "summary": "Unlock a user's account",
+        "description": "Ends the user's account lockout and sets the count of wrong passwords to zero, whether or not the account was locked.",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "description": "The user's username.",
+            "schema": {"type": "string"}
+          }
+        ],
+        "requestBody": {
+          "description": "Empty, or an empty JSON object.",
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"type": "object", "additionalProperties": false, "maxProperties": 0}}
+          }
+        },
+        "responses": {
+          "204": {"description": "Unlocked"},
+          "400": {
+            "description": "A body with any member, or bad JSON",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {
+            "description": "Unknown user",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {"testApiKey": {"type": "http", "scheme": "bearer", "description": "The value of test_mode.api_key."}},
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {"type": "string"},
+          "error_description": {"type": "string"}
+        },
+        "required": ["error"]
+      },
+      "ConfigDocument": {
+        "type": "object",
+        "description": "A configuration file (config.json), as described under Configuration in docs/configuration.md. A snapshot also has a snapshot block."
+      },
+      "TokenRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["client_id", "username"],
+        "properties": {
+          "client_id": {"type": "string", "description": "A configured client."},
+          "username": {"type": "string", "description": "A configured user."},
+          "scope": {
+            "type": "string",
+            "default": "openid",
+            "description": "Space-separated; offline_access adds a refresh token."
+          },
+          "amr": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["pwd", "otp", "hwk", "user"]},
+            "description": "Authentication methods (default [\"pwd\"]); two factors give mfa."
+          },
+          "nonce": {"type": "string", "description": "The ID token's nonce."},
+          "dpop_jkt": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "description": "A DPoP key's RFC 7638 thumbprint: the access token is bound to that key, with token_type DPoP."
+          },
+          "x5t_s256": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "description": "A TLS client certificate's SHA-256 thumbprint: the access token is bound to it (cnf.x5t#S256)."
+          },
+          "audience": {
+            "type": "string",
+            "description": "Only with the Auth0 profile: the API, as Auth0's audience parameter."
+          }
+        }
+      },
+      "TokenResponse": {
+        "type": "object",
+        "description": "The token endpoint's response; a profile may add members.",
+        "required": ["access_token", "token_type"],
+        "properties": {
+          "access_token": {"type": "string"},
+          "token_type": {"type": "string", "examples": ["Bearer", "DPoP"]},
+          "expires_in": {"type": "integer"},
+          "id_token": {"type": "string"},
+          "refresh_token": {"type": "string"},
+          "scope": {"type": "string"}
+        }
+      },
+      "SignInLinkRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "amr": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["pwd", "otp", "hwk", "user"]},
+            "description": "Authentication methods (default [\"pwd\"]); two factors give mfa."
+          },
+          "return_to": {
+            "type": "string",
+            "default": "/account",
+            "description": "A local path starting with a single /, without a backslash or control character."
+          }
+        }
+      },
+      "SignInLink": {
+        "type": "object",
+        "required": ["url", "expires_in"],
+        "properties": {
+          "url": {"type": "string", "format": "uri", "description": "<issuer>/test/sign-in/<token>"},
+          "expires_in": {"type": "integer", "description": "Seconds the link works: 60."}
+        }
+      },
+      "TestUser": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A user in a test API request; a change applies only the members given.",
+        "properties": {
+          "username": {"type": "string"},
+          "password": {"type": "string", "description": "Empty leaves the password as it is."},
+          "email": {"type": "string"},
+          "name": {"type": "string"},
+          "groups": {"type": "array", "items": {"type": "string"}},
+          "claims": {"type": "object", "description": "Custom claims; replaces all of the user's claims."},
+          "disabled": {"type": "boolean"},
+          "admin": {"type": "boolean"},
+          "ciba_user_code": {
+            "type": "string",
+            "description": "The user's CIBA user code, at least 4 characters; \"\" removes it."
+          }
+        }
+      },
+      "TestUserAnswer": {
+        "type": "object",
+        "required": ["id", "username", "provisioning"],
+        "properties": {
+          "id": {"type": "string"},
+          "username": {"type": "string"},
+          "provisioning": {"type": "array", "items": {"$ref": "#/components/schemas/ProvisioningOutcome"}}
+        }
+      },
+      "ProvisioningOutcome": {
+        "type": "object",
+        "required": ["target", "succeeded", "failed"],
+        "properties": {
+          "target": {"type": "string"},
+          "succeeded": {"type": "integer"},
+          "failed": {"type": "integer"},
+          "held": {
+            "type": "boolean",
+            "description": "true when the target is in quarantine and held the change back."
+          }
+        }
+      },
+      "ProvisioningStatus": {
+        "type": "object",
+        "required": ["target", "enabled", "cycle_interval", "next_cycle", "quarantine"],
+        "properties": {
+          "target": {"type": "string"},
+          "enabled": {"type": "boolean"},
+          "cycle_interval": {"type": "string", "description": "As configured, such as 40m; empty without cycles."},
+          "next_cycle": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "null without cycles, switched off or in quarantine."
+          },
+          "quarantine": {
+            "oneOf": [{"$ref": "#/components/schemas/Quarantine"}, {"type": "null"}]
+          }
+        }
+      },
+      "Quarantine": {
+        "type": "object",
+        "required": ["since", "reason", "next_retry", "switched_off_at"],
+        "properties": {
+          "since": {"type": "string", "format": "date-time"},
+          "reason": {
+            "type": "string",
+            "enum": ["EncounteredQuarantineException", "EncounteredEscrowProportionThreshold"]
+          },
+          "next_retry": {"type": "string", "format": "date-time"},
+          "switched_off_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the target is switched off if it is still failing."
+          }
+        }
+      },
+      "ProvisioningLogEntry": {
+        "type": "object",
+        "required": ["seq", "time", "trigger", "method", "path", "status"],
+        "properties": {
+          "seq": {"type": "integer", "format": "int64"},
+          "time": {"type": "string", "format": "date-time"},
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "user created",
+              "user updated",
+              "user deleted",
+              "full sync",
+              "restart",
+              "on demand",
+              "cycle",
+              "retry"
+            ]
+          },
+          "method": {"type": "string"},
+          "path": {"type": "string", "description": "Relative to the base URL, with the query."},
+          "request": {"type": "string", "description": "The request body, up to 1 KiB."},
+          "status": {"type": "integer", "description": "0 when no answer came."},
+          "response": {"type": "string", "description": "The answer body, up to 1 KiB."},
+          "error": {"type": "string"}
+        }
+      },
+      "UserSeed": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A user as in the configuration file's users.",
+        "required": ["username"],
+        "properties": {
+          "id": {"type": "string"},
+          "disabled": {"type": "boolean"},
+          "username": {"type": "string"},
+          "password": {"type": "string"},
+          "email": {"type": "string"},
+          "name": {"type": "string"},
+          "groups": {"type": "array", "items": {"type": "string"}},
+          "claims": {"type": "object"},
+          "admin": {"type": "boolean"},
+          "mfa": {"type": "string", "enum": ["", "optional", "required"]},
+          "totp_secret": {"type": "string"},
+          "ciba_user_code": {"type": "string"},
+          "password_hash": {"type": "string"},
+          "ciba_user_code_hash": {"type": "string"},
+          "passkeys": {"type": "array", "items": {"type": "object"}},
+          "consents": {
+            "type": "object",
+            "additionalProperties": {"type": "array", "items": {"type": "string"}}
+          },
+          "created_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "GenerateUsersRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["count", "username"],
+        "properties": {
+          "count": {"type": "integer", "minimum": 1, "maximum": 10000},
+          "start": {"type": "integer", "minimum": 0, "default": 1},
+          "username": {"type": "string", "description": "Must contain {n}, the number."},
+          "password": {"type": "string", "description": "May contain {n}."},
+          "email": {"type": "string", "description": "May contain {n}."},
+          "name": {"type": "string", "description": "May contain {n}."},
+          "groups": {"type": "array", "items": {"type": "string"}},
+          "claims": {"type": "object", "description": "{n} is replaced in string values."},
+          "mfa": {"type": "string", "enum": ["", "optional", "required"]}
+        }
+      },
+      "BulkResult": {
+        "type": "object",
+        "required": ["created", "users", "provisioning"],
+        "properties": {
+          "created": {"type": "integer"},
+          "users": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "username"],
+              "properties": {
+                "id": {"type": "string"},
+                "username": {"type": "string"}
+              }
+            }
+          },
+          "provisioning": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/ProvisioningOutcome"},
+            "description": "The requests per target, summed over the users."
+          }
+        }
+      },
+      "RevokeResult": {
+        "type": "object",
+        "required": ["id", "username", "sessions", "refresh_tokens", "access_tokens", "backchannel", "soap"],
+        "properties": {
+          "id": {"type": "string"},
+          "username": {"type": "string"},
+          "sessions": {"type": "integer"},
+          "refresh_tokens": {"type": "integer"},
+          "access_tokens": {"type": "integer"},
+          "backchannel": {"$ref": "#/components/schemas/Recipients"},
+          "soap": {"$ref": "#/components/schemas/Recipients"}
+        }
+      },
+      "Recipients": {
+        "type": "object",
+        "required": ["confirmed", "unconfirmed"],
+        "description": "Client names or SAML entity IDs; arrays, never null.",
+        "properties": {
+          "confirmed": {"type": "array", "items": {"type": "string"}},
+          "unconfirmed": {"type": "array", "items": {"type": "string"}}
+        }
+      },
+      "LockoutSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["attempts", "duration"],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Wrong passwords before a lockout."
+          },
+          "duration": {"type": "string", "description": "From 1s to 24h, such as 30s or 1m."},
+          "max_duration": {
+            "type": "string",
+            "description": "When set, each lockout after the first is twice as long as the one before, up to this: from duration to 24h."
+          }
+        }
+      },
+      "LockoutState": {
+        "type": "object",
+        "required": ["lockout", "locked"],
+        "properties": {
+          "lockout": {
+            "oneOf": [{"$ref": "#/components/schemas/LockoutSettings"}, {"type": "null"}],
+            "description": "The settings in force (durations as Go writes them, such as 1m0s; max_duration 0s when unset), null when lockout is off."
+          },
+          "locked": {"type": "array", "items": {"$ref": "#/components/schemas/LockedAccount"}}
+        }
+      },
+      "LockedAccount": {
+        "type": "object",
+        "required": ["username", "locked_until", "seconds"],
+        "properties": {
+          "username": {"type": "string"},
+          "locked_until": {"type": "string", "format": "date-time"},
+          "seconds": {"type": "integer", "description": "Seconds until the lock ends."}
+        }
+      },
+      "ClockState": {
+        "type": "object",
+        "required": ["now", "offset", "offset_seconds"],
+        "properties": {
+          "now": {"type": "string", "format": "date-time", "description": "IdPify's time (RFC 3339)."},
+          "offset": {"type": "string", "examples": ["1h30m0s"]},
+          "offset_seconds": {"type": "integer", "format": "int64"}
+        }
+      },
+      "KeysAnswer": {
+        "type": "object",
+        "required": ["current", "keys"],
+        "description": "current, previous and older are the RS256 key's.",
+        "allOf": [{"$ref": "#/components/schemas/AlgKeys"}],
+        "properties": {
+          "keys": {
+            "type": "object",
+            "description": "Per enabled algorithm (RS256, PS256, ES256, ...).",
+            "additionalProperties": {"$ref": "#/components/schemas/AlgKeys"}
+          },
+          "next_rotation": {"type": "string", "format": "date-time", "description": "With a rotation schedule."},
+          "previous_retires": {
+            "type": "string",
+            "format": "date-time",
+            "description": "With a rotation schedule, while a previous key is published."
+          }
+        }
+      },
+      "AlgKeys": {
+        "type": "object",
+        "required": ["current"],
+        "properties": {
+          "current": {"type": "string", "description": "The signing key's kid."},
+          "previous": {"type": "string", "description": "The previous key's kid, while one is published."},
+          "older": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "With several previous keys: the other previous key IDs, newest first."
+          }
+        }
+      },
+      "CIBARequest": {
+        "type": "object",
+        "required": ["auth_req_id", "client_id", "scope", "binding_message", "expires_at"],
+        "properties": {
+          "auth_req_id": {"type": "string"},
+          "client_id": {"type": "string"},
+          "scope": {"type": "string"},
+          "binding_message": {"type": "string"},
+          "expires_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "CIBAApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["auth_req_id"],
+        "properties": {
+          "auth_req_id": {"type": "string"},
+          "amr": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["pwd", "otp", "hwk", "user"]},
+            "description": "Default [\"pwd\"], or [\"pwd\", \"otp\"] when the client, the user or acr_values=mfa needs a second factor."
+          }
+        }
+      },
+      "CIBADenial": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["auth_req_id"],
+        "properties": {
+          "auth_req_id": {"type": "string"},
+          "amr": {"type": "array", "items": {"type": "string"}, "description": "Accepted and ignored."}
+        }
+      },
+      "OutageEndpoint": {
+        "type": "string",
+        "enum": [
+          "discovery",
+          "jwks",
+          "token",
+          "userinfo",
+          "introspect",
+          "revoke",
+          "par",
+          "device_authorization",
+          "saml_metadata"
+        ]
+      },
+      "OutageSettings": {
+        "type": "object",
+        "properties": {
+          "endpoints": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {"$ref": "#/components/schemas/OutageEndpoint"}
+          },
+          "mode": {"type": "string", "enum": ["delay", "status", "drop", "hang", "garbage"]},
+          "delay_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 120000,
+            "description": "Mode delay only (required there)."
+          },
+          "status": {
+            "type": "integer",
+            "enum": [500, 502, 503, 504],
+            "description": "Mode status only (required there)."
+          },
+          "retry_after": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400,
+            "description": "Mode status only: the Retry-After seconds."
+          },
+          "client_id": {"type": "string", "description": "Only requests naming this client."},
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Ends the outage after this many affected requests."
+          }
+        }
+      },
+      "Outage": {
+        "allOf": [{"$ref": "#/components/schemas/OutageSettings"}],
+        "type": "object",
+        "required": ["id", "endpoints", "mode", "remaining", "configured"],
+        "properties": {
+          "id": {"type": "string"},
+          "remaining": {"type": "integer", "description": "Requests left; -1 for no limit."},
+          "configured": {"type": "boolean", "description": "true for an outage from the configuration file."}
+        }
+      },
+      "RateLimitSettings": {
+        "type": "object",
+        "properties": {
+          "endpoints": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {"$ref": "#/components/schemas/OutageEndpoint"}
+          },
+          "limit": {"type": "integer", "minimum": 1, "maximum": 1000000},
+          "window": {
+            "type": "string",
+            "description": "From 1s to 24h, such as 1m (answers write it as Go does, such as 1m0s)."
+          },
+          "client_id": {"type": "string", "description": "Only this client's requests are counted."}
+        }
+      },
+      "RateLimit": {
+        "allOf": [{"$ref": "#/components/schemas/RateLimitSettings"}],
+        "type": "object",
+        "required": ["id", "endpoints", "limit", "window", "configured"],
+        "properties": {
+          "id": {"type": "string"},
+          "configured": {"type": "boolean", "description": "true for a rate limit from the configuration file."}
+        }
+      },
+      "Event": {
+        "type": "object",
+        "required": ["id", "time", "type"],
+        "properties": {
+          "id": {"type": "integer", "format": "int64"},
+          "time": {"type": "string", "format": "date-time", "description": "On IdPify's clock."},
+          "type": {
+            "type": "string",
+            "enum": [
+              "sign_in",
+              "token_issued",
+              "logout_token_sent",
+              "saml_logout_sent",
+              "ciba_request",
+              "provisioning_request",
+              "outage_used"
+            ]
+          },
+          "user": {"type": "string", "description": "The username, where there is one."},
+          "client": {"type": "string", "description": "The client, SP entity ID or provisioning target."},
+          "request_id": {"type": "string", "description": "The X-Request-Id of the request it happened in."},
+          "detail": {"type": "object", "description": "Per type, such as amr, grant and scope, status and confirmed."}
+        }
+      },
+      "EventsAnswer": {
+        "type": "object",
+        "required": ["events", "next"],
+        "properties": {
+          "events": {"type": "array", "items": {"$ref": "#/components/schemas/Event"}},
+          "next": {"type": "integer", "format": "int64", "description": "Pass as after to the next call."},
+          "missed": {"type": "boolean", "description": "true when events after after have already left the buffer."}
+        }
+      },
+      "SAMLResponseRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["entity_id", "username"],
+        "properties": {
+          "entity_id": {"type": "string", "description": "The service provider."},
+          "username": {"type": "string", "description": "The user."},
+          "acs_url": {"type": "string", "description": "One of the SP's ACS URLs (default the first)."},
+          "in_response_to": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "The AuthnRequest's ID (at most 256 bytes); left out, the Response is IdP-initiated."
+          },
+          "relay_state": {
+            "type": "string",
+            "maxLength": 8192,
+            "description": "Returned as relay_state (at most 8192 bytes)."
+          },
+          "amr": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["pwd", "otp", "hwk", "user"]},
+            "description": "Default [\"pwd\"]; two factors give the REFEDS MFA authentication context."
+          },
+          "session_index": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "The assertion's SessionIndex, without control characters; default a new one."
+          }
+        }
+      },
+      "SAMLResponseAnswer": {
+        "type": "object",
+        "required": ["saml_response", "acs_url", "session_index", "name_id"],
+        "properties": {
+          "saml_response": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "The Response, to post to acs_url as the SAMLResponse form field."
+          },
+          "acs_url": {"type": "string"},
+          "relay_state": {"type": "string", "description": "When given."},
+          "session_index": {"type": "string"},
+          "name_id": {"type": "string"}
+        }
+      },
+      "SnapshotInfo": {
+        "type": "object",
+        "required": ["name", "created_at", "size", "sessions"],
+        "properties": {
+          "name": {"type": "string"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "size": {"type": "integer", "description": "The document's size in bytes."},
+          "sessions": {"type": "boolean", "description": "Whether it holds sessions and tokens."}
+        }
+      },
+      "SnapshotList": {
+        "type": "object",
+        "required": ["snapshots"],
+        "properties": {
+          "snapshots": {"type": "array", "items": {"$ref": "#/components/schemas/SnapshotInfo"}}
+        }
+      },
+      "ClientChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The configuration file's client members, each optional; missing or null leaves the setting. Giving jwks or jwks_uri replaces the other.",
+        "properties": {
+          "name": {"type": ["string", "null"]},
+          "redirect_uris": {"type": ["array", "null"], "items": {"type": "string"}},
+          "post_logout_redirect_uris": {"type": ["array", "null"], "items": {"type": "string"}},
+          "mfa": {"type": ["string", "null"], "enum": ["", "optional", "required", "none", null]},
+          "fault": {
+            "type": ["string", "null"],
+            "enum": [
+              "",
+              "expired",
+              "wrong_audience",
+              "wrong_issuer",
+              "bad_signature",
+              "missing_nonce",
+              "wrong_nonce",
+              "unknown_kid",
+              "wrong_hash",
+              "alg_none",
+              "alg_hs256",
+              "alg_hs256_secret",
+              "wrong_alg",
+              "dpop_wrong_jkt",
+              "dpop_no_cnf",
+              "mtls_wrong_x5t",
+              "mtls_no_cnf",
+              "logout_expired",
+              "logout_wrong_audience",
+              "logout_wrong_issuer",
+              "logout_bad_signature",
+              "logout_nonce",
+              "jarm_expired",
+              "jarm_wrong_audience",
+              "jarm_wrong_issuer",
+              "jarm_bad_signature",
+              "jarm_alg_none",
+              "authz_no_iss",
+              "authz_wrong_iss",
+              "id_token_unencrypted",
+              "id_token_wrong_key",
+              "userinfo_unsigned",
+              "userinfo_bad_signature",
+              "frontchannel_wrong_iss",
+              "frontchannel_wrong_sid",
+              "ciba_ping_wrong_token",
+              "ciba_ping_missing",
+              "cognito_wrong_token_use",
+              "okta_scp_string",
+              "okta_missing_groups",
+              "auth0_missing_audience",
+              "auth0_missing_permission",
+              "auth0_wrong_org",
+              "google_wrong_hd",
+              "google_email_unverified",
+              "google_issuer_without_scheme",
+              "google_no_refresh_token",
+              "firebase_wrong_project",
+              "entra_groups_overage",
+              "keycloak_no_audience",
+              "keycloak_missing_roles",
+              "apple_string_booleans",
+              "apple_no_user",
+              "b2c_wrong_policy",
+              "b2c_acr_policy",
+              "adfs_access_issuer",
+              "adfs_no_upn",
+              "github_null_email",
+              "github_unverified_email",
+              null
+            ],
+            "description": "A profile's faults only with that profile."
+          },
+          "consent": {"type": ["boolean", "null"]},
+          "required_scopes": {"type": ["array", "null"], "items": {"type": "string"}},
+          "backchannel_logout_uri": {"type": ["string", "null"]},
+          "backchannel_logout_session_required": {"type": ["boolean", "null"]},
+          "frontchannel_logout_uri": {"type": ["string", "null"]},
+          "frontchannel_logout_session_required": {"type": ["boolean", "null"]},
+          "api_scopes": {"type": ["array", "null"], "items": {"type": "string"}},
+          "token_exchange": {"type": ["boolean", "null"]},
+          "implicit_id_token": {"type": ["boolean", "null"]},
+          "implicit_access_token": {"type": ["boolean", "null"]},
+          "jwks": {"type": ["object", "null"], "description": "A JWK set."},
+          "jwks_uri": {"type": ["string", "null"]},
+          "request_uris": {"type": ["array", "null"], "items": {"type": "string"}},
+          "require_signed_request_object": {"type": ["boolean", "null"]},
+          "require_pushed_authorization_requests": {"type": ["boolean", "null"]},
+          "fapi": {"type": ["string", "null"], "enum": ["", "2.0", "2.0-message-signing", null]},
+          "dpop_bound_access_tokens": {"type": ["boolean", "null"]},
+          "dpop_nonce": {"type": ["boolean", "null"]},
+          "tls_client_certificate_bound_access_tokens": {"type": ["boolean", "null"]},
+          "id_token_signed_response_alg": {"type": ["string", "null"]},
+          "access_token_signed_response_alg": {"type": ["string", "null"]},
+          "authorization_signed_response_alg": {"type": ["string", "null"]},
+          "userinfo_signed_response_alg": {"type": ["string", "null"]},
+          "id_token_encrypted_response_alg": {"type": ["string", "null"]},
+          "id_token_encrypted_response_enc": {"type": ["string", "null"]},
+          "allowed_origins": {"type": ["array", "null"], "items": {"type": "string"}},
+          "allow_any_origin": {"type": ["boolean", "null"]},
+          "empty_groups": {"type": ["boolean", "null"]},
+          "claims_parameter": {"type": ["string", "null"], "enum": ["", "claims", "scopes", null]},
+          "backchannel_token_delivery_mode": {"type": ["string", "null"], "enum": ["", "poll", "ping", null]},
+          "backchannel_client_notification_endpoint": {"type": ["string", "null"]},
+          "backchannel_user_code_parameter": {"type": ["boolean", "null"]},
+          "backchannel_authentication_request_signing_alg": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "The bearer key is missing or wrong",
+        "content": {
+          "application/json": {"schema": {"$ref": "#/components/schemas/Error"}}
+        }
+      }
+    }
+  }
+}
