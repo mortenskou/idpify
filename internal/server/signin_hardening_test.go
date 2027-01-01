@@ -151,7 +151,7 @@ func TestStepUpEndsWithSession(t *testing.T) {
 			other.c.Jar.SetCookies(u, []*http.Cookie{c})
 		}
 	}
-	if res, _ := other.get("/logout"); res.StatusCode >= 400 {
+	if res, _ := other.signOut("/logout"); res.StatusCode >= 400 {
 		t.Fatalf("logout: %d", res.StatusCode)
 	}
 	res, body = b.post("/login/totp", url.Values{"flow": {flow}, "code": {bobCode()}})

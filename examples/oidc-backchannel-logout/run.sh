@@ -78,8 +78,8 @@ done
 location() { sed -n 's/^[Ll]ocation: *//p' | tr -d '\r'; }
 
 # Signs a user in with a browser's cookie jar. With a client ID, the sign-in
-# is for that app: it gets a code, which it redeems, and the ID token's sid
-# is printed.
+# is for that app: it gets a code, which it redeems, the ID token is kept
+# next to the jar (for id_token_hint at sign-out), and its sid is printed.
 signin() {
   jar=$1 user=$2 password=$3 client=${4:-}
   if [ -n "$client" ]; then
@@ -96,15 +96,18 @@ signin() {
   code=$(printf '%s' "$callback" | sed -n 's/.*[?&]code=\([^&]*\).*/\1/p')
   id_token=$(curl -sf -u "$client:$IDP_CLIENT_SECRET" -d grant_type=authorization_code \
     --data-urlencode "code=$code" --data-urlencode "redirect_uri=$APP/callback" "$IDP/token" | jq -r .id_token)
+  printf '%s' "$id_token" >"$jar.id_token"
   claims "$id_token" | jq -r .sid
 }
 
 logouts() { curl -sf "$APP/logouts" | jq -r 'length'; }
 
-echo "1. alice signs in to the app, then signs out at /logout"
+echo "1. alice signs in to the app, then the app signs her out at /logout"
 sid=$(signin "$work/alice" alice alice-pass app)
 echo "   sid in the ID token: $sid"
-page=$(curl -sf -c "$work/alice" -b "$work/alice" "$IDP/logout")
+# With the session's ID token as id_token_hint, /logout signs out at once;
+# without it, IdPify asks first.
+page=$(curl -sf -c "$work/alice" -b "$work/alice" -G --data-urlencode "id_token_hint=$(cat "$work/alice.id_token")" "$IDP/logout")
 [ "$(logouts)" = 1 ] || fail "the receiver got no logout token"
 got=$(curl -sf "$APP/logouts" | jq -r '.[0].sid')
 [ "$got" = "$sid" ] || fail "the logout token's sid is $got, want $sid"

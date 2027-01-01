@@ -71,7 +71,7 @@ func (s *Server) keycloakLogout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case sid == nil || sid != sess.Handle:
-		s.render(w, http.StatusOK, "keycloak_logout", page{Title: "Sign out", CSRF: sess.CSRF, D: map[string]string{
+		s.render(w, http.StatusOK, "logout_confirm", page{Title: "Sign out", CSRF: sess.CSRF, D: map[string]string{
 			"Action": r.URL.Path, "ClientID": clientID, "PostLogout": postLogout, "State": r.Form.Get("state"),
 		}})
 		return

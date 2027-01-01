@@ -205,7 +205,7 @@ func TestIdPInitiatedLogoutPropagates(t *testing.T) {
 	b.follow(b.password(body, "alice", "alice-pass"))
 	b.follow(b.get("/saml/idp-init?sp=" + url.QueryEscape(sp1.EntityID)))
 
-	res, _ := b.post("/logout", nil)
+	res, _ := b.signOutPost(nil)
 	loc, _ := url.Parse(res.Header.Get("Location"))
 	if loc.Host != "sp.test" || loc.Query().Get("SAMLRequest") == "" {
 		t.Fatalf("logout did not go to SP: %d %s", res.StatusCode, loc)

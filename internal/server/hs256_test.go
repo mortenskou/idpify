@@ -112,7 +112,7 @@ func TestHS256LogoutToken(t *testing.T) {
 	e := bclEnv(t, web, nil, withWebHS256)
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
-	b.get("/logout")
+	b.signOut("/logout")
 	wantHS256(t, "logout token", web.token(t), "logout+jwt")
 }
 
@@ -440,7 +440,7 @@ func TestHS256HintAtSignOut(t *testing.T) {
 	if st != 200 {
 		t.Fatalf("token: %d %v", st, tok)
 	}
-	res, _ := b.get("/logout?" + url.Values{"id_token_hint": {tok["id_token"].(string)}, "post_logout_redirect_uri": {"http://app.test/"}}.Encode())
+	res, _ := b.signOut("/logout?" + url.Values{"id_token_hint": {tok["id_token"].(string)}, "post_logout_redirect_uri": {"http://app.test/"}}.Encode())
 	if loc := res.Header.Get("Location"); res.StatusCode != 303 || loc != "http://app.test/" {
 		t.Fatalf("logout: %d to %q", res.StatusCode, loc)
 	}
@@ -460,7 +460,7 @@ func TestHS256HintForged(t *testing.T) {
 	byOther, _ := jose.SignSecret(claims, "JWT", "", []byte("bank-secret"))
 	for name, hint := range map[string]string{"public key": byPEM, "other client's secret": byOther} {
 		b, _ := e.signIn("alice", "alice-pass")
-		res, body := b.get("/logout?" + url.Values{"id_token_hint": {hint}, "post_logout_redirect_uri": {"http://app.test/"}}.Encode())
+		res, body := b.signOut("/logout?" + url.Values{"id_token_hint": {hint}, "post_logout_redirect_uri": {"http://app.test/"}}.Encode())
 		if res.Header.Get("Location") == "http://app.test/" || !strings.Contains(body, "not registered") {
 			t.Errorf("%s: %d to %q", name, res.StatusCode, res.Header.Get("Location"))
 		}

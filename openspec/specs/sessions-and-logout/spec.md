@@ -4,6 +4,7 @@
 The browser session after sign-in, keeping sessions across restarts, and ending them: OpenID Connect RP-initiated logout and the back-channel and front-channel notifications to the apps in the session.
 
 ## Requirements
+
 ### Requirement: Completed sign-in creates a session
 When a sign-in attempt completes, the system SHALL create a session for the user holding the methods used and the time of authentication, set the `idpify_session` cookie, record the user's last sign-in time, and end the attempt by clearing the `idpify_flow` cookie.
 
@@ -267,11 +268,11 @@ With persistence on, a user created at a start under an ID that persisted sessio
 - **THEN** the response is 200
 
 ### Requirement: Logout ends the browser's session
-The system SHALL end the browser's session at `/logout`, by GET or POST, clear the session and sign-in cookies, and show a "Signed out" page when no return address was asked for. Logging out without a session MUST be harmless.
+The system SHALL end the browser's session at `/logout`, by GET or POST, once the request is confirmed (see "IdPify's own sign-out asks first"), clear the session and sign-in cookies, and show a "Signed out" page when no return address was asked for. Logging out without a session MUST be harmless.
 
 #### Scenario: Plain logout
 - **GIVEN** a signed-in browser
-- **WHEN** it requests `GET /logout`
+- **WHEN** it requests `GET /logout` and confirms on the page it gets
 - **THEN** the response is 200 with a "Signed out" page and the session no longer exists
 
 #### Scenario: Logout without a session (logout)
@@ -281,7 +282,7 @@ The system SHALL end the browser's session at `/logout`, by GET or POST, clear t
 
 #### Scenario: Logout by POST
 - **GIVEN** a signed-in browser
-- **WHEN** it posts to `/logout`
+- **WHEN** it posts to `/logout` and confirms on the page it gets
 - **THEN** the session no longer exists
 
 ### Requirement: The browser returns only to a registered post-logout URI
@@ -572,3 +573,35 @@ A client with fault `frontchannel_wrong_iss` SHALL get a frame URL whose `iss` i
 #### Scenario: Unknown front-channel fault name
 - **WHEN** the configuration sets a client's fault to `frontchannel_bad`
 - **THEN** loading fails naming the fault and the accepted values
+
+### Requirement: IdPify's own sign-out asks first
+At `/logout`, a request that is neither a POST with the session's CSRF token nor carries an `id_token_hint` that is a valid ID token of the browser's session (its `sid`) MUST NOT end the session: the answer SHALL be a 200 "Sign out?" page whose form posts the request's parameters back with the token. Other methods MUST get 405. Emulation profiles' sign-out paths, and Cognito's parameters at `/logout`, SHALL keep their provider's rules.
+
+#### Scenario: Sign-out without a hint asks first
+- **GIVEN** a signed-in browser
+- **WHEN** it requests `GET /logout`
+- **THEN** the response is 200 with a "Sign out?" page holding a CSRF token, and the browser is still signed in
+
+#### Scenario: Sign-out without a valid CSRF token
+- **GIVEN** a signed-in browser
+- **WHEN** it posts to `/logout` with a wrong `csrf`
+- **THEN** the response is the "Sign out?" page and the browser is still signed in
+
+#### Scenario: Sign-out with the session's CSRF token
+- **GIVEN** a signed-in browser
+- **WHEN** it posts to `/logout` with the session's CSRF token
+- **THEN** the browser is signed out
+
+#### Scenario: Sign-out with the session's ID token
+- **GIVEN** a browser signed in to `web`, with the ID token of that session, and another browser of the same user
+- **WHEN** the other browser requests `/logout` with that `id_token_hint`, and then the first one does
+- **THEN** the other browser gets the "Sign out?" page and stays signed in, and the first one is signed out at once
+
+#### Scenario: Sign-out methods
+- **WHEN** a client sends `PUT /logout`
+- **THEN** the response is 405
+
+#### Scenario: Provider sign-out paths unchanged
+- **GIVEN** Entra tenant ID `T` and a signed-in browser
+- **WHEN** it requests `GET /T/oauth2/v2.0/logout`
+- **THEN** the browser is signed out at once

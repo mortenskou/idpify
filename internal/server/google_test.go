@@ -120,7 +120,7 @@ func TestGoogleIssuer(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := e.signIn("alice", "alice-pass")
-	res, _ := b.get("/logout?" + url.Values{"id_token_hint": {hint}, "post_logout_redirect_uri": {"http://app.test/"}}.Encode())
+	res, _ := b.signOut("/logout?" + url.Values{"id_token_hint": {hint}, "post_logout_redirect_uri": {"http://app.test/"}}.Encode())
 	if res.StatusCode != 400 || res.Header.Get("Location") != "" {
 		t.Errorf("logout with a hint of the configured issuer: %d to %q", res.StatusCode, res.Header.Get("Location"))
 	}

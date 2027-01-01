@@ -592,7 +592,7 @@ func TestLogoutTokenES256(t *testing.T) {
 	e := bclEnv(t, web, nil, withAlgs("ES256"), withClientAlgs("web", "ES256", ""))
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
-	b.get("/logout")
+	b.signOut("/logout")
 	tok := web.token(t)
 	e.wantSignedBy("logout token", tok, "ES256")
 	if h := jwtHeader(t, tok); h["typ"] != "logout+jwt" {
@@ -607,7 +607,7 @@ func TestLogoutTokenDefaultAlgorithm(t *testing.T) {
 	e := bclEnv(t, web, nil, withAlgs("ES256", "PS256"), withClientAlgs("web", "", "PS256"))
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
-	b.get("/logout")
+	b.signOut("/logout")
 	e.wantSignedBy("logout token", web.token(t), "RS256")
 }
 
@@ -689,7 +689,7 @@ func TestOwnEndpointsRefuseAlgorithmMismatch(t *testing.T) {
 	// browser is sent back; a forged one does not.
 	logout := func(hint string) int {
 		b, _ := e.signIn("alice", "alice-pass")
-		res, _ := b.get("/logout?" + url.Values{"id_token_hint": {hint}, "post_logout_redirect_uri": {"http://app.test/"}}.Encode())
+		res, _ := b.signOut("/logout?" + url.Values{"id_token_hint": {hint}, "post_logout_redirect_uri": {"http://app.test/"}}.Encode())
 		return res.StatusCode
 	}
 	id := tok["id_token"].(string)

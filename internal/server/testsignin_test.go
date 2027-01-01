@@ -230,7 +230,7 @@ func TestTestSignInLogout(t *testing.T) {
 	b.code(webQuery)
 	handle := ""
 	e.srv.sessions.each(func(_ string, x *Session) { handle = x.Handle })
-	if res, _ := b.get("/logout"); res.StatusCode != 200 {
+	if res, _ := b.signOut("/logout"); res.StatusCode != 200 {
 		t.Fatalf("logout: %d", res.StatusCode)
 	}
 	if c := e.idClaims(web.token(t)); c["sid"] != handle || handle == "" {

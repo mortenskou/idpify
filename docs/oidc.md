@@ -621,6 +621,15 @@ All errors but `invalid_client` are 400.
 
 **Not supported:** push mode (refused in the configuration, the admin form and registration), `login_hint_token`, and an Entra tenant alias (Entra ID has no CIBA). CIBA requests live in memory: a restart or `/test/reset` drops them. Any confidential client can start a request for any user, so keep the switch for test environments.
 
+## Sign-out
+
+`/logout` (the `end_session_endpoint`, GET or POST) ends the browser's session, tells the session's apps (back-channel, front-channel, SAML), and shows the "Signed out" page or goes to a registered `post_logout_redirect_uri` with `state` (the client is `client_id`, or else the audience of `id_token_hint`).
+
+- **Sign-out at once** when the request carries an `id_token_hint` that is a valid ID token of the browser's session (its `sid`), or is a POST with the session's CSRF token (the **Sign out** button in IdPify's pages). An app that signs users out should send the ID token it got.
+- **Otherwise IdPify asks** on a "Sign out?" page, as OpenID Connect RP-Initiated Logout recommends, so another site cannot sign a user out by sending the browser to `/logout`. **Sign out** posts the request on with the token; **Stay signed in** keeps the session. A browser without a session gets the "Signed out" page at once.
+- **Emulation profiles' sign-out paths** (Entra's tenant path, Okta's, Auth0's, AD FS's, B2C's, Cognito's `/logout` with its own parameters) keep their provider's rules; Keycloak's realm path asks as Keycloak does.
+- A test script that signs out with a bare `GET /logout` gets the page: send `id_token_hint`, or post the page's form.
+
 ## Back-channel logout
 
 Apps that keep their own session can be told when the user's session at IdPify ends (OpenID Connect Back-Channel Logout 1.0). Give the client a `backchannel_logout_uri`, in the configuration, the admin UI or through registration. Discovery says `backchannel_logout_supported` and `backchannel_logout_session_supported`.

@@ -112,7 +112,7 @@ func TestEventsOtherTypes(t *testing.T) {
 	e.addSOAPSP(p, nil)
 	b, _ := e.samlSignIn(p.entity)
 	b.code(webQuery)
-	b.get("/logout")
+	b.signOut("/logout")
 	e.cibaStart("openid")
 	if st, body := e.testAPICall("POST", "/test/users", apiKey, `{"username": "zoe", "password": "zoe-pass"}`); st != 201 {
 		t.Fatalf("create user: %d %s", st, body)
@@ -188,7 +188,7 @@ func TestEventsLongPoll(t *testing.T) {
 	start := time.Now()
 	go func() { got <- e.eventsOf(fmt.Sprintf("type=logout_token_sent&wait=10s&after=%d", after)) }()
 	time.Sleep(200 * time.Millisecond)
-	b.get("/logout")
+	b.signOut("/logout")
 	a := <-got
 	if len(a.Events) != 1 || a.Events[0].Client != "web" || a.Next != a.Events[0].ID {
 		t.Fatalf("answer %+v", a)

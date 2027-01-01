@@ -119,7 +119,7 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 	res, body = e.browser().get("/login/mfa")
 	add("error", body, res.StatusCode, false)
 	b = e.browser()
-	res, body = b.follow(b.get("/logout"))
+	res, body = b.follow(b.signOut("/logout"))
 	add("logged_out", body, res.StatusCode, false)
 	// Signed out with an app that did not confirm the back-channel logout.
 	bcl := newBCLApp(t)
@@ -131,7 +131,7 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 	}
 	b, _ = e.signIn("alice", "alice-pass")
 	b.code(webQuery)
-	res, body = b.get("/logout")
+	res, body = b.signOut("/logout")
 	add("logged_out_apps", body, res.StatusCode, false)
 	// Signed out with a front-channel app, before going back to it.
 	webClient.FrontchannelLogoutURI, webClient.FrontchannelLogoutSessionRequired = "http://app.test/fcl", true
@@ -140,7 +140,7 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 	}
 	b, _ = e.signIn("alice", "alice-pass")
 	b.code(webQuery)
-	res, body = b.get("/logout?" + url.Values{"client_id": {"web"}, "post_logout_redirect_uri": {"http://app.test/"}}.Encode())
+	res, body = b.signOut("/logout?" + url.Values{"client_id": {"web"}, "post_logout_redirect_uri": {"http://app.test/"}}.Encode())
 	add("logout_frames", body, res.StatusCode, false)
 	webClient.FrontchannelLogoutURI = ""
 	if err := e.srv.store.PutClient(webClient, false); err != nil {
@@ -230,18 +230,23 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 	pkb := pe.twoAccounts()
 	res, body = pkb.follow(pkb.get("/authorize?" + webQuery.Encode()))
 	add("account_picker", body, res.StatusCode, false)
-	res, body = pkb.get("/logout")
+	res, body = pkb.signOut("/logout")
 	add("sign_out_picker", body, res.StatusCode, false)
 	// A signed-out account on the picker.
 	sob, _ := pe.signIn("dave", "dave-pass")
-	sob.get("/logout")
+	sob.signOut("/logout")
 	res, body = sob.follow(sob.get("/authorize?" + webQuery.Encode()))
 	add("account_picker_signed_out", body, res.StatusCode, false)
+
+	// IdPify's own sign-out confirmation.
+	lb, _ := newEnv(t).signIn("alice", "alice-pass")
+	res, body = lb.get("/logout")
+	add("logout_confirm", body, res.StatusCode, false)
 
 	// Keycloak's sign-out confirmation.
 	kb, _ := newKeycloak(t, keycloakBlock, nil).signIn("alice", "alice-pass")
 	res, body = kb.get(kcOIDC + "/logout?client_id=web")
-	add("keycloak_logout", body, res.StatusCode, false)
+	add("logout_confirm_keycloak", body, res.StatusCode, false)
 
 	// Apple's email choice on the first authorization.
 	ap := newApple(t, "", nil)

@@ -1319,7 +1319,7 @@ func TestCIBALogoutNotifiesClient(t *testing.T) {
 	if sid == nil || sid == "" {
 		t.Fatalf("the ID token has no sid: %v", tok)
 	}
-	b.get("/logout")
+	b.signOut("/logout")
 	if c := payload(t, bcl.token(t)); c["sid"] != sid || c["aud"] != "bank" {
 		t.Errorf("logout token sid %v aud %v, want sid %v", c["sid"], c["aud"], sid)
 	}
@@ -1341,7 +1341,7 @@ func TestCIBATestAPIApprovalHasNoSession(t *testing.T) {
 	if st, tok := e.cibaPoll(id); st != 200 || e.idClaims(tok["id_token"].(string))["sid"] != nil {
 		t.Fatalf("poll: %d %v", st, tok)
 	}
-	b.get("/logout")
+	b.signOut("/logout")
 	if r := bcl.received(); len(r) != 0 {
 		t.Errorf("bank was told about a logout: %+v", r)
 	}

@@ -509,3 +509,11 @@ When an administrator deletes a client, the system MUST remove its refresh token
 - **GIVEN** a refresh token and an unredeemed code of `web` for `alice`, and a device code of `cli` she approved
 - **WHEN** an administrator deletes `web` and `cli`, and clients with the same IDs and settings are created again
 - **THEN** the refresh token and the code get 400 `invalid_grant` and the device code is refused
+
+### Requirement: The sign-out button signs out at once
+The **Sign out** button of IdPify's signed-in pages SHALL post the session's CSRF token to `/logout`, so it signs out without the confirmation page.
+
+#### Scenario: Sign-out button
+- **GIVEN** a signed-in browser on `/account`
+- **WHEN** it posts the sign-out form's CSRF token to `/logout`
+- **THEN** the browser is signed out

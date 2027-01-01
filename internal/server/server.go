@@ -520,7 +520,8 @@ func (s *Server) rootMux() *http.ServeMux {
 	mux.HandleFunc("POST /login/enroll/passkey/begin", s.handleEnrollPasskeyBegin)
 	mux.HandleFunc("POST /login/enroll/passkey/finish", s.handleEnrollPasskeyFinish)
 	mux.HandleFunc("POST /login/cancel", s.handleLoginCancel)
-	mux.HandleFunc("/logout", s.handleLogout)
+	mux.HandleFunc("GET /logout", s.handleLogout)
+	mux.HandleFunc("POST /logout", s.handleLogout)
 	mux.HandleFunc("GET /logout/continue", s.handleLogoutContinue)
 
 	// OIDC / OAuth 2.0

@@ -222,7 +222,7 @@ func TestLogoutStaysAfterRestart(t *testing.T) {
 	e, _ := persistEnv(t, nil)
 	b, _ := e.signIn("alice", "alice-pass")
 	id := b.sessionCookieValue()
-	b.follow(b.get("/logout"))
+	b.follow(b.signOut("/logout"))
 	if e.cookieSignedIn(id) {
 		t.Fatal("logout did not end the session")
 	}

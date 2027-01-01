@@ -25,7 +25,7 @@ func TestSignOutPickerShown(t *testing.T) {
 	t.Parallel()
 	e := newPickerEnv(t, false)
 	b := e.twoAccounts()
-	res, page := b.get("/logout")
+	res, page := b.signOut("/logout")
 	if res.StatusCode != 200 || !strings.Contains(page, signOutQuestion) || !strings.Contains(page, "alice@x.test") || !strings.Contains(page, "carol@example.com") {
 		t.Fatalf("no sign-out picker: %d", res.StatusCode)
 	}
@@ -39,7 +39,7 @@ func TestSignOutPickerPick(t *testing.T) {
 	t.Parallel()
 	e := newPickerEnv(t, false)
 	b := e.twoAccounts()
-	_, page := b.get("/logout?client_id=web&post_logout_redirect_uri=" + url.QueryEscape("http://app.test/"))
+	_, page := b.signOut("/logout?client_id=web&post_logout_redirect_uri=" + url.QueryEscape("http://app.test/"))
 	res, _ := b.follow(b.signOutPick(page, e.handleOf("alice")))
 	if loc := res.Header.Get("Location"); res.StatusCode != http.StatusSeeOther || !strings.HasPrefix(loc, "http://app.test/") {
 		t.Fatalf("not sent on: %d %q", res.StatusCode, loc)
@@ -54,7 +54,7 @@ func TestSignOutPickerWrongToken(t *testing.T) {
 	t.Parallel()
 	e := newPickerEnv(t, false)
 	b := e.twoAccounts()
-	b.get("/logout")
+	b.signOut("/logout")
 	res, _ := b.post("/logout/account", url.Values{"token": {"wrong"}, "account": {e.handleOf("alice")}})
 	if res.StatusCode != 400 || e.liveSessions("alice") != 1 || e.liveSessions("carol") != 1 {
 		t.Fatalf("wrong token: %d", res.StatusCode)
@@ -67,7 +67,7 @@ func TestSignOutPickerOtherBrowser(t *testing.T) {
 	e := newPickerEnv(t, false)
 	e.signIn("dave", "dave-pass")
 	b := e.twoAccounts()
-	_, page := b.get("/logout")
+	_, page := b.signOut("/logout")
 	if res, _ := b.signOutPick(page, e.handleOf("dave")); res.StatusCode != 400 || e.liveSessions("dave") != 1 {
 		t.Fatalf("other browser's account: %d", res.StatusCode)
 	}
@@ -78,7 +78,7 @@ func TestSignOutPickerOneAccount(t *testing.T) {
 	t.Parallel()
 	e := newPickerEnv(t, false)
 	b, _ := e.signIn("alice", "alice-pass")
-	if _, page := b.get("/logout"); strings.Contains(page, signOutQuestion) || e.liveSessions("alice") != 0 {
+	if _, page := b.signOut("/logout"); strings.Contains(page, signOutQuestion) || e.liveSessions("alice") != 0 {
 		t.Fatal("one account: picker shown or not signed out")
 	}
 }
@@ -88,7 +88,7 @@ func TestSignOutLogoutHint(t *testing.T) {
 	t.Parallel()
 	e := newPickerEnv(t, false)
 	b := e.twoAccounts()
-	if _, page := b.get("/logout?logout_hint=" + url.QueryEscape("Alice@X.test")); strings.Contains(page, signOutQuestion) {
+	if _, page := b.signOut("/logout?logout_hint=" + url.QueryEscape("Alice@X.test")); strings.Contains(page, signOutQuestion) {
 		t.Fatal("picker shown despite the hint")
 	}
 	if e.liveSessions("alice") != 0 || e.liveSessions("carol") != 1 {
@@ -101,7 +101,7 @@ func TestSignedOutTile(t *testing.T) {
 	t.Parallel()
 	e := newPickerEnv(t, false)
 	b, _ := e.signIn("alice", "alice-pass")
-	b.get("/logout")
+	b.signOut("/logout")
 	page := b.pickerPage(webQuery, "Pick an account")
 	if !strings.Contains(page, "alice@x.test") || !strings.Contains(page, "Signed out") {
 		t.Fatal("signed-out account not on the picker")
@@ -113,7 +113,7 @@ func TestSignedOutTilePick(t *testing.T) {
 	t.Parallel()
 	e := newPickerEnv(t, false)
 	b, _ := e.signIn("alice", "alice-pass")
-	b.get("/logout")
+	b.signOut("/logout")
 	page := b.pickerPage(webQuery, "Pick an account")
 	res, body := b.follow(b.pick(page, "out:"+e.user("alice").ID))
 	if res.StatusCode != 200 || !strings.Contains(body, `name="username" value="alice"`) {
@@ -133,7 +133,7 @@ func TestSignedOutTilePromptNone(t *testing.T) {
 	t.Parallel()
 	e := newPickerEnv(t, false)
 	b, _ := e.signIn("alice", "alice-pass")
-	b.get("/logout")
+	b.signOut("/logout")
 	res, _ := b.follow(b.get("/authorize?" + with(webQuery, "prompt", "none").Encode()))
 	if cb := callbackParams(t, res); cb.Get("error") != "login_required" {
 		t.Fatalf("callback %v", cb)
