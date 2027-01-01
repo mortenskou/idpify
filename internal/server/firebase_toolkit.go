@@ -299,7 +299,7 @@ func (s *Server) handleToolkitSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	u, ok := s.userByToolkitEmail(email)
 	if !ok {
-		store.DummyCheck()
+		s.dummyCheck()
 	}
 	pwOK, locked := false, time.Duration(0)
 	if ok {

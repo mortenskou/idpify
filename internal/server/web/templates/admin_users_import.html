@@ -1,0 +1,22 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <nav class="ma-crumbs" aria-label="Breadcrumb"><a href="/admin/users">Users</a>{{icon "chevronRight" 14}}<span aria-current="page">{{.Title}}</span></nav>
+  <h1 class="ma-page-title">{{.Title}}</h1>
+  <p class="ma-page-desc">Create many users from a CSV or JSON file. Each is checked as a user in the configuration file; one that fails, or a username that exists, stops the whole import and nothing is created.</p>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="app-grid app-grid--form">
+<form method="post" class="ma-card" action="/admin/users/import" enctype="multipart/form-data">
+  <div class="ma-card-body app-stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="ma-field"><label class="ma-label" for="file">File</label><input class="ma-input" type="file" id="file" name="file" accept=".csv,.json,text/csv,application/json" required><span class="ma-hint">At most {{index .D "Max"}} users and 8 MiB. New users are provisioned to the provisioning targets.</span></div>
+    <div class="ma-field"><span class="ma-label">CSV</span><span class="ma-hint">A header row naming the columns: <code>username</code> (required), <code>password</code>, <code>password_hash</code>, <code>email</code>, <code>name</code>, <code>groups</code> (separated by <code>;</code>), <code>admin</code> and <code>disabled</code> (<code>true</code> or <code>false</code>), <code>mfa</code>, <code>id</code>, <code>totp_secret</code>, and <code>claim:department</code> and the like for claims. An empty cell leaves the value unset.</span>
+      <pre class="app-wrap">username,password,email,groups,claim:department
+carol,carol-pass-1,carol@example.com,staff;eng,R&amp;D</pre></div>
+    <div class="ma-field"><span class="ma-label">JSON</span><span class="ma-hint">A list of users as in the configuration file's <code>users</code>, or a configuration file or export, whose <code>users</code> are imported.</span></div>
+  </div>
+  <div class="ma-card-footer"><a class="ma-btn ma-btn--ghost" href="/admin/users">Cancel</a><button class="ma-btn ma-btn--primary">Import users</button></div>
+</form>
+</div>
+{{end}}

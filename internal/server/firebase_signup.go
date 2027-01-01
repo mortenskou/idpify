@@ -46,7 +46,7 @@ func (s *Server) handleToolkitSignUp(w http.ResponseWriter, r *http.Request) {
 		writeToolkitError(w, terr)
 		return
 	}
-	hash, err := store.HashPassword(password)
+	hash, err := s.hashPassword(password)
 	if err != nil {
 		writeToolkitError(w, &toolkitErr{status: http.StatusInternalServerError, msg: "INTERNAL_ERROR"})
 		return

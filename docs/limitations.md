@@ -2,6 +2,7 @@
 
 What IdPify does not do, by area.
 
+- Bulk users: CSV cells are strings, so claims other than strings, passkeys and consents need a JSON import; a lowered `password_hashing.iterations` applies to new hashes only (stored ones keep their cost), and an existing user is never updated by an import.
 - Snapshots are kept in memory (a restart loses them; download them to keep them), and restoring one sends no back-channel, front-channel or SOAP logout for the sessions it ends. The admin's own passkeys and TOTP are not in a snapshot.
 - Configuration export: consents, sessions, tokens, the admin's own passkeys and TOTP, and a registered client's registration are not exported; settings come out with their loaded values, not their `${NAME}` text (except secrets).
 - Authorization codes, sign-ins in progress and Single Logout state are always in memory. Sessions and refresh tokens are too, unless `sessions.persist` is on.

@@ -92,3 +92,47 @@ func TestParseSnapshotNoEnv(t *testing.T) {
 		t.Errorf("a configuration without a snapshot block: %v", err)
 	}
 }
+
+// Spec: operation / Cost out of range
+func TestPasswordHashing(t *testing.T) {
+	t.Parallel()
+	c, err := Load(writeConfig(t, `{`+minimalAdmin+`}`))
+	if err != nil || c.HashIterations() != 0 || c.HashCostLowered() {
+		t.Fatalf("default: %v %d", err, c.HashIterations())
+	}
+	c, err = Load(writeConfig(t, `{`+minimalAdmin+`, "password_hashing": {"iterations": 1000}}`))
+	if err != nil || c.HashIterations() != 1000 || !c.HashCostLowered() {
+		t.Fatalf("1000: %v", err)
+	}
+	for _, n := range []string{"999", "10000001", "0"} {
+		if _, err := Load(writeConfig(t, `{`+minimalAdmin+`, "password_hashing": {"iterations": `+n+`}}`)); err == nil || !strings.Contains(err.Error(), "password_hashing.iterations") {
+			t.Errorf("%s: %v", n, err)
+		}
+	}
+}
+
+// Spec: operation / Import refused as a whole
+func TestCheckUserSeeds(t *testing.T) {
+	t.Parallel()
+	base, err := Load(writeConfig(t, `{`+minimalAdmin+`, "clients": [{"client_id": "web", "client_secret": "s", "redirect_uris": ["https://app.test/cb"]}], "users": [{"username": "alice", "password": "p"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := CheckUserSeeds(base, []UserSeed{{Username: "zed", Password: "${HOME}", MFA: "required", Consents: map[string][]string{"web": {"openid"}}}})
+	if err != nil || len(got) != 1 || got[0].Password != "${HOME}" || got[0].MFA != "required" {
+		t.Fatalf("checked: %v %+v", err, got)
+	}
+	for _, c := range []struct {
+		users []UserSeed
+		want  string
+	}{
+		{[]UserSeed{{Username: "zed", MFA: "sometimes"}}, "sometimes"},
+		{[]UserSeed{{Username: "admin"}}, `user "admin" has the admin's username`},
+		{[]UserSeed{{Username: "zed"}, {Username: "ZED"}}, `duplicate user "ZED"`},
+		{[]UserSeed{{Username: "zed", Consents: map[string][]string{"app": nil}}}, `consent for "app"`},
+	} {
+		if _, err := CheckUserSeeds(base, c.users); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("error %v, want %q", err, c.want)
+		}
+	}
+}

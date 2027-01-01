@@ -179,7 +179,12 @@ type testUser struct {
 	CIBAUserCode *string `json:"ciba_user_code"`
 }
 
-func (t testUser) apply(u *store.User) error {
+// applier is apply with the server's password hashing.
+func (t testUser) applier(hash func(string) (string, error)) func(*store.User) error {
+	return func(u *store.User) error { return t.apply(u, hash) }
+}
+
+func (t testUser) apply(u *store.User, hash func(string) (string, error)) error {
 	if t.Username != nil {
 		u.Username = strings.TrimSpace(*t.Username)
 	}
@@ -202,7 +207,7 @@ func (t testUser) apply(u *store.User) error {
 		u.Admin = *t.Admin
 	}
 	if t.Password != nil && *t.Password != "" {
-		h, err := store.HashPassword(*t.Password)
+		h, err := hash(*t.Password)
 		if err != nil {
 			return err
 		}
@@ -214,7 +219,7 @@ func (t testUser) apply(u *store.User) error {
 		}
 		u.CIBAUserCodeHash = ""
 		if *t.CIBAUserCode != "" {
-			h, err := store.HashPassword(*t.CIBAUserCode)
+			h, err := hash(*t.CIBAUserCode)
 			if err != nil {
 				return err
 			}
@@ -256,7 +261,7 @@ func (s *Server) handleTestUserCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := &store.User{}
-	if err := req.apply(u); err != nil {
+	if err := req.apply(u, s.hashPassword); err != nil {
 		userStoreError(w, err)
 		return
 	}
@@ -282,7 +287,7 @@ func (s *Server) handleTestUserChange(w http.ResponseWriter, r *http.Request) {
 		testAPIError(w, http.StatusBadRequest, "the configured admin is set in the configuration file and cannot be changed here")
 		return
 	}
-	updated, err := s.store.UpdateUser(u.ID, req.apply)
+	updated, err := s.store.UpdateUser(u.ID, req.applier(s.hashPassword))
 	if err != nil {
 		userStoreError(w, err)
 		return

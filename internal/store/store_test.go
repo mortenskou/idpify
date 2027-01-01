@@ -1288,3 +1288,64 @@ func TestClientFAPIStored(t *testing.T) {
 		t.Errorf("fapi written for a client without it: %s", raw)
 	}
 }
+
+// Spec: operation / Lower cost
+func TestHashPasswordCost(t *testing.T) {
+	for _, iter := range []int{1000, 5000} {
+		hash, err := HashPasswordCost("pw", iter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if parts := strings.Split(hash, "$"); parts[1] != strconv.Itoa(iter) || !CheckPassword(hash, "pw") || CheckPassword(hash, "px") {
+			t.Errorf("cost %d: %q", iter, hash)
+		}
+	}
+	if hash, _ := HashPasswordCost("pw", 0); strings.Split(hash, "$")[1] != "210000" {
+		t.Errorf("cost 0 is not the default: %q", hash)
+	}
+}
+
+// Spec: operation / Import refused as a whole
+func TestCreateUsers(t *testing.T) {
+	st, _ := Open("")
+	if _, err := st.CreateUser(&User{ID: "alice-1", Username: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	created, err := st.CreateUsers([]*User{{Username: "bob"}, {ID: "carl-1", Username: "carl"}})
+	if err != nil || len(created) != 2 || created[0].ID == "" || created[1].ID != "carl-1" || created[0].CreatedAt.IsZero() {
+		t.Fatalf("create: %v %+v", err, created)
+	}
+	for _, c := range []struct {
+		batch []*User
+		want  string
+	}{
+		{[]*User{{Username: "dana"}, {Username: "ALICE"}}, `user "ALICE": already exists`},
+		{[]*User{{Username: "dana"}, {Username: "Dana"}}, `user "Dana": already exists`},
+		{[]*User{{Username: "dana"}, {ID: "alice-1", Username: "erin"}}, `user "erin": id "alice-1" already exists`},
+		{[]*User{{Username: "dana", ID: "x"}, {ID: "x", Username: "erin"}}, `user "erin": id "x" already exists`},
+		{[]*User{{Username: "dana"}, {Username: " "}}, "username is required"},
+	} {
+		if _, err := st.CreateUsers(c.batch); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("error %v, want %q", err, c.want)
+		}
+		if _, err := st.UserByUsername("dana"); err == nil {
+			t.Fatalf("a refused batch (%q) left dana", c.want)
+		}
+	}
+	if len(st.Users()) != 3 {
+		t.Errorf("%d users", len(st.Users()))
+	}
+	// The batch is saved.
+	path := filepath.Join(t.TempDir(), "store.json")
+	fs, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.CreateUsers([]*User{{Username: "x1"}, {Username: "x2"}}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Open(path)
+	if err != nil || len(again.Users()) != 2 {
+		t.Errorf("after opening the file again: %v, %d users", err, len(again.Users()))
+	}
+}

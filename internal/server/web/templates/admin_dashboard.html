@@ -53,6 +53,7 @@
     <dl class="app-kv">
       <dt>Config admin</dt><dd><code>{{index .D "AdminName"}}</code> <span class="app-small app-muted">— password set in the config file</span></dd>
       <dt>Emulation profile</dt><dd>{{index .D "Profile"}}{{if index .D "Emulating"}} <span class="app-small app-muted">— protocol compatibility, not affiliated with the provider</span>{{end}}</dd>
+      <dt>Password hashing</dt><dd>{{index .D "HashIterations"}} PBKDF2 iterations{{if index .D "HashLowered"}} <span class="ma-badge ma-badge--warning"><span class="ma-badge-dot"></span>Below the default</span> <span class="app-muted">the default is 210000; for test servers only</span>{{end}}</dd>
       <dt>Storage</dt><dd>{{if index .D "InMemory"}}In memory (lost on restart){{else}}<code>{{index .D "DataDir"}}</code>{{end}}</dd>
       <dt>WebAuthn RP ID</dt><dd><code>{{index .D "RPID"}}</code></dd>
       <dt>Allowed origins</dt><dd>{{range index .D "Origins"}}<code>{{.}}</code> {{end}}</dd>

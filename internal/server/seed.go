@@ -35,7 +35,7 @@ func (s *Server) seedFrom(st *store.Store, cfg *config.Config) error {
 	case errors.Is(err, store.ErrNotFound):
 		hash := a.PasswordHash
 		if hash == "" {
-			if hash, err = store.HashPassword(a.Password); err != nil {
+			if hash, err = s.hashPassword(a.Password); err != nil {
 				return err
 			}
 		}
@@ -61,7 +61,7 @@ func (s *Server) seedFrom(st *store.Store, cfg *config.Config) error {
 			if a.PasswordHash != "" {
 				u.PasswordHash = a.PasswordHash
 			} else if !store.CheckPassword(u.PasswordHash, a.Password) {
-				h, err := store.HashPassword(a.Password)
+				h, err := s.hashPassword(a.Password)
 				if err != nil {
 					return err
 				}
@@ -128,7 +128,7 @@ func (s *Server) seedUser(st *store.Store, us config.UserSeed, overwrite bool) e
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		u := &store.User{ID: us.ID, Username: us.Username}
-		if err := applyUserSeed(u, us, s.now()); err != nil {
+		if err := applyUserSeed(u, us, s.now(), s.hashPassword); err != nil {
 			return err
 		}
 		_, err = st.CreateUser(u)
@@ -140,7 +140,7 @@ func (s *Server) seedUser(st *store.Store, us config.UserSeed, overwrite bool) e
 	}
 	updated, err := st.UpdateUser(existing.ID, func(u *store.User) error {
 		u.Username = us.Username
-		return applyUserSeed(u, us, s.now())
+		return applyUserSeed(u, us, s.now(), s.hashPassword)
 	})
 	if err != nil {
 		return err
@@ -173,7 +173,7 @@ func (s *Server) notePasswordChange(before, after *store.User) {
 
 // applyUserSeed sets every field of u that the configuration describes;
 // now is when seeded consents are granted.
-func applyUserSeed(u *store.User, us config.UserSeed, now time.Time) error {
+func applyUserSeed(u *store.User, us config.UserSeed, now time.Time, hash func(string) (string, error)) error {
 	u.Email, u.Name, u.Groups, u.Claims = us.Email, us.Name, us.Groups, us.Claims
 	u.Admin, u.Disabled, u.MFA, u.Managed = us.Admin, us.Disabled, normalizeUserMFA(us.MFA), false
 	switch {
@@ -182,7 +182,7 @@ func applyUserSeed(u *store.User, us config.UserSeed, now time.Time) error {
 	case us.Password == "":
 		u.PasswordHash = ""
 	case u.PasswordHash == "" || !store.CheckPassword(u.PasswordHash, us.Password):
-		h, err := store.HashPassword(us.Password)
+		h, err := hash(us.Password)
 		if err != nil {
 			return err
 		}
@@ -194,7 +194,7 @@ func applyUserSeed(u *store.User, us config.UserSeed, now time.Time) error {
 	case us.CIBAUserCode == "":
 		u.CIBAUserCodeHash = ""
 	case u.CIBAUserCodeHash == "" || !store.CheckPassword(u.CIBAUserCodeHash, us.CIBAUserCode):
-		h, err := store.HashPassword(us.CIBAUserCode)
+		h, err := hash(us.CIBAUserCode)
 		if err != nil {
 			return err
 		}

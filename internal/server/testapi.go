@@ -23,6 +23,8 @@ func (s *Server) testAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /test/reset", s.requireAPIKey(s.handleTestReset))
 	mux.HandleFunc("POST /test/token", s.requireAPIKey(s.handleTestToken))
 	mux.HandleFunc("GET /test/config", s.requireAPIKey(s.handleTestConfig))
+	mux.HandleFunc("POST /test/users/import", s.requireAPIKey(s.handleTestUsersImport))
+	mux.HandleFunc("POST /test/users/generate", s.requireAPIKey(s.handleTestUsersGenerate))
 	mux.HandleFunc("POST /test/snapshots", s.requireAPIKey(s.handleTestSnapshotSave))
 	mux.HandleFunc("GET /test/snapshots", s.requireAPIKey(s.handleTestSnapshots))
 	mux.HandleFunc("GET /test/snapshots/{name}", s.requireAPIKey(s.handleTestSnapshotGet))

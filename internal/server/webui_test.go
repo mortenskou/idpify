@@ -297,7 +297,8 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 		"admin_user_managed":                      "/admin/users/" + e.user("admin").ID,
 		"admin_outages_empty":                     "/admin/outages", "admin_outage_new": "/admin/outages/new",
 		"admin_rate_limits_empty": "/admin/rate-limits", "admin_rate_limit_new": "/admin/rate-limits/new",
-		"admin_export":          "/admin/export",
+		"admin_export":       "/admin/export",
+		"admin_users_import": "/admin/users/import", "admin_users_generate": "/admin/users/generate", "admin_users_created": "/admin/users?msg=users-created&n=3",
 		"admin_snapshots_empty": "/admin/snapshots", "admin_snapshot_new": "/admin/snapshots/new", "admin_snapshot_upload": "/admin/snapshots/upload",
 	} {
 		res, body = a.get(path)

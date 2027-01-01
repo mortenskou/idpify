@@ -133,7 +133,7 @@ func (s *Server) handleBCAuthorize(w http.ResponseWriter, r *http.Request) {
 	if client.BackchannelUserCodeParameter {
 		ok := u.CIBAUserCodeHash != "" && store.CheckPassword(u.CIBAUserCodeHash, f.Get("user_code"))
 		if u.CIBAUserCodeHash == "" {
-			store.DummyCheck()
+			s.dummyCheck()
 		}
 		if !ok {
 			tokenError(w, oauthError{400, "invalid_user_code", "user_code is not this user's CIBA user code"})

@@ -30,6 +30,8 @@ It follows the sign-in rules: a disabled user, and any sign-in that would ask fo
 | `POST /test/users/{username}/lock` | Locks the account as `attempts` wrong passwords would: the same length, longer each time with `max_duration`, and the same answers at the sign-in page and the token endpoint. On a locked account nothing changes (wrong passwords during a lockout are not counted either). The body is empty or `{}`. Answers 200 `{"username", "locked_until", "seconds"}`; lockout off: 409; unknown user: 404. |
 | `POST /test/users/{username}/unlock` | Ends the user's [account lockout](faults.md#account-lockout) and sets the count of wrong passwords to zero, whether or not the account was locked. The body is empty or `{}`. Answers 204; unknown user: 404. |
 | `POST /test/users/{username}/revoke-sessions` | Does what the administrator's **Revoke all sessions** does: ends every session of the user, each one notified like an administrator's revocation (a [logout token](oidc.md#back-channel-logout) to each client with a back-channel logout URI, a [SOAP LogoutRequest](saml.md#soap-single-logout) to each SAML provider with a SOAP logout URL; no front-channel logout), revokes every refresh token issued to the user for good under every profile, and removes the user's opaque access tokens. JWT access and ID tokens stay valid until they expire. The body is empty or `{}`. Answers 200 `{"id", "username", "sessions", "refresh_tokens", "access_tokens", "backchannel": {"confirmed": [], "unconfirmed": []}, "soap": {"confirmed": [], "unconfirmed": []}}`: the counts of what this call ended, and the client names and SAML entity IDs that confirmed or did not (arrays, never `null`). The configured admin is allowed. Unknown user: 404; a body with any member: 400. |
+| `POST /test/users/import` | Creates [many users](#many-users) from a JSON list of users as in the configuration file (or an object whose `users` is one), or from CSV with `Content-Type: text/csv`; at most 10000 users and 8 MiB. All or none: answers 201 `{"created", "users": [{"id", "username"}], "provisioning": [{"target", "succeeded", "failed"}]}`, 400 naming the row (`users[1]`, `line 3`) and the problem, or 409 naming a username or ID that exists. |
+| `POST /test/users/generate` | Creates numbered users: JSON body `count` (1 to 10000), `username` with `{n}`, and optionally `start` (default 1), `password`, `email`, `name` (each may contain `{n}`), `groups`, `claims` (`{n}` in string values) and `mfa`. Answers as the import does. |
 | `POST /test/outages` | Starts an [outage](faults.md#outages). JSON body: `endpoints` (a list of `discovery`, `jwks`, `token`, `userinfo`, `introspect`, `revoke`, `par`, `device_authorization`, `saml_metadata`), `mode` (`delay`, `status`, `drop`, `hang` or `garbage`), the mode's settings (`delay_ms`; `status` and optionally `retry_after`), and optionally `client_id` and `count`. Answers 201 with the outage, its `id` and `remaining` (-1 for no limit). A setting the mode does not use, an unknown member or value, or a `client_id` of no client: 400 naming the problem, and nothing starts. |
 | `GET /test/outages` | The outages in effect, as a JSON array, in the order they were added; `configured` is `true` for those from the configuration file. |
 | `DELETE /test/outages/{id}` | Ends an outage. Answers 204; an unknown or used-up `id`: 404. |
@@ -146,6 +148,28 @@ await page.goto("http://localhost:3000/"); // the app's sign-in goes through IdP
 - **The link** works once, within 60 seconds of IdPify's clock (the [test clock](#test-clock) moves it), without the API key: the random token in it is the credential. A used, unknown or expired link, or one whose user was disabled or deleted meanwhile, gets a 400 page and no session. `/test/reset` forgets unused links.
 - **The session** is like one from the sign-in pages: `amr` as asked (`mfa` added for two factors, so MFA policies are met without a second-factor page), `auth_time` now, a `sid` in the app's tokens, sign-out with back- and front-channel logout, revocation, and [`sessions.persist`](configuration.md#sessions-across-restarts). A browser that was signed in as another user is signed in as this one (under the Entra and Google profiles the earlier account stays on the account picker). Consent pages, a client's own MFA step-up rules and everything after sign-in stay as they are.
 - **Mind the key:** whoever holds the API key can sign any browser in to any test account. Keep the key and the test API out of shared environments.
+
+## Many users
+
+For load tests and apps that page through users, create them in one call rather than one by one:
+
+```sh
+# 500 users, load001 to load500, with the password pw-001 to pw-500
+curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: application/json" \
+  -d '{"count": 500, "username": "load{n}", "password": "pw-{n}", "email": "load{n}@example.com", "groups": ["load"]}' \
+  http://localhost:8080/test/users/generate
+# users from a CSV file
+curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: text/csv" \
+  --data-binary @users.csv http://localhost:8080/test/users/import
+```
+
+- **`{n}`** is the number, with leading zeros to the width of the largest: 500 users from 1 are `001` to `500`.
+- **CSV** has a header row naming its columns: `username` (required), `password`, `password_hash`, `email`, `name`, `groups` (separated by `;`), `admin` and `disabled` (`true` or `false`), `mfa`, `id`, `totp_secret`, and `claim:<name>` for a claim with a string value. An empty cell leaves the value unset; an unknown or repeated column is refused.
+- **JSON** is a list of users with the members of the configuration file's [`users`](configuration.md#users), so an [export](configuration.md#exporting-the-configuration) or another configuration file can be imported as it is (its other blocks are ignored).
+- **All or none:** every user is checked as a user in the configuration file and created in one save; one that is refused, or a username or ID that exists, creates nothing. `${NAME}` in the values is kept as it is, never read from the environment.
+- **Provisioning:** each new user is sent to the [provisioning targets](provisioning.md) as a single creation is; the answer sums the requests per target. A failed request does not undo the import.
+- **Hashing** is the slow part: each password is hashed with PBKDF2 at [`password_hashing.iterations`](configuration.md), 210000 by default, spread over the CPUs. On a test server with many users, lower it to a few thousand.
+- **The admin UI** has the same as **Import** and **Generate** on the Users page, for administrators.
 
 ## Snapshots
 

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -128,6 +129,9 @@ func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request, se
 		"InMemory":  s.cfg.InMemory,
 		"DataDir":   s.cfg.DataDir,
 		"AdminName": s.cfg.Admin.Username,
+		// The cost new hashes get; the default when not configured.
+		"HashIterations": cmp.Or(s.cfg.HashIterations(), config.DefaultHashIterations),
+		"HashLowered":    s.cfg.HashCostLowered(),
 	}
 	s.render(w, 200, "admin_dashboard", s.adminPage(r, sess, u, "dashboard", "Overview", d))
 }
@@ -228,7 +232,7 @@ func (s *Server) handleAdminUserSave(w http.ResponseWriter, r *http.Request, ses
 			if x.Managed {
 				return errors.New("the config-managed admin's password is set in the config file")
 			}
-			h, err := store.HashPassword(password)
+			h, err := s.hashPassword(password)
 			if err != nil {
 				return err
 			}
@@ -241,7 +245,7 @@ func (s *Server) handleAdminUserSave(w http.ResponseWriter, r *http.Request, ses
 		case removeCIBACode:
 			x.CIBAUserCodeHash = ""
 		case cibaCode != "":
-			h, err := store.HashPassword(cibaCode)
+			h, err := s.hashPassword(cibaCode)
 			if err != nil {
 				return err
 			}

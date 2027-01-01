@@ -1,0 +1,14 @@
+{
+  "issuer": "http://localhost:${IDP_PORT:-8080}",
+  "listen": "127.0.0.1:${IDP_PORT:-8080}",
+  "in_memory": true,
+  "password_hashing": {"iterations": 2000},
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "test_mode": {"api_key": "${IDP_TEST_API_KEY}", "password_grant": true},
+  "users": [
+    {"username": "alice", "password": "alice-pass", "email": "alice@example.com"}
+  ],
+  "clients": [
+    {"client_id": "app", "client_secret": "${IDP_CLIENT_SECRET}", "redirect_uris": ["http://localhost:3000/callback"]}
+  ]
+}
