@@ -92,6 +92,9 @@ type Pending struct {
 	// Offline records access_type=offline under a profile that reads it
 	// (Google), for the code.
 	Offline bool
+	// Claims is the claims request parameter as received (JSON), "" for
+	// none; narrowed to what the user agreed to on a consent page.
+	Claims string
 
 	// SAML
 	SPEntityID, ACSURL, RequestID, RelayState, NameIDFormat string

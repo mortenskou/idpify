@@ -75,8 +75,18 @@ func (s *Server) requestObjectParams(ctx context.Context, c *store.Client, tok s
 		case bool:
 			q.Set(name, fmt.Sprint(v))
 		default:
-			if name == "claims" || name == "aud" {
-				continue // the claims parameter is not supported; aud is checked above
+			if name == "claims" {
+				// The claims parameter as an object (OpenID Connect Core
+				// 6.1): passed on as its JSON text.
+				b, err := json.Marshal(v)
+				if err != nil {
+					return nil, "request object: claims must be a JSON object"
+				}
+				q.Set(name, string(b))
+				continue
+			}
+			if name == "aud" {
+				continue // checked above
 			}
 			return nil, fmt.Sprintf("request object: %s must be a string or a number", name)
 		}

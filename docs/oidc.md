@@ -57,6 +57,23 @@ A client with `"consent": true` (in the configuration, or "Ask users for consent
 - **Without a browser:** the [password grant](test-api.md) is refused with `invalid_grant` for an app the user has not agreed to (sign in through the browser once), as in Entra ID. `/test/token` skips consent.
 - Consents are kept with the user in `store.json`. `seed_mode: "overwrite"` keeps them, like passkeys; `/test/reset` removes them.
 
+## Claims parameter
+
+An authorization request can ask for single claims with the `claims` parameter ([OpenID Connect Core 5.5](https://openid.net/specs/openid-connect-core-1_0.html#ClaimsParameter)): a JSON object whose `id_token` and `userinfo` members name the claims for the ID token and for the userinfo answer, each `null` or an object with `essential`, `value` and `values`. It works at `/authorize`, in [pushed requests](#pushed-authorization-requests) and in [request objects](#signed-request-objects) (as an object there), and discovery says `claims_parameter_supported: true`.
+
+```
+claims={"id_token":{"email":null,"acr":{"essential":true,"values":["mfa"]}},"userinfo":{"name":null}}
+```
+
+- **Claims IdPify holds:** `name`, `preferred_username`, `email`, `email_verified` and `groups` go where they are asked for, also without the scope that normally carries them (`scope=openid` is enough for `email`). Custom claims and the token claims (`sub`, `auth_time`, `amr`, …) are there as always. A claim IdPify does not hold is ignored, essential or not, as the specification says.
+- **`acr`:** an essential `acr` whose `value` or `values` include `mfa` but not `1fa` requires a second factor, as `acr_values=mfa` does. Essential values that include neither (`urn:gold`) get `error=access_denied` before anyone signs in. A voluntary `acr` changes nothing.
+- **`sub`:** a requested `sub` `value` that is not the signed-in user's subject gets `error=access_denied`, and no code.
+- **Refresh:** a refreshed ID token carries the same claims; userinfo adds them for each access token issued to the sign-in. After a restart, access tokens still work at userinfo but without the added claims (refreshed ones have them again).
+- **Errors:** a `claims` value that is not such an object (`{"id_token": []}`, `"essential": "yes"`) gets `error=invalid_request` at the redirect URI.
+- **Consent:** for a client that asks for [consent](#consent), each claim beyond the granted scopes gets its own line on the consent page ("Your email address", posted as `scope=claim:email`), checked at first. An unchecked claim is not issued; a granted one is remembered with the scopes, so the same request does not ask again.
+- **Reach per client:** `claims_parameter` (configuration, admin form "Claims parameter", [test API](test-api.md)) is `claims` (the default: as above) or `scopes`, which issues a requested claim only when a granted scope covers it: the parameter then decides where a claim goes (ID token or userinfo), never whether, and asks nothing on the consent page.
+- **Emulated providers' paths** ignore the parameter and their discovery says `false`, as most of those providers do. Keycloak has the parameter, but its realm paths in IdPify don't read it yet (see [limitations](limitations.md)); use IdPify's own paths to test it.
+
 ## Implicit and hybrid flows
 
 Older apps get tokens straight from the authorization endpoint: single-page apps built on the OpenID Connect implicit flow, ASP.NET OWIN/Katana middleware, and apps set up with Entra ID's "Implicit grant and hybrid flows" switches. IdPify supports them so these apps can be tested, but only for clients that are set up for them.

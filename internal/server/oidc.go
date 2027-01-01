@@ -38,6 +38,8 @@ type codeGrant struct {
 	Audience, Org string
 	// Offline is a profile's record of access_type=offline (Google).
 	Offline bool
+	// Claims is the authorization request's claims parameter.
+	Claims string
 }
 
 type refreshGrant struct {
@@ -59,6 +61,8 @@ type refreshGrant struct {
 	// saved before they existed load with neither.
 	Audience string `json:"audience,omitempty"`
 	Org      string `json:"org,omitempty"`
+	// Claims is the sign-in's claims parameter, for refreshed ID tokens.
+	Claims string `json:"claims,omitempty"`
 	// Grant identifies the grant: the refresh token and the access tokens
 	// issued with it or from it (opaqueGrant.Grant).
 	Grant string `json:"grant,omitempty"`
@@ -232,7 +236,7 @@ func (s *Server) discoveryDoc(issuer, authorize, token, logout, jwks, device str
 		"acr_values_supported":                           []string{"1fa", "mfa"},
 		"prompt_values_supported":                        []string{"none", "login", "consent", "select_account"},
 		"authorization_response_iss_parameter_supported": true,
-		"claims_parameter_supported":                     false,
+		"claims_parameter_supported":                     true,
 		"request_parameter_supported":                    true,
 		"request_uri_parameter_supported":                true,
 		"require_request_uri_registration":               true,
@@ -589,6 +593,19 @@ func (s *Server) validateAuthorization(ctx context.Context, q url.Values, src au
 		p.MaxAge, p.HasMaxAge = n, true
 	}
 	p.RequireMFA = client.MFA == store.MFARequired || strings.Contains(q.Get("acr_values"), "mfa")
+	if raw := q.Get("claims"); raw != "" && !src.provider {
+		cr, err := parseClaimsRequest(raw)
+		if err != nil {
+			return fail("invalid_request", err.Error())
+		}
+		p.Claims = raw
+		switch essentialACR(cr) {
+		case acrMFA:
+			p.RequireMFA = true
+		case acrUnmet:
+			return fail("access_denied", "the essential acr values requested cannot be met (this server offers 1fa and mfa)")
+		}
+	}
 	if code, desc := s.profileAuthorize(q, p); code != "" {
 		return fail(code, desc)
 	}
@@ -644,7 +661,14 @@ func (s *Server) resumeOIDC(w http.ResponseWriter, r *http.Request, p *Pending) 
 			s.oidcErrorRedirect(w, r, p, "access_denied", "the user is not a member of the organization "+p.Org)
 			return
 		}
-		if needsConsent(client, user, p.Scope, slices.Contains(prompts, "consent")) {
+		// A claims request that names the subject is for that user only
+		// (OpenID Connect Core 5.5.1).
+		if want, ok := requestedSubject(parsedClaims(p.Claims)); ok && want != s.subjectOf(user.ID) {
+			s.pending.del(p.ID)
+			s.oidcErrorRedirect(w, r, p, "access_denied", "the signed-in user is not the subject the claims request names")
+			return
+		}
+		if needsConsent(client, user, consentItems(client, p), slices.Contains(prompts, "consent")) {
 			if slices.Contains(prompts, "none") {
 				s.pending.del(p.ID)
 				s.oidcErrorRedirect(w, r, p, "consent_required", "the user has not agreed to these scopes for this app")
@@ -692,7 +716,7 @@ func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Reque
 			s.oidcErrorRedirect(w, r, p, "server_error", "the client or the user no longer exists")
 			return
 		}
-		resp, oerr := s.buildTokens(r.Context(), c, u, p.Scope, p.Nonce, sess.Handle, sess.AuthTime, sess.AMR, tokenOpts{code: code, noAccessToken: !rt.token, lineage: lin, audience: p.Audience, org: p.Org, front: true, provider: p.Provider})
+		resp, oerr := s.buildTokens(r.Context(), c, u, p.Scope, p.Nonce, sess.Handle, sess.AuthTime, sess.AMR, tokenOpts{code: code, noAccessToken: !rt.token, lineage: lin, audience: p.Audience, org: p.Org, front: true, provider: p.Provider, claims: p.Claims})
 		if oerr != nil {
 			s.oidcErrorRedirect(w, r, p, oerr.code, oerr.desc)
 			return
@@ -712,7 +736,7 @@ func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Reque
 		s.codes.put(code, &codeGrant{
 			ClientID: p.ClientID, RedirectURI: p.RedirectURI, RedirectURIProvided: p.RedirectURIProvided, UserID: sess.UserID,
 			Scope: p.Scope, Nonce: p.Nonce, SID: sess.Handle, Challenge: p.CodeChallenge, Method: p.CodeChallengeMethod,
-			AuthTime: sess.AuthTime, AMR: sess.AMR, DPoPJKT: p.DPoPJKT, Lineage: lin, Audience: p.Audience, Org: p.Org, Offline: p.Offline,
+			AuthTime: sess.AuthTime, AMR: sess.AMR, DPoPJKT: p.DPoPJKT, Lineage: lin, Audience: p.Audience, Org: p.Org, Offline: p.Offline, Claims: p.Claims,
 		}, time.Minute)
 	}
 	s.addApp(sess, "oidc:"+p.ClientID)
@@ -954,7 +978,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			spaExp = s.now().Add(min(s.prof.spaRefresh, s.cfg.Tokens.RefreshTokenTTL.Duration))
 		}
 		s.issueTokens(r.Context(), w, client, u, g.Scope, g.Nonce, g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: true, jkt: jkt, x5t: x5t, provider: prov, lineage: g.Lineage,
-			grant: "authorization_code", audience: g.Audience, org: g.Org, offline: g.Offline, spaExpires: spaExp})
+			grant: "authorization_code", audience: g.Audience, org: g.Org, offline: g.Offline, spaExpires: spaExp, claims: g.Claims})
 	case "refresh_token":
 		// A profile that keeps or reuses refresh tokens, and a FAPI client
 		// (keepsRefresh), reads the grant;
@@ -1054,7 +1078,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.issueTokens(r.Context(), w, client, u, scope, "", g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: !s.keepsRefresh(client), jkt: jkt, x5t: x5t, provider: prov, lineage: g.Lineage,
-			grant: "refresh_token", audience: g.Audience, org: g.Org, grantID: g.Grant, exchange: g.Exchange, keepScope: keep, spaExpires: g.SPAExpires})
+			grant: "refresh_token", audience: g.Audience, org: g.Org, grantID: g.Grant, exchange: g.Exchange, keepScope: keep, spaExpires: g.SPAExpires, claims: g.Claims})
 	case "client_credentials":
 		if client.Public {
 			tokenError(w, oauthError{400, "unauthorized_client", "public clients cannot use client_credentials"})
@@ -1167,6 +1191,8 @@ func (s *Server) issueTokens(ctx context.Context, w http.ResponseWriter, c *stor
 // tokenOpts says what else a token response holds, for the token endpoint
 // and the authorization endpoint alike.
 type tokenOpts struct {
+	// claims is the sign-in's claims request parameter (JSON), "" for none.
+	claims string
 	// refresh says the response may carry a refresh token (token endpoint
 	// only); it does when the scope includes offline_access.
 	refresh bool
@@ -1406,6 +1432,9 @@ func (s *Server) buildTokens(ctx context.Context, c *store.Client, u *store.User
 	// No ID token for an on-behalf-of grant, as in Entra's answer.
 	if u != nil && !o.exchange && slices.Contains(strings.Fields(scope), "openid") {
 		claims := userClaims(u, scope)
+		if cr := parsedClaims(o.claims); cr != nil {
+			requestedClaims(claims, c, u, scope, cr.IDToken)
+		}
 		emptyGroups(c, u, scope, claims)
 		maps.Copy(claims, map[string]any{
 			"iss": iss, "sub": sub, "azp": c.ID, "iat": iat.Unix(), "exp": idExp.Unix(),
@@ -1461,7 +1490,7 @@ func (s *Server) buildTokens(ctx context.Context, c *store.Client, u *store.User
 		if o.keepScope != "" {
 			kept = o.keepScope
 		}
-		g := &refreshGrant{ClientID: c.ID, UserID: u.ID, Scope: kept, SID: sid, AuthTime: authTime, AMR: amr, JKT: bound, X5T: boundCert, Lineage: lin, Org: o.org,
+		g := &refreshGrant{ClientID: c.ID, UserID: u.ID, Scope: kept, SID: sid, AuthTime: authTime, AMR: amr, JKT: bound, X5T: boundCert, Lineage: lin, Org: o.org, Claims: o.claims,
 			Grant: grantID, Exchange: o.exchange, Toolkit: o.toolkit, Issued: s.now()}
 		if target != nil && target.ByAudience {
 			g.Audience = target.Client.ID
@@ -1484,6 +1513,13 @@ func (s *Server) buildTokens(ctx context.Context, c *store.Client, u *store.User
 	}
 	if f := s.prof.tokenResponse; f != nil {
 		f(s, resp, sid, s.cfg.Tokens.RefreshTokenTTL.Duration)
+	}
+	if at, ok := resp["access_token"].(string); ok && u != nil {
+		if cr := parsedClaims(o.claims); cr != nil {
+			if names := claimsNames(cr.Userinfo); len(names) > 0 {
+				s.userinfoClaims.put(tokenKey(at), names, s.cfg.Tokens.AccessTokenTTL.Duration)
+			}
+		}
 	}
 	if s.events != nil {
 		grant, user := o.grant, ""
@@ -1697,6 +1733,13 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 	ctx := claimCtx{kind: claimsUserinfo, user: u, scope: scope}
 	if cid, _ := claims["client_id"].(string); cid != "" {
 		ctx.client, _ = s.store.Client(cid)
+	}
+	if names, ok := s.userinfoClaims.get(tokenKey(tok)); ok && ctx.client != nil {
+		rules := map[string]claimRule{}
+		for _, n := range names {
+			rules[n] = claimRule{}
+		}
+		requestedClaims(out, ctx.client, u, scope, rules)
 	}
 	emptyGroups(ctx.client, u, scope, out)
 	s.profileClaims(ctx, out)

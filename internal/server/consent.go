@@ -71,6 +71,9 @@ func (s *Server) describeScopes(scope string, fixed []string) []consentScope {
 	var out []consentScope
 	for sc := range strings.FieldsSeq(scope) {
 		d, detail := scopeDescriptions[sc], sc
+		if name, ok := strings.CutPrefix(sc, claimItemPrefix); ok {
+			d = claimDescriptions[name]
+		}
 		if id, name, ok := apiScopeParts(sc); d == "" && ok {
 			if c, err := s.store.Client(id); err == nil && len(c.APIScopes) > 0 {
 				d = "Use " + displayName(c.Name, c.ID)
@@ -122,8 +125,13 @@ func (s *Server) handleConsentPage(w http.ResponseWriter, r *http.Request) {
 		s.consentExpired(w, r)
 		return
 	}
+	c, _ := s.store.Client(p.ClientID)
+	items := p.Scope
+	if c != nil {
+		items = consentItems(c, p)
+	}
 	s.render(w, http.StatusOK, "consent", page{Title: "Allow access", Session: sess, User: u,
-		D: map[string]any{"AppName": p.AppName, "Req": p.ID, "Scopes": s.describeScopes(p.Scope, s.clientFixedScopes(p.ClientID))}})
+		D: map[string]any{"AppName": p.AppName, "Req": p.ID, "Scopes": s.describeScopes(items, s.fixedScopes(c))}})
 }
 
 func (s *Server) handleConsentAnswer(w http.ResponseWriter, r *http.Request) {
@@ -141,14 +149,19 @@ func (s *Server) handleConsentAnswer(w http.ResponseWriter, r *http.Request) {
 		s.consentExpired(w, r)
 		return
 	}
+	// What was asked: the scopes and the claims beyond them.
+	requested := p.Scope
+	if c, err := s.store.Client(p.ClientID); err == nil {
+		requested = consentItems(c, p)
+	}
 	// Allow with nothing granted is a Decline.
-	granted, ok := grantedScope(p.Scope, r.PostForm, s.clientFixedScopes(p.ClientID))
+	granted, ok := grantedScope(requested, r.PostForm, s.clientFixedScopes(p.ClientID))
 	if r.PostFormValue("decision") != "allow" || !ok {
 		s.pending.del(p.ID)
 		s.oidcErrorRedirect(w, r, p, "access_denied", "the user declined")
 		return
 	}
-	if err := s.storeConsent(u.ID, p.ClientID, p.Scope, granted); err != nil {
+	if err := s.storeConsent(u.ID, p.ClientID, requested, granted); err != nil {
 		s.storeError(w, r, err, "Your account no longer exists.")
 		return
 	}
@@ -156,7 +169,9 @@ func (s *Server) handleConsentAnswer(w http.ResponseWriter, r *http.Request) {
 	// Everything issued from here on reads the granted scope. The copy
 	// leaves the cached request as it was.
 	q := *p
-	q.Scope = granted
+	var claims []string
+	q.Scope, claims = splitConsent(granted)
+	q.Claims = narrowClaims(p.Claims, q.Scope, claims)
 	s.issueAuthorizationResponse(w, r, &q, sess)
 }
 

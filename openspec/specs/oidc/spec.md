@@ -4,6 +4,7 @@
 The OpenID Connect and OAuth 2.0 core: discovery, the authorization endpoint, the token endpoint and its grants, userinfo, introspection and revocation, implicit and hybrid responses, consent, API scopes and token exchange.
 
 ## Requirements
+
 ### Requirement: Provider metadata is published at the well-known paths
 The system SHALL serve the same JSON metadata document at `/.well-known/openid-configuration` and `/.well-known/oauth-authorization-server`. Its `issuer` SHALL be the OIDC issuer: the configured issuer, or with an Entra tenant ID the tenant issuer `{issuer}/{tenant_id}/v2.0`. Every endpoint URL SHALL be the configured issuer followed by the endpoint path.
 
@@ -1662,3 +1663,115 @@ As RFC 8252 section 7.3 requires, at IdPify's own paths a registered `http` redi
 - **GIVEN** a code issued to `cli` for `redirect_uri=http://127.0.0.1:53817/callback`
 - **WHEN** the code is redeemed with `redirect_uri=http://127.0.0.1:53818/callback`
 - **THEN** the response is 400 `invalid_grant`
+
+### Requirement: Claims requested for the ID token and userinfo
+
+The authorization endpoint, pushed authorization requests and request objects SHALL accept the `claims` parameter. Each requested claim the IdP holds for the user (`name`, `preferred_username`, `email`, `email_verified`, `groups`) SHALL be added to the ID token or the userinfo answer as requested, also without its scope, subject to the client's reach setting. Unknown claims SHALL be ignored. A `claims` value that is not a JSON object of that shape SHALL be refused with `invalid_request`.
+
+#### Scenario: Claim in the ID token without its scope
+
+- **GIVEN** the client web without consent
+- **WHEN** alice authorizes web with scope `openid` and `claims` `{"id_token":{"email":null}}` and the code is redeemed
+- **THEN** the ID token has `email` `alice@x.test`, and userinfo with the access token has no `email`
+
+#### Scenario: Claims at userinfo without their scope
+
+- **GIVEN** the client web without consent
+- **WHEN** alice authorizes web with scope `openid` and `claims` `{"userinfo":{"name":null,"email":null}}` and the code is redeemed
+- **THEN** userinfo has `name` and `email`, and the ID token has neither
+
+#### Scenario: Claims in a request object and a pushed request
+
+- **GIVEN** a client with keys for request objects
+- **WHEN** alice authorizes it once with a request object whose `claims` member is `{"id_token":{"email":null}}` and once with a pushed request carrying the same `claims`
+- **THEN** both ID tokens have `email`
+
+#### Scenario: Unknown claims ignored
+
+- **GIVEN** the client web
+- **WHEN** alice authorizes web with `claims` `{"id_token":{"shoe_size":{"essential":true}}}`
+- **THEN** the code is issued and the ID token has no `shoe_size`
+
+#### Scenario: Malformed claims refused
+
+- **GIVEN** the client web
+- **WHEN** authorization requests carry `claims` `not json`, `{"id_token":[]}` and `{"id_token":{"email":{"essential":"yes"}}}`
+- **THEN** each is redirected to web with `error=invalid_request`
+
+#### Scenario: Refreshed ID token keeps requested claims
+
+- **GIVEN** a code issued for scope `openid offline_access` with `claims` `{"id_token":{"email":null}}`
+- **WHEN** the refresh token is used
+- **THEN** the new ID token has `email`
+
+### Requirement: Essential acr and requested subject
+
+An essential `acr` request SHALL be met as `acr_values` is: values including only `mfa` require a second factor, and values that include neither `mfa` nor `1fa` SHALL be refused with `access_denied` before sign-in. A voluntary `acr` request SHALL not change the sign-in. A requested `sub` `value` that is not the signed-in user's subject SHALL be answered with `access_denied`.
+
+#### Scenario: Essential acr requires a second factor
+
+- **GIVEN** alice with a TOTP factor and web's MFA policy `none`
+- **WHEN** she authorizes web with `claims` `{"id_token":{"acr":{"essential":true,"values":["mfa"]}}}` and enters her password
+- **THEN** she is asked for her second factor, and after it the ID token has `acr` `mfa`
+
+#### Scenario: Voluntary acr leaves the sign-in alone
+
+- **GIVEN** alice with a TOTP factor and web's MFA policy `none`
+- **WHEN** she authorizes web with `claims` `{"id_token":{"acr":{"values":["mfa"]}}}` and enters her password
+- **THEN** the code is issued without a second factor
+
+#### Scenario: Essential acr that cannot be met
+
+- **GIVEN** the client web
+- **WHEN** an authorization request asks for `{"id_token":{"acr":{"essential":true,"values":["urn:gold"]}}}`
+- **THEN** it is redirected to web with `error=access_denied` before any sign-in
+
+#### Scenario: Requested subject is another user
+
+- **GIVEN** alice signed in
+- **WHEN** she authorizes web with `claims` `{"id_token":{"sub":{"value":"<bob's subject>"}}}`
+- **THEN** the answer is `error=access_denied` and no code
+
+### Requirement: A client's reach of the claims parameter
+
+A client's `claims_parameter` SHALL be `claims` (the default) or `scopes`. With `claims`, requested claims beyond the granted scopes SHALL be added, and for a client that asks for consent each SHALL be listed on the consent page with its own choice and remembered with the consent. With `scopes`, requested claims SHALL be added only when a granted scope covers them. Another value SHALL be refused by the config file, the admin form and the test API.
+
+#### Scenario: Extra claim on the consent page
+
+- **GIVEN** a client that asks for consent, and alice who has not agreed to anything
+- **WHEN** she authorizes it with scope `openid` and `claims` `{"id_token":{"email":null}}`, the consent page lists the email claim, and she allows it
+- **THEN** the ID token has `email`, and a second request with the same `claims` gets no consent page
+
+#### Scenario: Extra claim declined
+
+- **GIVEN** a client that asks for consent
+- **WHEN** alice authorizes it with scope `openid` and `claims` `{"id_token":{"email":null}}` and unchecks the email claim
+- **THEN** the code is issued and the ID token has no `email`
+
+#### Scenario: Claims kept within the scopes
+
+- **GIVEN** web with `claims_parameter` `scopes`
+- **WHEN** alice authorizes web with scope `openid` and `claims` `{"id_token":{"email":null}}`
+- **THEN** the ID token has no `email`, and with scope `openid email` and `claims` `{"userinfo":{"email":null}}` userinfo has `email`
+
+#### Scenario: Unknown reach refused
+
+- **GIVEN** the config file, the admin form and the test API
+- **WHEN** a client's `claims_parameter` is set to `all`
+- **THEN** the config stops startup naming `claims_parameter`, and the form and the test API answer 400 naming it
+
+### Requirement: Claims parameter in discovery
+
+The discovery document at the IdP's own paths SHALL say `claims_parameter_supported: true`. An emulated provider's paths SHALL ignore the `claims` parameter and their discovery SHALL say `false`.
+
+#### Scenario: Discovery advertises the claims parameter
+
+- **GIVEN** the IdP without a profile
+- **WHEN** a client reads `/.well-known/openid-configuration`
+- **THEN** `claims_parameter_supported` is `true`
+
+#### Scenario: Provider paths ignore the claims parameter
+
+- **GIVEN** the Entra profile
+- **WHEN** a client reads the tenant's discovery document and alice authorizes web at the tenant's authorization path with `claims` `{"id_token":{"email":null}}` and scope `openid`
+- **THEN** discovery's `claims_parameter_supported` is `false` and the ID token has no `email`

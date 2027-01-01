@@ -476,6 +476,10 @@ type ClientSeed struct {
 	// EmptyGroups sends "groups": [] for a user without groups wherever the
 	// scope would carry the claim, instead of leaving it out.
 	EmptyGroups bool `json:"empty_groups"`
+	// ClaimsParameter is how far the claims request parameter reaches:
+	// "claims" (the default) adds requested claims beyond the granted
+	// scopes, "scopes" only those a granted scope covers.
+	ClaimsParameter string `json:"claims_parameter"`
 	// BackchannelTokenDeliveryMode is the client's CIBA delivery mode:
 	// "poll" (the default) or "ping", which needs
 	// BackchannelClientNotificationEndpoint. BackchannelUserCodeParameter
@@ -493,6 +497,23 @@ const (
 	CIBAPoll = "poll"
 	CIBAPing = "ping"
 )
+
+// Values of a client's claims_parameter.
+const (
+	ClaimsBeyondScopes = "claims"
+	ClaimsWithinScopes = "scopes"
+)
+
+// CheckClaimsParameter is the one check of a client's claims_parameter, for
+// the configuration, the admin UI and the test API: empty, claims or scopes.
+// The error names the field.
+func CheckClaimsParameter(v string) error {
+	switch v {
+	case "", ClaimsBeyondScopes, ClaimsWithinScopes:
+		return nil
+	}
+	return fmt.Errorf("claims_parameter %q is not one of: claims, scopes", v)
+}
 
 // CheckCIBADelivery is the rule for a client's CIBA settings, in the
 // configuration, the admin UI and registration: the mode is empty, poll or
@@ -813,6 +834,9 @@ func (c *Config) applyDefaults() error {
 		}
 		cl.AllowedOrigins = origins
 		if err := CheckCIBADelivery(cl.BackchannelTokenDeliveryMode, cl.BackchannelClientNotificationEndpoint); err != nil {
+			return fmt.Errorf("client %q: %w", cl.ClientID, err)
+		}
+		if err := CheckClaimsParameter(cl.ClaimsParameter); err != nil {
 			return fmt.Errorf("client %q: %w", cl.ClientID, err)
 		}
 		if err := CheckCIBASigningAlg(cl.BackchannelAuthRequestSigningAlg, cl.JWKS, cl.JWKSURI); err != nil {

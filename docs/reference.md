@@ -40,6 +40,7 @@ Everything IdPify does at a glance, its endpoints, and the specifications it imp
 - Dynamic client registration and management (RFC 7591/7592), when enabled, with [software statements](oidc.md#software-statements) from trusted issuers
 - Consent page per client with a choice per scope, remembered per scope, with `prompt=consent`, `consent_required` and withdrawal on the account page
 - `prompt=none|login`, `max_age`, `acr_values=mfa`, `nonce`, the `iss` response parameter (RFC 9207)
+- The [`claims` request parameter](oidc.md#claims-parameter): single claims for the ID token or userinfo, an essential `acr`, a requested `sub`
 - ID tokens signed with RS256, or per client [PS256, ES256, RS384, RS512, ES384, EdDSA](signing-keys.md#signing-algorithms) or [HS256](signing-keys.md#hs256-id-tokens), with `amr` (`pwd`, `otp`, `hwk`, `user`, `mfa`), `acr` (`1fa`/`mfa`), `auth_time`, `sid`, `at_hash`, `c_hash`, groups and custom claims
 - Access tokens are RFC 9068-style JWTs (`typ: at+jwt`; under the Auth0 profile `typ: JWT` by default, as Auth0's)
 
@@ -151,7 +152,7 @@ IdPify implements these specifications, or the parts listed. It is not certified
 
 **Other specifications**
 
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html), including the implicit and hybrid flows
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html), including the implicit and hybrid flows and the `claims` request parameter
 - [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html)
 - [OpenID Connect Dynamic Client Registration 1.0](https://openid.net/specs/openid-connect-registration-1_0.html)
 - [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)

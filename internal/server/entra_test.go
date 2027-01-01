@@ -169,8 +169,9 @@ func TestEntraEndpoints(t *testing.T) {
 		"authorization_signing_alg_values_supported", "userinfo_signing_alg_values_supported",
 		"id_token_encryption_alg_values_supported", "id_token_encryption_enc_values_supported", "require_request_uri_registration"}
 	for k, v := range root {
-		if k == "request_uri_parameter_supported" {
-			// Entra takes only its pushed request URIs.
+		if k == "request_uri_parameter_supported" || k == "claims_parameter_supported" {
+			// Entra takes only its pushed request URIs, and its paths
+			// ignore the claims parameter.
 			if d[k] != false {
 				t.Errorf("tenant discovery %s = %v", k, d[k])
 			}
