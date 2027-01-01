@@ -13,7 +13,7 @@ Everything IdPify does at a glance, its endpoints, and the specifications it imp
 - TOTP (RFC 6238), compatible with any authenticator app, enrolled by scanning a QR code (generated server-side by a built-in encoder)
 - Passkeys (WebAuthn L2): ES256, RS256, Ed25519, discoverable credentials, sign-counter clone detection
 - MFA policy per client or SP: `optional`, `required` or `none`. Users can also be marked "MFA required".
-- Forced enrollment: if MFA is required and the user has no second factor, they set one up during login; a user who already has one must use it, and the enrollment pages refuse to add another
+- Forced enrollment: if MFA is required and the user has no second factor, they set one up during login; a user who already has one must use it, and the enrollment pages refuse to add another. After a passkey that does not verify the user, the second step asks for the user's password, so such a sign-in reaches enrollment only for a user without a password
 - Step-up: an existing single-factor session is asked for a second factor when an app requires it, and before the user changes, adds or removes an authenticator app or passkey, or signs out everywhere, while they already have one (as Entra's security info and Okta's account management policy ask for MFA). The first second factor is set up without it.
 - Account page: profile, password, authenticator app, passkeys, the apps the user allowed, and their sessions with **Sign out everywhere**, which ends every session of the user (this browser's too), revokes their refresh tokens and notifies their apps, as Entra's "Sign out everywhere" does
 - A passkey with user verification counts as MFA on its own

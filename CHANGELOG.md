@@ -33,6 +33,8 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 
 ### Fixed
 
+- **Security review:** the source code was reviewed for security defects before this release; the entries marked *(security review)* are the fixes it led to.
+- **Password at the second step** *(security review)*: a sign-in with a passkey that does not verify the user (a security key without a PIN) that then needs a second factor asks for the user's password on the second-step page, and enrollment is offered only when no password, code or unused passkey is left. Before, such a user was sent to enrollment, so whoever held the key could add an authenticator of their own and get an MFA session without the password.
 - **`expires_in` is rounded:** the token response's `expires_in` is the access token's lifetime rounded to the nearest second, so a one-hour token answers 3600; before, it was sometimes 3599.
 - **Provisioning log:** a SCIM request that gets no answer in time is always logged as `Timeout: no answer within …`; before, Go's HTTP client sometimes reported it as a bare `context deadline exceeded`.
 - **Loopback redirect URIs with any port:** as RFC 8252 section 7.3 requires, a registered `http` redirect URI on `127.0.0.1` or `[::1]` now matches the same URI with any port, so native and command-line apps that listen on a port the system picks can sign in. Everything else about the URI still matches exactly, and `localhost` keeps its port. The emulated providers' paths follow each provider: Entra also ignores the port of `localhost`, Google follows RFC 8252, and Okta, Auth0 and Cognito need the registered port. See [Redirect URIs](https://idpify.net/docs/oidc#redirect-uris).
