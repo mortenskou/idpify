@@ -41,6 +41,7 @@ type logoutState struct {
 	FramesShown bool
 	Initiator   *sloInitiator // SP-initiated logout; nil when started at the IdP
 	Final       string        // where to go when done (OIDC post_logout_redirect_uri)
+	Refused     string        // why the browser is not sent back (logoutRefused); shown last
 }
 
 type sloInitiator struct {
@@ -159,12 +160,17 @@ func (s *Server) logoutSession(w http.ResponseWriter, r *http.Request, final, id
 
 // logoutRefused ends the session and says why the browser is not sent
 // back to the app: the sign-out address is not one the client registered.
+// The session's SAML service providers are told as in any other sign-out
+// (continueLogout), and the refusal is the last page.
 func (s *Server) logoutRefused(w http.ResponseWriter, r *http.Request, msg string) {
 	sess := s.endSession(w, r)
-	s.notifyLogout(r.Context(), sess)
-	s.render(w, http.StatusBadRequest, "error", page{Title: "Signed out", Error: msg,
-		D:      map[string]string{"Link": "/login", "LinkText": "Sign in again"},
-		Frames: s.frontchannelFrames(sess)})
+	st := &logoutState{ID: store.RandomToken(24), Refused: msg}
+	st.Done, st.Failed = s.notifyLogout(r.Context(), sess)
+	st.setFrames(s.frontchannelFrames(sess))
+	if sess != nil {
+		st.Remaining, st.SessionIndex = sess.SAMLParts, sess.SAMLIndex
+	}
+	s.continueLogout(w, r, st)
 }
 
 // handleLogoutContinue finishes a logout after the page that showed its
@@ -473,6 +479,12 @@ func (s *Server) continueLogout(w http.ResponseWriter, r *http.Request, st *logo
 	}
 	if st.Final != "" {
 		http.Redirect(w, r, st.Final, http.StatusSeeOther)
+		return
+	}
+	if st.Refused != "" {
+		s.render(w, http.StatusBadRequest, "error", page{Title: "Signed out", Error: st.Refused,
+			D:      map[string]string{"Link": "/login", "LinkText": "Sign in again"},
+			Frames: st.Frames})
 		return
 	}
 	s.render(w, 200, "logged_out", page{Title: "Signed out", D: st, Frames: st.Frames})

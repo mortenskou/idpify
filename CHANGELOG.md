@@ -35,6 +35,7 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 ### Fixed
 
 - **Security review:** the source code was reviewed for security defects before this release; the entries marked *(security review)* are the fixes it led to.
+- **Refused sign-outs and SAML** *(security review)*: a sign-out refused for an unregistered `post_logout_redirect_uri` still sends SAML logouts to the session's service providers (SOAP and front-channel) before it shows why the browser was not sent back.
 - **Seeding over signed-up accounts** *(security review)*: a start whose `admin` block, or a user in `seed_mode: "overwrite"`, names an account made through Firebase sign-up stops with an error. Before, the seed's rights went to that account, which kept its passkeys and sessions.
 - **Unfinished sign-ins** *(security review)*: a sign-in that proved the password and waits for the second factor ends when the password changes, all sessions are revoked, the second factors are reset, or the user is disabled or deleted.
 - **MFA policy of a waiting request** *(security review)*: a request waiting for sign-in follows its application's MFA policy as it is when it is answered. Before, a policy set to `required` meanwhile was not applied.

@@ -630,6 +630,7 @@ All errors but `invalid_client` are 400.
 - **Otherwise IdPify asks** on a "Sign out?" page, as OpenID Connect RP-Initiated Logout recommends, so another site cannot sign a user out by sending the browser to `/logout`. **Sign out** posts the request on with the token; **Stay signed in** keeps the session. A browser without a session gets the "Signed out" page at once.
 - **Emulation profiles' sign-out paths** (Entra's tenant path, Okta's, Auth0's, AD FS's, B2C's, Cognito's `/logout` with its own parameters) keep their provider's rules; Keycloak's realm path asks as Keycloak does.
 - A test script that signs out with a bare `GET /logout` gets the page: send `id_token_hint`, or post the page's form.
+- **An unregistered `post_logout_redirect_uri`** still signs the user out and tells every app of the session, SAML service providers included (over SOAP, or through the browser); the last page then says why the browser was not sent back.
 
 ## Back-channel logout
 
