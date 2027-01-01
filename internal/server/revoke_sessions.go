@@ -55,9 +55,14 @@ func (r revokeResult) unconfirmed() bool {
 }
 
 // revokeAllSessions revokes every refresh grant of the user (UserRevoked,
-// kept so a refresh can say why), drops their opaque access tokens, then
-// ends every session of the user and notifies each one's clients and SOAP
-// providers (endSessionNotify), all sessions in parallel. Only what this call changed is counted.
+// kept so a refresh can say why), drops their opaque access tokens, ends
+// their unredeemed codes and approved device codes and CIBA requests,
+// records the time so no access token from before it can be exchanged
+// (SessionsRevokedAt), and takes every session of the user, all under
+// issuing, so a token request or authorization response in flight
+// finishes before it or sees what it did. It then notifies each session's
+// clients and SOAP providers (endSessionNotify), all sessions in parallel.
+// Only what this call changed is counted.
 func (s *Server) revokeAllSessions(ctx context.Context, userID string) revokeResult {
 	res := revokeResult{Backchannel: recipients{[]string{}, []string{}}, SOAP: recipients{[]string{}, []string{}}}
 	var rts, ats, ids []string
@@ -93,20 +98,28 @@ func (s *Server) revokeAllSessions(ctx context.Context, userID string) revokeRes
 			res.AccessTokens++
 		}
 	}
+	s.endApprovedLocked(userID, "")
+	if _, err := s.store.UpdateUser(userID, func(x *store.User) error { x.SessionsRevokedAt = s.now().UTC(); return nil }); err != nil {
+		s.log.WarnContext(ctx, "revoking sessions: could not record the time", "err", err)
+	}
+	var ended []*Session
+	for _, k := range ids {
+		if sess, ok := s.sessions.take(k); ok {
+			ended = append(ended, sess)
+		}
+	}
 	s.issuing.Unlock()
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	for _, k := range ids {
-		if sess, ok := s.sessions.take(k); ok {
-			res.Sessions++
-			wg.Go(func() {
-				bc, soap := s.endSessionNotify(ctx, sess)
-				mu.Lock()
-				defer mu.Unlock()
-				res.Backchannel.add(bc.Confirmed, bc.Unconfirmed)
-				res.SOAP.add(soap.Confirmed, soap.Unconfirmed)
-			})
-		}
+	res.Sessions = len(ended)
+	for _, sess := range ended {
+		wg.Go(func() {
+			bc, soap := s.endSessionNotify(ctx, sess)
+			mu.Lock()
+			defer mu.Unlock()
+			res.Backchannel.add(bc.Confirmed, bc.Unconfirmed)
+			res.SOAP.add(soap.Confirmed, soap.Unconfirmed)
+		})
 	}
 	wg.Wait()
 	return res

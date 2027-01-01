@@ -202,6 +202,10 @@ func (s *Server) exchangeGrant(ctx context.Context, w http.ResponseWriter, clien
 		tokenError(w, oauthError{400, "invalid_grant", "the subject token's user no longer exists or is disabled"})
 		return
 	}
+	if issuedBeforeRevocation(u, claims) {
+		tokenError(w, oauthError{400, "invalid_grant", "the subject token was issued before all of the user's sessions were revoked"})
+		return
+	}
 	target, oerr := s.resolveScope(scope)
 	if oerr != nil {
 		tokenError(w, *oerr)
@@ -232,8 +236,13 @@ func (s *Server) exchangeGrant(ctx context.Context, w http.ResponseWriter, clien
 			return
 		}
 		if _, ofUser := jose.NumericClaim(ac, "auth_time"); ofUser {
-			if au, err := s.tokenUser(ac); err != nil || au.Disabled {
+			au, err := s.tokenUser(ac)
+			if err != nil || au.Disabled {
 				tokenError(w, oauthError{400, "invalid_grant", "the actor token's user no longer exists or is disabled"})
+				return
+			}
+			if issuedBeforeRevocation(au, ac) {
+				tokenError(w, oauthError{400, "invalid_grant", "the actor token was issued before all of its user's sessions were revoked"})
 				return
 			}
 		}
@@ -297,4 +306,18 @@ func (s *Server) unprefixScope(sc string) string {
 		return strings.TrimPrefix(sc, f(s))
 	}
 	return sc
+}
+
+// issuedBeforeRevocation reports whether an access token of u was issued
+// at or before the last time all of u's sessions were revoked. iat has
+// whole seconds, so a token of the revocation's own second counts as
+// before it: a token issued just after is refused for that second rather
+// than one issued just before let through. A token without iat is an
+// opaque one, and the revocation removed every opaque token it found.
+func issuedBeforeRevocation(u *store.User, claims map[string]any) bool {
+	if u.SessionsRevokedAt.IsZero() {
+		return false
+	}
+	iat, ok := jose.NumericClaim(claims, "iat")
+	return ok && iat <= u.SessionsRevokedAt.Unix()
 }

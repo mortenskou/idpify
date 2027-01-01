@@ -66,9 +66,12 @@ type User struct {
 	// time, and keeps the email choice.
 	AppleApps map[string]AppleApp `json:"apple_apps,omitempty"`
 	// Managed users come from the config file's admin block.
-	Managed   bool      `json:"managed,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	LastLogin time.Time `json:"last_login"`
+	Managed bool `json:"managed,omitempty"`
+	// SessionsRevokedAt is when all of the user's sessions were last
+	// revoked: an access token issued at or before it cannot be exchanged.
+	SessionsRevokedAt time.Time `json:"sessions_revoked_at,omitzero"`
+	CreatedAt         time.Time `json:"created_at"`
+	LastLogin         time.Time `json:"last_login"`
 }
 
 // AppleApp is a user's first authorization of a client under the Apple

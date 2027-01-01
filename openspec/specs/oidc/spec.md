@@ -1791,3 +1791,37 @@ A `claims` value that has anything but white space after its JSON object SHALL b
 - **GIVEN** a client that asks for consent
 - **WHEN** alice's authorization request carries `claims` `{"id_token":{"email":null}} ` (a trailing space)
 - **THEN** the consent page is shown and lists the email claim
+
+### Requirement: Revoking a user's sessions ends the exchange of their older access tokens
+When all of a user's sessions are revoked (the admin page, the account page's Sign out everywhere, the test API), the system SHALL record the time and MUST refuse with 400 `invalid_grant` a token exchange (RFC 8693 or on-behalf-of) whose subject or actor token is an access token of that user issued at or before it. Access tokens issued after it SHALL be exchanged as before.
+
+#### Scenario: Exchange of an access token from before the revocation
+- **GIVEN** an access token of `alice` addressed to `api-a`, issued two seconds before the test API revokes her sessions
+- **WHEN** `api-a` exchanges it with RFC 8693 and with on-behalf-of (with `offline_access`)
+- **THEN** both answers are 400 `invalid_grant`, and an access token of `alice` issued two seconds after the revocation is exchanged with 200
+
+#### Scenario: Actor token from before the revocation
+- **GIVEN** an access token of `alice` issued before her sessions were revoked and one issued after
+- **WHEN** `api-a` exchanges the new token with the old one as `actor_token`
+- **THEN** the answer is 400 `invalid_grant`
+
+### Requirement: Revoking a user's sessions ends their approved requests
+When all of a user's sessions are revoked, the system MUST delete the user's unredeemed authorization codes and deny the device codes and CIBA requests the user approved that have not been redeemed.
+
+#### Scenario: Codes approved before the revocation
+- **GIVEN** an unredeemed authorization code of `web`, an approved device code of `cli` and an approved CIBA request of `bank`, all for `alice`
+- **WHEN** her sessions are revoked and each is redeemed
+- **THEN** the code gets 400 `invalid_grant`, and the device code and the CIBA request get 400 `access_denied`
+
+### Requirement: An authorization response is ordered with revocations
+An authorization response SHALL be made under the same ordering as token requests: a revocation of all of the user's sessions, a withdrawal of consent, or a disable that happens while the response is being made MUST either come after it, and then end what it made, or come before it, and then the response MUST be the `access_denied` error with no code or token.
+
+#### Scenario: Authorization response racing the revocation
+- **GIVEN** `alice` signed in, and all of her sessions revoked after her authorization request to `web` was checked but before its code is made
+- **WHEN** the response is sent
+- **THEN** it carries `error` `access_denied` and no `code`, and no code is stored
+
+#### Scenario: Authorization response racing a consent withdrawal
+- **GIVEN** a client that asks for consent, to which `alice` agreed, and her consent withdrawn after her next authorization request was checked but before its code is made
+- **WHEN** the response is sent
+- **THEN** it carries `error` `access_denied` and no `code`
