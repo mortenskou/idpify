@@ -1,6 +1,6 @@
 # Emulation profiles
 
-How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In, Firebase Authentication, a Keycloak realm, Sign in with Apple, Azure AD B2C or AD FS against IdPify.
+How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In, Firebase Authentication, a Keycloak realm, Sign in with Apple, Azure AD B2C, AD FS or GitHub against IdPify.
 
 - [Loopback redirect URIs](#loopback-redirect-uris)
 - [Account picker (Entra and Google)](#account-picker-entra-and-google)
@@ -15,6 +15,7 @@ How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-
 - [Replacing Sign in with Apple](#replacing-sign-in-with-apple)
 - [Replacing Azure AD B2C](#replacing-azure-ad-b2c)
 - [Replacing AD FS](#replacing-ad-fs)
+- [Replacing GitHub](#replacing-github)
 
 An emulation profile makes IdPify present the protocol surface of a hosted identity provider: its issuer, endpoint paths, discovery documents, claims and SAML attribute names. An app built against that provider can then be tested without changing its configuration beyond the host. This is compatibility with the provider's protocols for testing; IdPify is not affiliated with any provider, and shows no provider branding. Provider and product names are trademarks of their owners and are used only to say what is emulated.
 
@@ -25,7 +26,7 @@ An emulation profile makes IdPify present the protocol surface of a hosted ident
 }
 ```
 
-- **The profiles:** `none` (the default, also when `profile` is empty or the block is left out), `entra` ([Replacing Entra ID](#replacing-entra-id)), `cognito` ([Replacing Amazon Cognito](#replacing-amazon-cognito)), `okta` ([Replacing Okta](#replacing-okta)), `auth0` ([Replacing Auth0](#replacing-auth0)), `google` ([Replacing Google Sign-In](#replacing-google-sign-in)), `firebase` ([Replacing Firebase Authentication](#replacing-firebase-authentication)), `keycloak` ([Replacing Keycloak](#replacing-keycloak)), `apple` ([Replacing Sign in with Apple](#replacing-sign-in-with-apple)), `b2c` ([Replacing Azure AD B2C](#replacing-azure-ad-b2c)) and `adfs` ([Replacing AD FS](#replacing-ad-fs)). Each profile's settings are an object under `emulate` named after it. They are checked when the file is loaded, even for a profile that is not chosen, and a chosen profile without its required settings stops the server with a message naming the setting.
+- **The profiles:** `none` (the default, also when `profile` is empty or the block is left out), `entra` ([Replacing Entra ID](#replacing-entra-id)), `cognito` ([Replacing Amazon Cognito](#replacing-amazon-cognito)), `okta` ([Replacing Okta](#replacing-okta)), `auth0` ([Replacing Auth0](#replacing-auth0)), `google` ([Replacing Google Sign-In](#replacing-google-sign-in)), `firebase` ([Replacing Firebase Authentication](#replacing-firebase-authentication)), `keycloak` ([Replacing Keycloak](#replacing-keycloak)), `apple` ([Replacing Sign in with Apple](#replacing-sign-in-with-apple)), `b2c` ([Replacing Azure AD B2C](#replacing-azure-ad-b2c)), `adfs` ([Replacing AD FS](#replacing-ad-fs)) and `github` ([Replacing GitHub](#replacing-github)). Each profile's settings are an object under `emulate` named after it. They are checked when the file is loaded, even for a profile that is not chosen, and a chosen profile without its required settings stops the server with a message naming the setting.
 - **IdPify's own endpoints stay:** the web UI, `/static/`, the test API, SAML and the root OIDC endpoints work as without a profile, except the root paths a profile presents as its provider's (Google's `/token`, `/revoke` and discovery; root discovery under the Auth0 and Apple profiles and Okta's `org` server). A profile's endpoints are extra paths next to them, and tokens from either are the same.
 - **The provider's paths offer only what the provider offers:** there, a grant the provider lacks is refused with the provider's error, discovery leaves out what it lacks, and a DPoP proof is ignored (tokens stay `Bearer`) where it has no DPoP, so an app set up to use something its provider doesn't have fails in tests as it would in production. IdPify's other root paths and the test API keep every feature on purpose: to use the password grant, CIBA or token exchange under any profile, send it to `/token` (its tokens carry the profile's issuer and claims) or use `/test/token`. Faults work everywhere. Where a provider doesn't document its error text, the error code follows RFC 6749 and the description is IdPify's; don't test for it.
 
@@ -41,8 +42,9 @@ An emulation profile makes IdPify present the protocol surface of a hosted ident
 | `apple` | at `/auth/token`, anything but `authorization_code` and `refresh_token`: 400 `{"error":"unsupported_grant_type"}` and nothing else | Apple's document lists its own members only: no grant types, userinfo, introspection, registration, PAR, device authorization, CIBA or DPoP | ignored |
 | `b2c` | at a policy's token path, anything but `authorization_code`, `refresh_token` and `client_credentials`: 400 `unsupported_grant_type` with `AADB2C90086` | the other grant types, userinfo, introspection, revocation, registration, PAR, DPoP | ignored |
 | `adfs` | at `/adfs/oauth2/token`, anything but `authorization_code`, `refresh_token`, `client_credentials`, `password`, the device code and on-behalf-of: 400 `unsupported_grant_type` | the other grant types, introspection, revocation, registration, PAR, DPoP | ignored |
+| `github` | at `/login/oauth/access_token`, anything but the code, refresh and device code grants: HTTP 200 `unsupported_grant_type` | every other grant type, ID tokens, discovery, keys, userinfo, introspection, revocation, registration, PAR, DPoP | ignored |
 
-- **Mutual TLS:** only the Keycloak realm's paths offer [mutual TLS](oidc.md#mutual-tls) client authentication and certificate-bound tokens. The other providers' paths refuse a `tls_client_auth` or `self_signed_tls_client_auth` client with 401 `invalid_client` and a client with `tls_client_certificate_bound_access_tokens` with 400 `invalid_request`, and their discovery lists neither (Entra, Cognito, Google, Firebase, Apple, B2C and AD FS have no mTLS here; Okta and Auth0 offer it at a separate host IdPify does not emulate).
+- **Mutual TLS:** only the Keycloak realm's paths offer [mutual TLS](oidc.md#mutual-tls) client authentication and certificate-bound tokens. The other providers' paths refuse a `tls_client_auth` or `self_signed_tls_client_auth` client with 401 `invalid_client` and a client with `tls_client_certificate_bound_access_tokens` with 400 `invalid_request`, and their discovery lists neither (Entra, Cognito, Google, Firebase, Apple, B2C, AD FS and GitHub have no mTLS here; Okta and Auth0 offer it at a separate host IdPify does not emulate).
 - **Upgrading:** earlier versions accepted every grant at a profile's token path and listed every feature in its discovery. A test that used a grant from the table there now gets the provider's error: send it to `/token` instead, or, under the Google profile, where `/token` is Google's, get its tokens from `/test/token`.
 - **One profile per server.** A server has one OIDC issuer, and the profile decides it. To test an app that signs in through two providers, run two instances, each with its own small config file:
 
@@ -550,3 +552,44 @@ Here IdPify runs at `https://idp.test`:
 Not emulated: WS-Federation (`wa=wsignin1.0`, `wsignout1.0`) and WS-Trust, Windows integrated authentication, the sign-on page `/adfs/ls/idpinitiatedsignon.aspx` (IdPify's own IdP-initiated sign-on works), application groups and per-client API permissions, MSIS codes other than `MSIS9622` and `MSIS9921`, `pwd_exp` and `pwd_url`, the certificate scopes and token binding, SAML artifact binding.
 
 Example: [`examples/emulate-adfs`](../examples/emulate-adfs/).
+
+## Replacing GitHub
+
+Choose the GitHub profile, and an app with "Sign in with GitHub" (an OAuth app) can be tested against IdPify by pointing it at IdPify as it would be pointed at GitHub Enterprise Server. GitHub is OAuth 2.0, not OpenID Connect: the app gets an access token and reads the user from GitHub's REST API. This is compatibility with GitHub's OAuth surface for testing; IdPify is not affiliated with GitHub.
+
+```json
+"emulate": {"profile": "github", "github": {"expiring_tokens": true}}
+```
+
+`expiring_tokens` defaults to `true`, GitHub's default for new OAuth apps.
+
+| Path | What |
+|---|---|
+| `/login/oauth/authorize` | authorization (no `response_type` needed) |
+| `/login/oauth/access_token` | token |
+| `/login/device/code` | device authorization, with `device_flow.enabled` |
+| `/api/v3/user` | the signed-in user |
+| `/api/v3/user/emails` | the user's addresses |
+
+- **Token answers** are form-encoded (`access_token=gho_…&scope=read%3Auser%2Cuser%3Aemail&token_type=bearer`) unless `Accept` asks for `application/json` or `application/xml` (`<OAuth>…</OAuth>`). `token_type` is `bearer`, the scopes are separated by commas, and there is never an ID token. A code needs no `grant_type`.
+- **Errors** are answered with HTTP 200, as GitHub does, with `error`, `error_description` and `error_uri`: `incorrect_client_credentials`, `bad_verification_code` (also a PKCE failure), `redirect_uri_mismatch`, `bad_refresh_token`, `unsupported_grant_type`. An app must check for `error` in a 200 answer.
+- **Tokens** are opaque, `gho_` and 36 letters and digits. With expiring tokens (the setting, or `offline_access` in the request) they last 8 hours and come with a refresh token for 6 months (`expires_in` 28800, `refresh_token_expires_in` 15897600; `tokens.access_token_ttl` and `refresh_token_ttl` change them); a refresh returns a new pair and ends the old access token. With `"expiring_tokens": false` there is no refresh token and no `expires_in`, and the token lasts a year.
+- **Authorization:** `login` suggests the account to sign in; PKCE is S256 only (`plain` is refused); a loopback redirect URI matches on any port; a cancelled sign-in returns `error=access_denied` with `The user has denied your application access.` and GitHub's `error_uri`. `allow_signup` and `prompt` are accepted and ignored.
+- **REST:** `/api/v3/user` takes `Authorization: Bearer <token>` or `token <token>` and answers `login` (the username), `id` (a number from the user ID, the same on every start), `node_id`, `name`, `email` (or `null`), `avatar_url`, `html_url`, `type` `User`, `site_admin` and the creation times, with `X-OAuth-Scopes` (the token's scopes, `, `-separated). `/api/v3/user/emails` answers the user's address as primary and verified, and needs the `user:email` or `user` scope; without it the answer is 404 (GitHub documents 404 or 403). An unknown, expired or ended token, or one bound to a DPoP key or a certificate at IdPify's own `/token`, gets 401 `{"message": "Bad credentials", …}`.
+- **Device flow:** `/login/device/code` answers `device_code`, `user_code` (`WDJB-MJHT` style), `verification_uri` (IdPify's `/device`), `expires_in` and `interval`, form-encoded unless `Accept` asks for JSON; polling answers HTTP 200 with `authorization_pending`, `slow_down` (with the new `interval`), `expired_token`, `access_denied` or `incorrect_device_code`. The device code may be polled without a client secret.
+- **CORS:** none at the token endpoint, as GitHub's; a browser app cannot exchange a code there.
+- **Faults:** `github_null_email` makes `/api/v3/user` answer `email` null (the user has no public address: the app must read `/user/emails`); `github_unverified_email` makes the primary address unverified. They are accepted in the config file and the admin form only with the profile.
+- **Seeing it:** the admin overview shows "GitHub", the authorization URL and the API base URL.
+
+Here IdPify runs at `https://idp.test`:
+
+| Library | Settings |
+|---|---|
+| Auth.js (NextAuth) | `GitHub({ enterprise: { baseUrl: "https://idp.test" } })` |
+| OmniAuth GitHub | `client_options: { site: "https://idp.test/api/v3", authorize_url: "https://idp.test/login/oauth/authorize", token_url: "https://idp.test/login/oauth/access_token" }` |
+| Passport (passport-github2) | `authorizationURL`, `tokenURL` as above, `userProfileURL: "https://idp.test/api/v3/user"` |
+| Go (`golang.org/x/oauth2`) | `oauth2.Endpoint{AuthURL: "https://idp.test/login/oauth/authorize", TokenURL: "https://idp.test/login/oauth/access_token"}`, the API at `https://idp.test/api/v3/` |
+
+Not emulated: GitHub Apps (installation tokens, `ghu_` and `ghs_` tokens, app JWTs), the rest of the REST API and GraphQL, token revocation and the OAuth app management API, wildcard and subpath redirect URIs, rate limit headers, the 403 after repeated bad credentials, and the `api.github.com` host (the `/api/v3` base stands for it).
+
+Example: [`examples/emulate-github`](../examples/emulate-github/).

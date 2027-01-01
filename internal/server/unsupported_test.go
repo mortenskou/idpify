@@ -446,6 +446,8 @@ func TestProfileGrantMatrix(t *testing.T) {
 		// AD FS: code, refresh, client credentials, password, device code
 		// and on-behalf-of; no introspection, revocation, registration,
 		// PAR or DPoP.
+		// GitHub: code, refresh and device code; no DPoP.
+		config.ProfileGitHub: {grants: []string{"authorization_code", "refresh_token", deviceGrantType}},
 		config.ProfileADFS: {check: true, grants: []string{"authorization_code", "refresh_token", "client_credentials", "password", deviceGrantType, jwtBearerGrantType},
 			noDiscovery: []string{"introspection_endpoint", "revocation_endpoint", "registration_endpoint",
 				"pushed_authorization_request_endpoint", "require_pushed_authorization_requests"}},

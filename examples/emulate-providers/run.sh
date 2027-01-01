@@ -252,7 +252,21 @@ check_adfs() {
   expect "access token aud" "$(printf '%s' "$at" | jq -r .aud)" "urn:microsoft:userinfo"
 }
 
-[ "$#" -gt 0 ] || set -- entra cognito okta auth0 google firebase keycloak apple b2c adfs
+check_github() {
+  # GitHub is OAuth 2.0 without discovery: the user comes from its REST API.
+  tokens=$(test_token "read:user user:email")
+  at=$(printf '%s' "$tokens" | jq -r .access_token)
+  expect "token prefix" "$(printf '%s' "$at" | cut -c1-4)" gho_
+  user=$(curl -sf -H "Authorization: token $at" "$IDP/api/v3/user")
+  expect "/api/v3/user login" "$(printf '%s' "$user" | jq -r .login)" alice
+  expect "/api/v3/user id is a number" "$(printf '%s' "$user" | jq -r '.id | type')" number
+  err=$(curl -s -d client_id=app -d client_secret=wrong -d code=x -H "Accept: application/json" "$IDP/login/oauth/access_token")
+  expect "wrong secret" "$(printf '%s' "$err" | jq -r .error)" incorrect_client_credentials
+  xml=$(curl -s -d client_id=app -d client_secret=wrong -d code=x -H "Accept: application/xml" "$IDP/login/oauth/access_token")
+  expect "XML answer" "$(printf '%s' "$xml" | cut -c1-7)" "<OAuth>"
+}
+
+[ "$#" -gt 0 ] || set -- entra cognito okta auth0 google firebase keycloak apple b2c adfs github
 for profile in "$@"; do
   echo "$profile:"
   start "$profile"
