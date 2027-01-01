@@ -1560,3 +1560,11 @@ Looking a user up by anything other than its ID or username (an email address, a
 - **GIVEN** a store with 1002 users, two of which share the email `shared@x.test`: `Bob` and `alice`
 - **WHEN** the first user with that email, every such user, and the number of users are asked for
 - **THEN** the answers are `alice`, then `alice` and `Bob`, and 1002; changing the returned user changes nothing stored, the lookup allocates about as much as one copy, and the count allocates nothing
+
+### Requirement: The OpenAPI description is built on first use
+The test API's OpenAPI description MUST be built (parsed, given the issuer as its server and encoded) when `GET /test/openapi.json` is first asked for, once per server, not when the server starts.
+
+#### Scenario: The OpenAPI description is built on first use
+- **GIVEN** a server with a test API key
+- **WHEN** the handler of `GET /test/openapi.json` is set up, and the description is then asked for
+- **THEN** setting up allocates almost nothing, and the answer is 200 with the whole description
