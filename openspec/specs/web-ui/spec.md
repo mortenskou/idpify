@@ -4,6 +4,7 @@
 The web interface: its design system and page rules, the admin pages for users, clients, service providers and sessions with their access control, and the account self-service pages.
 
 ## Requirements
+
 ### Requirement: The design system's stylesheets are served from the binary
 The system SHALL serve the design system's token and component stylesheets at `/static/ds/tokens.css` and `/static/ds/components.css` with the content of the files in `design-system/`, minus any import from another host. No other file of the design system SHALL be served.
 
@@ -495,3 +496,16 @@ A signed-in user SHALL be able to sign out everywhere from the account page, aft
 #### Scenario: The action asks first (account)
 - **WHEN** a signed-in user opens `/account`
 - **THEN** the "Your sessions" card has a secondary "Sign out everywhere" button whose form carries `data-confirm`, `data-confirm-text` and `data-confirm-action`
+
+### Requirement: Deleting a client ends what it holds
+When an administrator deletes a client, the system MUST remove its refresh tokens, opaque access tokens and unredeemed codes for every user and deny its approved device codes and CIBA requests, so none of them works for the client or for a client created later with the same ID.
+
+#### Scenario: A deleted client's tokens end
+- **GIVEN** the Google profile and an opaque access token of `web` for `alice`
+- **WHEN** an administrator deletes `web`
+- **THEN** userinfo refuses the token as `invalid_token`
+
+#### Scenario: A client created again with the same ID
+- **GIVEN** a refresh token and an unredeemed code of `web` for `alice`, and a device code of `cli` she approved
+- **WHEN** an administrator deletes `web` and `cli`, and clients with the same IDs and settings are created again
+- **THEN** the refresh token and the code get 400 `invalid_grant` and the device code is refused

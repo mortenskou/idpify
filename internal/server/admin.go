@@ -881,6 +881,7 @@ func (s *Server) handleAdminClientDelete(w http.ResponseWriter, r *http.Request,
 		s.storeError(w, r, err, "No such client.")
 		return
 	}
+	s.revokeClientGrants(r.PathValue("id"))
 	redirectMsg(w, r, "/admin/clients", "deleted")
 }
 

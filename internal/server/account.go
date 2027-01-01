@@ -129,33 +129,61 @@ func (s *Server) handleAccountConsentDelete(w http.ResponseWriter, r *http.Reque
 }
 
 // revokeAppGrants ends what a client holds for a user: its refresh tokens
-// are deleted, its unredeemed authorization codes too, and its device
-// codes and CIBA requests the user approved but the client has not yet
-// redeemed are denied. Requests still waiting for the user's answer stay:
-// answering them asks for consent again. It holds issuing, so a token
-// request or authorization response in flight finishes before it or sees
-// what it did.
+// and opaque access tokens are deleted, its unredeemed authorization codes
+// too, and its device codes and CIBA requests the user approved but the
+// client has not yet redeemed are denied. Requests still waiting for the
+// user's answer stay: answering them asks for consent again. It holds
+// issuing, so a token request or authorization response in flight
+// finishes before it or sees what it did.
 func (s *Server) revokeAppGrants(userID, clientID string) {
 	s.issuing.Lock()
 	defer s.issuing.Unlock()
-	var toks []string
+	s.endAppLocked(userID, clientID)
+}
+
+// revokeClientGrants ends everything a deleted client holds for every
+// user, as revokeAppGrants does for one user, so a client created again
+// with the same ID gets nothing from the old one's grants.
+func (s *Server) revokeClientGrants(clientID string) {
+	s.issuing.Lock()
+	defer s.issuing.Unlock()
+	s.endAppLocked("", clientID)
+}
+
+// endAppLocked deletes the refresh tokens and opaque access tokens of the
+// client for the user (every user with userID "") and ends the approved
+// requests (endApprovedLocked). The caller holds issuing for writing.
+func (s *Server) endAppLocked(userID, clientID string) {
+	of := func(uid, cid string) bool { return cid == clientID && (userID == "" || uid == userID) }
+	var toks, ats []string
 	s.refresh.each(func(k string, g *refreshGrant) {
-		if g.UserID == userID && g.ClientID == clientID {
+		if of(g.UserID, g.ClientID) {
 			toks = append(toks, k)
+		}
+	})
+	s.opaque.each(func(k string, g *opaqueGrant) {
+		if of(g.UserID, g.ClientID) {
+			ats = append(ats, k)
 		}
 	})
 	for _, k := range toks {
 		s.refresh.del(k)
+	}
+	for _, k := range ats {
+		s.opaque.del(k)
 	}
 	s.endApprovedLocked(userID, clientID)
 }
 
 // endApprovedLocked deletes the user's unredeemed authorization codes and
 // denies the device codes and CIBA requests the user approved that have
-// not been redeemed, for one client or, with clientID "", every client.
-// The caller holds issuing for writing.
+// not been redeemed, for one client or, with clientID "", every client;
+// with userID "", those of every user of the client. The caller holds
+// issuing for writing.
 func (s *Server) endApprovedLocked(userID, clientID string) {
-	of := func(uid, cid string) bool { return uid == userID && (clientID == "" || cid == clientID) }
+	of := func(uid, cid string) bool {
+		return (userID == "" || uid == userID) && (clientID == "" || cid == clientID) && (userID != "" || clientID != "")
+	}
 	var codes, devices, cibas []string
 	s.codes.each(func(k string, g *codeGrant) {
 		if of(g.UserID, g.ClientID) {
