@@ -498,3 +498,11 @@ The CI job that validates the specs MUST install the OpenSpec CLI as the release
 - **GIVEN** the repository's `ci.yml`
 - **WHEN** its `openspec` job's step "Install the OpenSpec CLI" and the whole file are read
 - **THEN** the step downloads from `https://github.com/Fission-AI/OpenSpec/releases/download/v…` and runs `sha256sum -c`, and the file has no `npx`
+
+### Requirement: The required Go version has the standard library's fixes
+The `go` directive in `go.mod` MUST name a patch release (`1.27.5`, not `1.27`) that has the standard library's latest security fixes the code reaches, so a toolchain that is older fetches that release before it builds, and the README MUST state the same version as the one needed to build from source.
+
+#### Scenario: The required Go version has the standard library's fixes
+- **GIVEN** the repository
+- **WHEN** `go.mod` and the README are read
+- **THEN** the `go` directive is a patch version such as `1.27.5`, and the README says "Go 1.27.5 or newer"
