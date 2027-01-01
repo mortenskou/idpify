@@ -35,6 +35,7 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 ### Fixed
 
 - **Security review:** the source code was reviewed for security defects before this release; the entries marked *(security review)* are the fixes it led to.
+- **Caches that were never swept:** the userinfo claims of `claims` requests and unused test sign-in links are now dropped when they expire. Before, a long-running server kept them until a reset.
 - **OpenSpec CLI in CI** *(security review)*: CI installs the OpenSpec CLI as the release's binary, checked against a SHA-256 in the workflow, instead of running the npm package through `npx`, which resolved its dependencies afresh on each run.
 - **Refused sign-outs and SAML** *(security review)*: a sign-out refused for an unregistered `post_logout_redirect_uri` still sends SAML logouts to the session's service providers (SOAP and front-channel) before it shows why the browser was not sent back.
 - **Seeding over signed-up accounts** *(security review)*: a start whose `admin` block, or a user in `seed_mode: "overwrite"`, names an account made through Firebase sign-up stops with an error. Before, the seed's rights went to that account, which kept its passkeys and sessions.

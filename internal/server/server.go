@@ -443,7 +443,8 @@ func (s *Server) janitor() {
 	}
 }
 
-// sweep drops expired entries from every in-memory cache.
+// sweep drops expired entries from every in-memory cache
+// (TestSweepEveryCache checks that none is left out).
 func (s *Server) sweep() {
 	s.sessions.sweep()
 	s.flows.sweep()
@@ -462,6 +463,8 @@ func (s *Server) sweep() {
 	s.dpopNonces.sweep()
 	s.opaque.sweep()
 	s.toolkitMFA.sweep()
+	s.signInLinks.sweep()
+	s.userinfoClaims.sweep()
 }
 
 func (s *Server) routes() (http.Handler, error) {

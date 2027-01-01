@@ -628,3 +628,11 @@ A user changing their password on the account page MUST end every other session 
 - **GIVEN** persisted sessions of `alice` and `bob` and `seed_mode` `overwrite`
 - **WHEN** the server starts with a new password for `alice` in the configuration
 - **THEN** `alice` has no session and `bob` keeps his
+
+### Requirement: Every cache is swept
+The periodic sweep MUST drop the expired entries of every in-memory cache of the server, so no cache grows with entries that can no longer be used.
+
+#### Scenario: Every cache is swept
+- **GIVEN** an entry in the userinfo claims cache and an unused test sign-in link, each with a lifetime of one minute
+- **WHEN** the clock moves two minutes and the sweep runs
+- **THEN** both caches are empty, and every cache field of the server is named in the sweep
