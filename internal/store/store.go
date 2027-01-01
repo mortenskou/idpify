@@ -67,6 +67,9 @@ type User struct {
 	AppleApps map[string]AppleApp `json:"apple_apps,omitempty"`
 	// Managed users come from the config file's admin block.
 	Managed bool `json:"managed,omitempty"`
+	// SignedUp users made their own account (the Firebase toolkit's
+	// accounts:signUp); seeding refuses to take such an account over.
+	SignedUp bool `json:"signed_up,omitempty"`
 	// SessionsRevokedAt is when all of the user's sessions were last
 	// revoked: an access token issued at or before it cannot be exchanged.
 	SessionsRevokedAt time.Time `json:"sessions_revoked_at,omitzero"`
