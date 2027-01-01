@@ -334,3 +334,21 @@ jobs:
 		t.Fatalf("ci.yml: %q", p)
 	}
 }
+
+// Spec: release / OpenSpec CLI checked by its hash
+func TestOpenSpecPinned(t *testing.T) {
+	t.Parallel()
+	s := ciStep(t, "openspec", "Install the OpenSpec CLI")
+	for _, want := range []string{"https://github.com/Fission-AI/OpenSpec/releases/download/v", "sha256sum -c"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("install step lacks %q:\n%s", want, s)
+		}
+	}
+	b, err := os.ReadFile(".github/workflows/ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "npx ") {
+		t.Error("ci.yml runs a package through npx, which resolves its dependencies afresh on each run")
+	}
+}

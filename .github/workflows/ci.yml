@@ -63,13 +63,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
+      # The release's standalone binary, checked against the SHA-256 that
+      # its SHA256SUMS gives; a new version changes both lines by hand.
+      - name: Install the OpenSpec CLI
+        env:
+          OPENSPEC_VERSION: "2.3.0"
+          OPENSPEC_SHA256: 2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/openspec.tar.gz" "https://github.com/Fission-AI/OpenSpec/releases/download/v$OPENSPEC_VERSION/openspec-linux-x64.tar.gz"
+          echo "$OPENSPEC_SHA256  $RUNNER_TEMP/openspec.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/openspec.tar.gz" -C "$RUNNER_TEMP" openspec
       - name: Validate specs and open changes
         env:
           DO_NOT_TRACK: "1"
-        run: npx --yes @fission-ai/openspec@2.3.0 validate --all --strict
+        run: $RUNNER_TEMP/openspec validate --all --strict
 
   examples:
     runs-on: ubuntu-latest
