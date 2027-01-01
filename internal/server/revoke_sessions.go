@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -57,7 +58,7 @@ func (r revokeResult) unconfirmed() bool {
 // kept so a refresh can say why), drops their opaque access tokens, then
 // ends every session of the user and notifies each one's clients and SOAP
 // providers (endSessionNotify), all sessions in parallel. Only what this call changed is counted.
-func (s *Server) revokeAllSessions(userID string) revokeResult {
+func (s *Server) revokeAllSessions(ctx context.Context, userID string) revokeResult {
 	res := revokeResult{Backchannel: recipients{[]string{}, []string{}}, SOAP: recipients{[]string{}, []string{}}}
 	var rts, ats, ids []string
 	s.issuing.Lock()
@@ -99,7 +100,7 @@ func (s *Server) revokeAllSessions(userID string) revokeResult {
 		if sess, ok := s.sessions.take(k); ok {
 			res.Sessions++
 			wg.Go(func() {
-				bc, soap := s.endSessionNotify(sess)
+				bc, soap := s.endSessionNotify(ctx, sess)
 				mu.Lock()
 				defer mu.Unlock()
 				res.Backchannel.add(bc.Confirmed, bc.Unconfirmed)
@@ -123,7 +124,7 @@ func (s *Server) handleTestUserRevokeSessions(w http.ResponseWriter, r *http.Req
 		userStoreError(w, store.ErrNotFound)
 		return
 	}
-	res := s.revokeAllSessions(u.ID)
+	res := s.revokeAllSessions(r.Context(), u.ID)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": u.ID, "username": u.Username,
 		"sessions": res.Sessions, "refresh_tokens": res.RefreshTokens, "access_tokens": res.AccessTokens,
@@ -140,7 +141,7 @@ func (s *Server) handleAdminUserRevokeSessions(w http.ResponseWriter, r *http.Re
 		s.storeError(w, r, err, "No such user.")
 		return
 	}
-	res := s.revokeAllSessions(id)
+	res := s.revokeAllSessions(r.Context(), id)
 	if id == admin.ID {
 		s.signedOutEverywhere(w)
 		return
@@ -216,6 +217,6 @@ func (s *Server) handleAccountSignOutEverywhere(w http.ResponseWriter, r *http.R
 	if s.factorStepUp(w, r, sess, u, "/account") {
 		return
 	}
-	s.revokeAllSessions(u.ID)
+	s.revokeAllSessions(r.Context(), u.ID)
 	s.signedOutEverywhere(w)
 }

@@ -627,7 +627,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", basePolicy)
 		h.Set("X-Frame-Options", "DENY")
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-		rl := &reqLog{ID: newRequestID(r)}
+		rl := &reqLog{ID: newRequestID(r), Trace: parseTraceContext(r.Header)}
 		h.Set(requestIDHeader, rl.ID)
 		r = r.WithContext(context.WithValue(r.Context(), reqLogKey{}, rl))
 		sw := &statusWriter{ResponseWriter: w, status: 200, log: rl}

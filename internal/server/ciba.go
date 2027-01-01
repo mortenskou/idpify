@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -106,7 +107,7 @@ func (s *Server) handleBCAuthorize(w http.ResponseWriter, r *http.Request) {
 	// A signed request's claims are the request's parameters (CIBA
 	// section 7.1.1); a client with a signing algorithm must sign.
 	if tok := f.Get("request"); tok != "" {
-		params, msg := s.cibaRequestParams(client, tok)
+		params, msg := s.cibaRequestParams(r.Context(), client, tok)
 		if msg != "" {
 			tokenError(w, oauthError{400, "invalid_request", msg})
 			return
@@ -248,7 +249,7 @@ func idTokenFor(claims map[string]any, clientID string) bool {
 // cibaTokenGrant answers a CIBA client's poll at the token endpoint, with
 // the device flow's polling rules (poll.go).
 // base carries the request's DPoP thumbprint and provider flag.
-func (s *Server) cibaTokenGrant(w http.ResponseWriter, client *store.Client, authReqID string, base tokenOpts) {
+func (s *Server) cibaTokenGrant(ctx context.Context, w http.ResponseWriter, client *store.Client, authReqID string, base tokenOpts) {
 	var (
 		result string
 		req    cibaRequest
@@ -280,7 +281,7 @@ func (s *Server) cibaTokenGrant(w http.ResponseWriter, client *store.Client, aut
 			return
 		}
 		// No nonce: CIBA ID tokens in poll and ping mode have none.
-		s.issueTokens(w, client, u, req.Scope, "", req.SID, req.AuthTime, req.AMR, tokenOpts{refresh: true, jkt: base.jkt, x5t: base.x5t, provider: base.provider})
+		s.issueTokens(ctx, w, client, u, req.Scope, "", req.SID, req.AuthTime, req.AMR, tokenOpts{refresh: true, jkt: base.jkt, x5t: base.x5t, provider: base.provider})
 	default:
 		tokenError(w, oauthError{400, "invalid_grant", "auth_req_id is invalid, already used or belongs to another client"})
 	}
@@ -472,7 +473,7 @@ func (s *Server) handleCIBAAnswer(w http.ResponseWriter, r *http.Request, sess *
 		return
 	}
 	s.addApp(sess, "oidc:"+c.ID)
-	s.notifyCIBA(authReqID, &answered)
+	s.notifyCIBA(r.Context(), authReqID, &answered)
 	s.renderCIBAResult(w, &answered, sess, u, true)
 }
 
@@ -483,7 +484,7 @@ func (s *Server) denyCIBA(w http.ResponseWriter, r *http.Request, authReqID stri
 		s.renderError(w, r, http.StatusNotFound, "Not found", cibaGone)
 		return
 	}
-	s.notifyCIBA(authReqID, &answered)
+	s.notifyCIBA(r.Context(), authReqID, &answered)
 	s.renderCIBAResult(w, &answered, sess, u, false)
 }
 
@@ -532,13 +533,13 @@ func (s *Server) cancelCIBA(w http.ResponseWriter, r *http.Request, p *Pending) 
 // back-channel client (timeout, no redirects). It runs before the answer's
 // page or 204, once; a failure is logged and changes nothing. Poll clients
 // are not notified. The ping faults change only this request.
-func (s *Server) notifyCIBA(authReqID string, req *cibaRequest) {
+func (s *Server) notifyCIBA(ctx context.Context, authReqID string, req *cibaRequest) {
 	c, err := s.store.Client(req.ClientID)
 	if err != nil || c.BackchannelTokenDeliveryMode != config.CIBAPing || c.BackchannelClientNotificationEndpoint == "" {
 		return
 	}
 	if c.Fault == faultCIBAPingMissing {
-		s.log.Info("CIBA ping left out (fault ciba_ping_missing)", "client", c.ID)
+		s.log.InfoContext(ctx, "CIBA ping left out (fault ciba_ping_missing)", "client", c.ID)
 		return
 	}
 	token := req.NotificationToken
@@ -547,22 +548,22 @@ func (s *Server) notifyCIBA(authReqID string, req *cibaRequest) {
 	}
 	body, _ := json.Marshal(map[string]string{"auth_req_id": authReqID})
 	uri := c.BackchannelClientNotificationEndpoint
-	hr, err := http.NewRequest(http.MethodPost, uri, bytes.NewReader(body))
+	hr, err := outboundRequest(ctx, http.MethodPost, uri, bytes.NewReader(body))
 	if err != nil {
-		s.log.Warn("CIBA ping not delivered", "client", c.ID, "uri", uri, "err", err)
+		s.log.WarnContext(ctx, "CIBA ping not delivered", "client", c.ID, "uri", uri, "err", err)
 		return
 	}
 	hr.Header.Set("Content-Type", "application/json")
 	hr.Header.Set("Authorization", "Bearer "+token)
 	res, err := s.outboundClient().Do(hr)
 	if err != nil {
-		s.log.Warn("CIBA ping not delivered", "client", c.ID, "uri", uri, "err", err)
+		s.log.WarnContext(ctx, "CIBA ping not delivered", "client", c.ID, "uri", uri, "err", err)
 		return
 	}
 	io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
 	res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		s.log.Warn("CIBA ping not confirmed", "client", c.ID, "uri", uri, "status", res.StatusCode)
+		s.log.WarnContext(ctx, "CIBA ping not confirmed", "client", c.ID, "uri", uri, "status", res.StatusCode)
 	}
 }
 
@@ -647,7 +648,7 @@ func (s *Server) handleTestCIBAAnswer(allow bool) http.HandlerFunc {
 			tokenError(w, notFound)
 			return
 		}
-		s.notifyCIBA(body.AuthReqID, &answered)
+		s.notifyCIBA(r.Context(), body.AuthReqID, &answered)
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -657,13 +658,13 @@ func (s *Server) handleTestCIBAAnswer(allow bool) http.HandlerFunc {
 // 7.1.1) like a request object, with the algorithm the client registered
 // and every claim the section requires, and returns its parameters, or a
 // description of why it is refused.
-func (s *Server) cibaRequestParams(c *store.Client, tok string) (url.Values, string) {
+func (s *Server) cibaRequestParams(ctx context.Context, c *store.Client, tok string) (url.Values, string) {
 	if a := c.BackchannelAuthRequestSigningAlg; a != "" {
 		if alg := jwtAlg(tok); alg != a {
 			return nil, fmt.Sprintf("request: it is signed with %q, but this client signs with %s (backchannel_authentication_request_signing_alg)", alg, a)
 		}
 	}
-	q, msg := s.requestObjectParams(c, tok)
+	q, msg := s.requestObjectParams(ctx, c, tok)
 	if msg != "" {
 		return nil, strings.Replace(msg, "request object", "request", 1)
 	}

@@ -170,5 +170,5 @@ func (s *Server) handleTestToken(w http.ResponseWriter, r *http.Request) {
 		tokenError(w, oauthError{400, "invalid_grant", "this account is disabled"})
 		return
 	}
-	s.issueTokens(w, client, u, req.Scope, req.Nonce, "", s.now(), withMFA(req.AMR), tokenOpts{refresh: true, jkt: req.DPoPJKT, x5t: req.X5T, audience: req.Audience})
+	s.issueTokens(r.Context(), w, client, u, req.Scope, req.Nonce, "", s.now(), withMFA(req.AMR), tokenOpts{refresh: true, jkt: req.DPoPJKT, x5t: req.X5T, audience: req.Audience})
 }

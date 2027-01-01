@@ -176,7 +176,7 @@ func (s *Server) deviceTokenGrant(w http.ResponseWriter, r *http.Request, client
 			tokenError(w, oauthError{400, "invalid_grant", "user no longer exists or is disabled"})
 			return
 		}
-		s.issueTokens(w, client, u, grant.Scope, "", grant.SID, grant.AuthTime, grant.AMR, tokenOpts{refresh: true, jkt: base.jkt, x5t: base.x5t, provider: base.provider, grant: deviceGrantType, audience: grant.Audience})
+		s.issueTokens(r.Context(), w, client, u, grant.Scope, "", grant.SID, grant.AuthTime, grant.AMR, tokenOpts{refresh: true, jkt: base.jkt, x5t: base.x5t, provider: base.provider, grant: deviceGrantType, audience: grant.Audience})
 	default:
 		tokenError(w, oauthError{400, "invalid_grant", "device code is invalid"})
 	}

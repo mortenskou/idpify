@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -107,9 +108,9 @@ func (s *Server) cycleOf(t *store.ProvisioningTarget) cycleState {
 // target's interval again from its start. For a target with a cycle
 // interval the sync is judged: a failing one starts a quarantine (or keeps
 // the one running), any other that sent something ends it.
-func (s *Server) fullSync(t *store.ProvisioningTarget, trigger string, restart bool) scimOutcome {
+func (s *Server) fullSync(ctx context.Context, t *store.ProvisioningTarget, trigger string, restart bool) scimOutcome {
 	start := s.now()
-	out := s.runTarget(t, trigger, func(r *scimRun) { r.fullSync(restart) })
+	out := s.runTarget(ctx, t, trigger, func(r *scimRun) { r.fullSync(restart) })
 	s.cycles.mu.Lock()
 	defer s.cycles.mu.Unlock()
 	st := s.cycles.m[t.ID]
@@ -123,12 +124,12 @@ func (s *Server) fullSync(t *store.ProvisioningTarget, trigger string, restart b
 	switch reason := failing(out); {
 	case reason == "":
 		if st.quar != nil {
-			s.log.Info("SCIM provisioning: the target left quarantine", "target", t.ID)
+			s.log.InfoContext(ctx, "SCIM provisioning: the target left quarantine", "target", t.ID)
 		}
 		st.quar = nil
 	case st.quar == nil:
 		st.quar = &quarantine{Since: start, Reason: reason}
-		s.log.Warn("SCIM provisioning: the target is in quarantine", "target", t.ID, "reason", reason)
+		s.log.WarnContext(ctx, "SCIM provisioning: the target is in quarantine", "target", t.ID, "reason", reason)
 	default:
 		st.quar.Reason = reason
 	}
@@ -179,7 +180,7 @@ func (s *Server) cycleTick() {
 		switch q := st.quar; {
 		case q == nil:
 			if !now.Before(st.base.Add(every)) {
-				s.fullSync(t, trigCycle, false)
+				s.fullSync(context.Background(), t, trigCycle, false)
 			}
 		case !now.Before(q.Since.Add(quarantineLimit)):
 			s.switchOffQuarantined(t.ID)
@@ -195,7 +196,7 @@ func (s *Server) cycleTick() {
 				cur.quar.Retries = n
 			}
 			s.cycles.mu.Unlock()
-			s.fullSync(t, trigRetry, false)
+			s.fullSync(context.Background(), t, trigRetry, false)
 		}
 	}
 }

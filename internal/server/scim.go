@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -166,6 +167,9 @@ type scimOutcome struct {
 
 // scimRun is one trigger's work for one target, under the target's lock.
 type scimRun struct {
+	// ctx is the context of the request that started the run (for its
+	// log lines and trace), context.Background() for background runs.
+	ctx     context.Context
 	s       *Server
 	t       *store.ProvisioningTarget
 	trigger string
@@ -183,18 +187,18 @@ func (s *Server) targetLock(id string) *sync.Mutex {
 }
 
 // runTarget runs fn for a target under its lock, with its records loaded.
-func (s *Server) runTarget(t *store.ProvisioningTarget, trigger string, fn func(r *scimRun)) scimOutcome {
+func (s *Server) runTarget(ctx context.Context, t *store.ProvisioningTarget, trigger string, fn func(r *scimRun)) scimOutcome {
 	mu := s.targetLock(t.ID)
 	mu.Lock()
 	defer mu.Unlock()
-	r := &scimRun{s: s, t: t, trigger: trigger, rec: s.store.Provisioned(t.ID), out: scimOutcome{Target: t.ID}}
+	r := &scimRun{ctx: ctx, s: s, t: t, trigger: trigger, rec: s.store.Provisioned(t.ID), out: scimOutcome{Target: t.ID}}
 	fn(r)
 	return r.out
 }
 
 // provisionUser tells every enabled target about a change of one user
 // (created, changed or deleted), target by target in ID order.
-func (s *Server) provisionUser(trigger, userID string) []scimOutcome {
+func (s *Server) provisionUser(ctx context.Context, trigger, userID string) []scimOutcome {
 	var out []scimOutcome
 	for _, t := range s.store.Targets() {
 		if t.Disabled {
@@ -205,7 +209,7 @@ func (s *Server) provisionUser(trigger, userID string) []scimOutcome {
 			out = append(out, scimOutcome{Target: t.ID, Held: true})
 			continue
 		}
-		out = append(out, s.runTarget(t, trigger, func(r *scimRun) { r.reconcileUserAndGroups(userID) }))
+		out = append(out, s.runTarget(ctx, t, trigger, func(r *scimRun) { r.reconcileUserAndGroups(userID) }))
 	}
 	return out
 }
@@ -245,7 +249,7 @@ func (s *Server) enabledTarget(id string) (*store.ProvisioningTarget, error) {
 }
 
 // provisionOnDemand reconciles one user and that user's groups.
-func (s *Server) provisionOnDemand(target, username string) (scimOutcome, error) {
+func (s *Server) provisionOnDemand(ctx context.Context, target, username string) (scimOutcome, error) {
 	t, err := s.enabledTarget(target)
 	if err != nil {
 		return scimOutcome{}, err
@@ -254,12 +258,12 @@ func (s *Server) provisionOnDemand(target, username string) (scimOutcome, error)
 	if err != nil {
 		return scimOutcome{}, errNoUser
 	}
-	return s.runTarget(t, trigOnDemand, func(r *scimRun) { r.reconcileUserAndGroups(u.ID) }), nil
+	return s.runTarget(ctx, t, trigOnDemand, func(r *scimRun) { r.reconcileUserAndGroups(u.ID) }), nil
 }
 
 // deprovisionOnDemand deprovisions one user at the app as the target's
 // deprovision setting says, leaving the user as it is in IdPify.
-func (s *Server) deprovisionOnDemand(target, username string) (scimOutcome, error) {
+func (s *Server) deprovisionOnDemand(ctx context.Context, target, username string) (scimOutcome, error) {
 	t, err := s.enabledTarget(target)
 	if err != nil {
 		return scimOutcome{}, err
@@ -268,7 +272,7 @@ func (s *Server) deprovisionOnDemand(target, username string) (scimOutcome, erro
 	if err != nil {
 		return scimOutcome{}, errNoUser
 	}
-	return s.runTarget(t, trigOnDemand, func(r *scimRun) {
+	return s.runTarget(ctx, t, trigOnDemand, func(r *scimRun) {
 		if rec := r.rec.Users[u.ID]; rec != nil {
 			r.deprovisionUser(u.ID, rec, false)
 		}
@@ -282,7 +286,7 @@ func (s *Server) deprovisionOnDemand(target, username string) (scimOutcome, erro
 // syncTarget is "Provision now" (a full sync) or, with restart, "Restart
 // provisioning", which forgets the records first, so every user is looked
 // up again.
-func (s *Server) syncTarget(target string, restart bool) (scimOutcome, error) {
+func (s *Server) syncTarget(ctx context.Context, target string, restart bool) (scimOutcome, error) {
 	t, err := s.enabledTarget(target)
 	if err != nil {
 		return scimOutcome{}, err
@@ -294,7 +298,7 @@ func (s *Server) syncTarget(target string, restart bool) (scimOutcome, error) {
 		trigger = trigRestart
 		s.endQuarantine(t.ID)
 	}
-	return s.fullSync(t, trigger, restart), nil
+	return s.fullSync(ctx, t, trigger, restart), nil
 }
 
 // fullSync reconciles every user and group of the target: the users by
@@ -303,7 +307,7 @@ func (s *Server) syncTarget(target string, restart bool) (scimOutcome, error) {
 func (r *scimRun) fullSync(restart bool) {
 	if restart {
 		if err := r.s.store.ForgetProvisioned(r.t.ID); err != nil {
-			r.s.log.Error("SCIM provisioning: forgetting the records failed", "target", r.t.ID, "err", err)
+			r.s.log.ErrorContext(r.ctx, "SCIM provisioning: forgetting the records failed", "target", r.t.ID, "err", err)
 			r.out.Failed++
 			return
 		}
@@ -364,13 +368,13 @@ func (r *scimRun) send(method, path string, q url.Values, body any, accept func(
 		e.Error = msg
 		r.out.Failed++
 		r.s.scimLog.add(r.t.ID, e)
-		r.s.log.Warn("SCIM provisioning request failed", "target", r.t.ID, "method", method, "path", path, "status", e.Status, "err", msg)
+		r.s.log.WarnContext(r.ctx, "SCIM provisioning request failed", "target", r.t.ID, "method", method, "path", path, "status", e.Status, "err", msg)
 		return e.Status, nil, false
 	}
 	if r.dead {
 		return fail("not sent: the app did not answer an earlier request of this run")
 	}
-	req, err := http.NewRequest(method, r.t.BaseURL+e.Path, bytes.NewReader(payload))
+	req, err := outboundRequest(r.ctx, method, r.t.BaseURL+e.Path, bytes.NewReader(payload))
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -389,7 +393,7 @@ func (r *scimRun) send(method, path string, q url.Values, body any, accept func(
 	}
 	client := &http.Client{
 		Timeout:       time.Duration(r.s.scimTimeout.Load()),
-		Transport:     r.s.bclTransport,
+		Transport:     traceTransport{r.s.bclTransport},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	res, err := client.Do(req)
@@ -629,7 +633,7 @@ func (r *scimRun) setUserRecord(userID string, rec *store.ProvisionedUser) {
 		r.rec.Users[userID] = rec
 	}
 	if err := r.s.store.SetProvisionedUser(r.t.ID, userID, rec); err != nil {
-		r.s.log.Error("SCIM provisioning: recording the app-side ID failed", "target", r.t.ID, "user", userID, "err", err)
+		r.s.log.ErrorContext(r.ctx, "SCIM provisioning: recording the app-side ID failed", "target", r.t.ID, "user", userID, "err", err)
 	}
 }
 
@@ -906,7 +910,7 @@ func (r *scimRun) setGroupRecord(name string, rec *store.ProvisionedGroup) {
 		r.rec.Groups[name] = rec
 	}
 	if err := r.s.store.SetProvisionedGroup(r.t.ID, name, rec); err != nil {
-		r.s.log.Error("SCIM provisioning: recording the group failed", "target", r.t.ID, "group", name, "err", err)
+		r.s.log.ErrorContext(r.ctx, "SCIM provisioning: recording the group failed", "target", r.t.ID, "group", name, "err", err)
 	}
 }
 

@@ -2,7 +2,7 @@
 
 Common errors and surprises, and what to do about them.
 
-- **An app fails and you don't know why**: run IdPify with `-log-level debug` (or `IDPIFY_LOG_LEVEL=debug`). Every refused request then gets a `refused` line naming the error and the check that failed; the answer's `X-Request-Id` (also on the error page) finds the request's lines. See [Logging](configuration.md#logging).
+- **An app fails and you don't know why**: run IdPify with `-log-level debug` (or `IDPIFY_LOG_LEVEL=debug`). Every refused request then gets a `refused` line naming the error and the check that failed; the answer's `X-Request-Id` (also on the error page) finds the request's lines, and when your app sends a W3C `traceparent`, its trace ID is in them as `trace_id`. See [Logging](configuration.md#logging).
 - **`admin.username and admin.password are required`**: the `admin` block is missing or incomplete.
 - **`unknown field "…"`**: a key in `config.json` is misspelled or doesn't exist. Check it against [Configuration](configuration.md).
 - **`no configuration: config.json not found`**: there is no `config.json` in the working directory. Copy `config.example.json` (in every release archive) to `config.json`, pass `-config` with the file's path, or set [`IDPIFY_CONFIG`](configuration.md#configuration-in-an-environment-variable).

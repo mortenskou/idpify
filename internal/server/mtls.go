@@ -103,7 +103,7 @@ func (s *Server) authenticateCertificate(r *http.Request, c *store.Client, secre
 		// x5c certificate of one of the client's keys. No chain and no
 		// validity period are checked (RFC 8705 section 2.2).
 		found := false
-		_, ferr := s.clientKeys(c, func(ks jose.ClientKeys) bool {
+		_, ferr := s.clientKeys(r.Context(), c, func(ks jose.ClientKeys) bool {
 			found = ks.HasCertificate(cert.Raw)
 			return found
 		})

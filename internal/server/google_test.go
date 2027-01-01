@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto"
 	"crypto/x509"
 	"encoding/json"
@@ -440,7 +441,7 @@ func TestGoogleOpaqueAccessToken(t *testing.T) {
 	// are built as that grant builds them.
 	web, _ := e.srv.store.Client("web")
 	rec := httptest.NewRecorder()
-	e.srv.issueTokens(rec, web, nil, "", "", "", time.Time{}, nil, tokenOpts{grant: "client_credentials"})
+	e.srv.issueTokens(context.Background(), rec, web, nil, "", "", "", time.Time{}, nil, tokenOpts{grant: "client_credentials"})
 	cc := map[string]any{}
 	json.Unmarshal(rec.Body.Bytes(), &cc)
 	if app, _ := cc["access_token"].(string); rec.Code != 200 || app == "" || strings.Contains(app, ".") {

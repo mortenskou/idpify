@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -352,7 +353,7 @@ type authzError struct {
 // a browser: it validates them, then stores the request and signs the user
 // in, or reports the error.
 func (s *Server) authorizeWith(w http.ResponseWriter, r *http.Request, q url.Values) {
-	p, _, aerr := s.validateAuthorization(q, authzSource{provider: s.onProviderSurface(r), loopback: s.loopbackFor(r)})
+	p, _, aerr := s.validateAuthorization(r.Context(), q, authzSource{provider: s.onProviderSurface(r), loopback: s.loopbackFor(r)})
 	if p != nil {
 		noteClient(r, p.ClientID)
 	}
@@ -372,7 +373,7 @@ func (s *Server) authorizeWith(w http.ResponseWriter, r *http.Request, q url.Val
 // parameters q and returns it as a Pending, not yet stored, with the
 // parameters it was built from: q, or those of its request object. On an
 // error that goes to the client, the Pending returned says where and how.
-func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending, url.Values, *authzError) {
+func (s *Server) validateAuthorization(ctx context.Context, q url.Values, src authzSource) (*Pending, url.Values, *authzError) {
 	client, err := s.store.Client(q.Get("client_id"))
 	if err != nil {
 		return nil, nil, &authzError{page: true, title: "Unknown client",
@@ -384,7 +385,7 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	if !src.pushed && !src.object && strings.HasPrefix(q.Get("request_uri"), requestURIPrefix) {
 		mine := func(pr *pushedRequest) bool { return pr.ClientID == client.ID }
 		if pr, ok := s.pushed.takeIf(q.Get("request_uri"), mine); ok {
-			return s.validateAuthorization(pr.Params, authzSource{pushed: true, object: pr.SignedObject, provider: src.provider, loopback: src.loopback})
+			return s.validateAuthorization(ctx, pr.Params, authzSource{pushed: true, object: pr.SignedObject, provider: src.provider, loopback: src.loopback})
 		}
 	}
 	redirectURI, provided := q.Get("redirect_uri"), q.Get("redirect_uri") != ""
@@ -394,13 +395,13 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 	if !src.object && !provided && len(client.RedirectURIs) != 1 {
 		tok, ok := q.Get("request"), q.Has("request") && !q.Has("request_uri")
 		if s.registeredRequestURI(client, q, src) {
-			tok, ok = s.fetchRequestObject(client, q.Get("request_uri"))
+			tok, ok = s.fetchRequestObject(ctx, client, q.Get("request_uri"))
 		}
 		if ok {
-			if values, desc := s.requestObjectParams(client, tok); desc == "" {
+			if values, desc := s.requestObjectParams(ctx, client, tok); desc == "" {
 				inner := src
 				inner.object = true
-				return s.validateAuthorization(values, inner)
+				return s.validateAuthorization(ctx, values, inner)
 			}
 		}
 	}
@@ -477,17 +478,17 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 		return fail("invalid_request", "unsupported response_mode")
 	}
 	if s.registeredRequestURI(client, q, src) {
-		tok, ok := s.fetchRequestObject(client, q.Get("request_uri"))
+		tok, ok := s.fetchRequestObject(ctx, client, q.Get("request_uri"))
 		if !ok {
 			return fail("invalid_request_uri", errRequestURIFetch)
 		}
-		values, desc := s.requestObjectParams(client, tok)
+		values, desc := s.requestObjectParams(ctx, client, tok)
 		if desc != "" {
 			return fail("invalid_request_object", desc)
 		}
 		inner := src
 		inner.object = true
-		return s.validateAuthorization(values, inner)
+		return s.validateAuthorization(ctx, values, inner)
 	}
 	if !src.object && !src.pushed && q.Has("request_uri") {
 		other := " or one registered for the client in request_uris (other request_uri values are never fetched)"
@@ -508,13 +509,13 @@ func (s *Server) validateAuthorization(q url.Values, src authzSource) (*Pending,
 		return fail("invalid_request", "this client must send its authorization request as a signed request object in request")
 	}
 	if !src.object && q.Has("request") {
-		values, desc := s.requestObjectParams(client, q.Get("request"))
+		values, desc := s.requestObjectParams(ctx, client, q.Get("request"))
 		if desc != "" {
 			return fail("invalid_request_object", desc)
 		}
 		inner := src
 		inner.object = true
-		return s.validateAuthorization(values, inner)
+		return s.validateAuthorization(ctx, values, inner)
 	}
 	if !rtOK {
 		return fail("unsupported_response_type",
@@ -691,7 +692,7 @@ func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Reque
 			s.oidcErrorRedirect(w, r, p, "server_error", "the client or the user no longer exists")
 			return
 		}
-		resp, oerr := s.buildTokens(c, u, p.Scope, p.Nonce, sess.Handle, sess.AuthTime, sess.AMR, tokenOpts{code: code, noAccessToken: !rt.token, lineage: lin, audience: p.Audience, org: p.Org, front: true, provider: p.Provider})
+		resp, oerr := s.buildTokens(r.Context(), c, u, p.Scope, p.Nonce, sess.Handle, sess.AuthTime, sess.AMR, tokenOpts{code: code, noAccessToken: !rt.token, lineage: lin, audience: p.Audience, org: p.Org, front: true, provider: p.Provider})
 		if oerr != nil {
 			s.oidcErrorRedirect(w, r, p, oerr.code, oerr.desc)
 			return
@@ -952,7 +953,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		if s.prof.spaRefresh != 0 && r.Header.Get("Origin") != "" {
 			spaExp = s.now().Add(min(s.prof.spaRefresh, s.cfg.Tokens.RefreshTokenTTL.Duration))
 		}
-		s.issueTokens(w, client, u, g.Scope, g.Nonce, g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: true, jkt: jkt, x5t: x5t, provider: prov, lineage: g.Lineage,
+		s.issueTokens(r.Context(), w, client, u, g.Scope, g.Nonce, g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: true, jkt: jkt, x5t: x5t, provider: prov, lineage: g.Lineage,
 			grant: "authorization_code", audience: g.Audience, org: g.Org, offline: g.Offline, spaExpires: spaExp})
 	case "refresh_token":
 		// A profile that keeps or reuses refresh tokens, and a FAPI client
@@ -1052,14 +1053,14 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		s.issueTokens(w, client, u, scope, "", g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: !s.keepsRefresh(client), jkt: jkt, x5t: x5t, provider: prov, lineage: g.Lineage,
+		s.issueTokens(r.Context(), w, client, u, scope, "", g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: !s.keepsRefresh(client), jkt: jkt, x5t: x5t, provider: prov, lineage: g.Lineage,
 			grant: "refresh_token", audience: g.Audience, org: g.Org, grantID: g.Grant, exchange: g.Exchange, keepScope: keep, spaExpires: g.SPAExpires})
 	case "client_credentials":
 		if client.Public {
 			tokenError(w, oauthError{400, "unauthorized_client", "public clients cannot use client_credentials"})
 			return
 		}
-		s.issueTokens(w, client, nil, f.Get("scope"), "", "", time.Time{}, nil, tokenOpts{jkt: jkt, x5t: x5t, grant: "client_credentials", audience: f.Get("audience")})
+		s.issueTokens(r.Context(), w, client, nil, f.Get("scope"), "", "", time.Time{}, nil, tokenOpts{jkt: jkt, x5t: x5t, grant: "client_credentials", audience: f.Get("audience")})
 	case "password":
 		if !s.cfg.TestMode.PasswordGrant {
 			tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
@@ -1077,9 +1078,9 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
 			return
 		}
-		s.cibaTokenGrant(w, client, f.Get("auth_req_id"), tokenOpts{jkt: jkt, x5t: x5t, provider: prov})
+		s.cibaTokenGrant(r.Context(), w, client, f.Get("auth_req_id"), tokenOpts{jkt: jkt, x5t: x5t, provider: prov})
 	case tokenExchangeGrantType, jwtBearerGrantType:
-		s.exchangeGrant(w, client, f, jkt, x5t, prov)
+		s.exchangeGrant(r.Context(), w, client, f, jkt, x5t, prov)
 	default:
 		tokenError(w, oauthError{400, "unsupported_grant_type", "supported: " + strings.Join(s.grantTypes(), ", ")})
 	}
@@ -1139,7 +1140,7 @@ func (s *Server) passwordGrant(w http.ResponseWriter, r *http.Request, client *s
 	}
 	now := s.now()
 	_, _ = s.store.UpdateUser(u.ID, func(x *store.User) error { x.LastLogin = now.UTC(); return nil })
-	s.issueTokens(w, client, u, f.Get("scope"), "", "", now, amr, tokenOpts{refresh: true, jkt: jkt, x5t: x5t, provider: s.onProviderSurface(r), grant: "password", audience: f.Get("audience")})
+	s.issueTokens(r.Context(), w, client, u, f.Get("scope"), "", "", now, amr, tokenOpts{refresh: true, jkt: jkt, x5t: x5t, provider: s.onProviderSurface(r), grant: "password", audience: f.Get("audience")})
 }
 
 func verifyPKCE(challenge, method, verifier string) bool {
@@ -1154,8 +1155,8 @@ func verifyPKCE(challenge, method, verifier string) bool {
 	return subtle.ConstantTimeCompare([]byte(want), []byte(challenge)) == 1
 }
 
-func (s *Server) issueTokens(w http.ResponseWriter, c *store.Client, u *store.User, scope, nonce, sid string, authTime time.Time, amr []string, o tokenOpts) {
-	resp, oerr := s.buildTokens(c, u, scope, nonce, sid, authTime, amr, o)
+func (s *Server) issueTokens(ctx context.Context, w http.ResponseWriter, c *store.Client, u *store.User, scope, nonce, sid string, authTime time.Time, amr []string, o tokenOpts) {
+	resp, oerr := s.buildTokens(ctx, c, u, scope, nonce, sid, authTime, amr, o)
 	if oerr != nil {
 		tokenError(w, *oerr)
 		return
@@ -1224,7 +1225,7 @@ type tokenOpts struct {
 // scope and there is a user, and a refresh token when asked for, there is a
 // user and the granted scope includes offline_access (the rule for every
 // grant, unless the profile issues refresh tokens without it). The client's fault applies to all of them.
-func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid string, authTime time.Time, amr []string, o tokenOpts) (map[string]any, *oauthError) {
+func (s *Server) buildTokens(ctx context.Context, c *store.Client, u *store.User, scope, nonce, sid string, authTime time.Time, amr []string, o tokenOpts) (map[string]any, *oauthError) {
 	// A scope (or under a profile an audience) naming an API makes the
 	// access token that API's; the profile may narrow the scope.
 	target, scope, oerr := s.apiFor(apiRequest{audience: o.audience, scope: scope, grant: o.grant, client: c, user: u})
@@ -1442,7 +1443,7 @@ func (s *Server) buildTokens(c *store.Client, u *store.User, scope, nonce, sid s
 			idToken = jose.Tamper(idToken)
 		}
 		if !o.provider {
-			if idToken, oerr = s.encryptIDToken(c, idToken); oerr != nil {
+			if idToken, oerr = s.encryptIDToken(ctx, c, idToken); oerr != nil {
 				return nil, oerr
 			}
 		}

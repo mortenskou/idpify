@@ -205,13 +205,13 @@ func (s *Server) handleAdminTargetRun(msg string) func(http.ResponseWriter, *htt
 		var err error
 		switch msg {
 		case "synced":
-			out, err = s.syncTarget(id, false)
+			out, err = s.syncTarget(r.Context(), id, false)
 		case "restarted":
-			out, err = s.syncTarget(id, true)
+			out, err = s.syncTarget(r.Context(), id, true)
 		case "provisioned":
-			out, err = s.provisionOnDemand(id, username)
+			out, err = s.provisionOnDemand(r.Context(), id, username)
 		case "deprovisioned":
-			out, err = s.deprovisionOnDemand(id, username)
+			out, err = s.deprovisionOnDemand(r.Context(), id, username)
 		}
 		page := "/admin/provisioning/" + url.PathEscape(id)
 		switch {

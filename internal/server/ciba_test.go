@@ -872,6 +872,7 @@ type pingApp struct {
 
 type pingRequest struct {
 	Method, Path, ContentType, Authorization, AuthReqID string
+	Header                                              http.Header
 }
 
 func newPingApp(t *testing.T) *pingApp {
@@ -883,7 +884,7 @@ func newPingApp(t *testing.T) *pingApp {
 		}
 		json.NewDecoder(r.Body).Decode(&body)
 		a.mu.Lock()
-		a.reqs = append(a.reqs, pingRequest{r.Method, r.URL.Path, r.Header.Get("Content-Type"), r.Header.Get("Authorization"), body.AuthReqID})
+		a.reqs = append(a.reqs, pingRequest{r.Method, r.URL.Path, r.Header.Get("Content-Type"), r.Header.Get("Authorization"), body.AuthReqID, r.Header.Clone()})
 		status, delay, redirect := a.status, a.delay, a.redirect
 		a.mu.Unlock()
 		if delay > 0 {

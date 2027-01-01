@@ -73,7 +73,7 @@ func (s *Server) handlePAR(w http.ResponseWriter, r *http.Request) {
 		q.Del(name)
 	}
 	q.Set("client_id", client.ID)
-	_, params, aerr := s.validateAuthorization(q, authzSource{par: true})
+	_, params, aerr := s.validateAuthorization(r.Context(), q, authzSource{par: true})
 	if aerr != nil {
 		// Errors that would be a page at the authorization endpoint (the
 		// redirect URI) are invalid_request here.

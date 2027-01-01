@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"net/http"
@@ -24,11 +25,11 @@ func encOr(enc string) string {
 // enc when the client asks for it (a nested JWT, cty JWT), and applies the
 // encryption faults. A key set that cannot be fetched or has no such key
 // is a server_error: nothing is issued.
-func (s *Server) encryptIDToken(c *store.Client, idToken string) (string, *oauthError) {
+func (s *Server) encryptIDToken(ctx context.Context, c *store.Client, idToken string) (string, *oauthError) {
 	if c.IDTokenEncAlg == "" || c.Fault == faultIDTokenUnencrypted {
 		return idToken, nil
 	}
-	ks, msg := s.clientKeys(c, func(ks jose.ClientKeys) bool {
+	ks, msg := s.clientKeys(ctx, c, func(ks jose.ClientKeys) bool {
 		_, _, ok := ks.EncryptionKey()
 		return ok
 	})

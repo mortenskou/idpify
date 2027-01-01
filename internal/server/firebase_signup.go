@@ -62,9 +62,9 @@ func (s *Server) handleToolkitSignUp(w http.ResponseWriter, r *http.Request) {
 		writeToolkitError(w, &toolkitErr{status: http.StatusInternalServerError, msg: "INTERNAL_ERROR"})
 		return
 	}
-	s.provisionUser(trigUserCreated, u.ID)
+	s.provisionUser(r.Context(), trigUserCreated, u.ID)
 	now := s.now()
-	resp, terr := s.toolkitTokens(c, u, now, withMFA([]string{"pwd"}))
+	resp, terr := s.toolkitTokens(r.Context(), c, u, now, withMFA([]string{"pwd"}))
 	if terr != nil {
 		writeToolkitError(w, terr)
 		return

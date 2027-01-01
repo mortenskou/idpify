@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -84,7 +85,7 @@ func (s *Server) handleTestProvisioningSync(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	target := r.PathValue("target")
-	out, err := s.syncTarget(target, req.Restart)
+	out, err := s.syncTarget(r.Context(), target, req.Restart)
 	if err != nil {
 		provisioningError(w, target, err)
 		return
@@ -92,10 +93,10 @@ func (s *Server) handleTestProvisioningSync(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) handleTestProvisioningUser(do func(target, username string) (scimOutcome, error)) http.HandlerFunc {
+func (s *Server) handleTestProvisioningUser(do func(ctx context.Context, target, username string) (scimOutcome, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		target := r.PathValue("target")
-		out, err := do(target, r.PathValue("username"))
+		out, err := do(r.Context(), target, r.PathValue("username"))
 		if err != nil {
 			provisioningError(w, target, err)
 			return
@@ -229,8 +230,8 @@ type testUserAnswer struct {
 	Provisioning []scimOutcome `json:"provisioning"`
 }
 
-func (s *Server) testUserChanged(w http.ResponseWriter, status int, u *store.User, trigger string) {
-	out := s.provisionUser(trigger, u.ID)
+func (s *Server) testUserChanged(ctx context.Context, w http.ResponseWriter, status int, u *store.User, trigger string) {
+	out := s.provisionUser(ctx, trigger, u.ID)
 	if out == nil {
 		out = []scimOutcome{}
 	}
@@ -264,7 +265,7 @@ func (s *Server) handleTestUserCreate(w http.ResponseWriter, r *http.Request) {
 		userStoreError(w, err)
 		return
 	}
-	s.testUserChanged(w, http.StatusCreated, created, trigUserCreated)
+	s.testUserChanged(r.Context(), w, http.StatusCreated, created, trigUserCreated)
 }
 
 func (s *Server) handleTestUserChange(w http.ResponseWriter, r *http.Request) {
@@ -287,9 +288,9 @@ func (s *Server) handleTestUserChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if updated.Disabled {
-		s.revokeUserSessions(u.ID, false)
+		s.revokeUserSessions(r.Context(), u.ID, false)
 	}
-	s.testUserChanged(w, http.StatusOK, updated, trigUserUpdated)
+	s.testUserChanged(r.Context(), w, http.StatusOK, updated, trigUserUpdated)
 }
 
 func (s *Server) handleTestUserDelete(w http.ResponseWriter, r *http.Request) {
@@ -306,6 +307,6 @@ func (s *Server) handleTestUserDelete(w http.ResponseWriter, r *http.Request) {
 		userStoreError(w, err)
 		return
 	}
-	s.revokeUserSessions(u.ID, true)
-	s.testUserChanged(w, http.StatusOK, u, trigUserDeleted)
+	s.revokeUserSessions(r.Context(), u.ID, true)
+	s.testUserChanged(r.Context(), w, http.StatusOK, u, trigUserDeleted)
 }

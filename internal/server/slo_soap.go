@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -95,7 +96,7 @@ func (s *Server) handleSAMLSLOSOAP(w http.ResponseWriter, r *http.Request) {
 	for _, k := range keys {
 		if sess, ok := s.sessions.take(k); ok {
 			s.log.InfoContext(r.Context(), "SOAP SLO: session ended by SP", "sp", sp.EntityID)
-			if !s.propagateSOAPLogout(sess, sp.EntityID) {
+			if !s.propagateSOAPLogout(r.Context(), sess, sp.EntityID) {
 				partial = true
 			}
 		}
@@ -112,8 +113,8 @@ func (s *Server) handleSAMLSLOSOAP(w http.ResponseWriter, r *http.Request) {
 // back-channel logout, SAML providers with a SOAP logout URL by SOAP. A
 // provider with only a front-channel logout URL can't be reached without a
 // browser. It reports whether everyone who should be told confirmed.
-func (s *Server) propagateSOAPLogout(sess *Session, initiator string) bool {
-	_, failed := s.notifyLogout(sess)
+func (s *Server) propagateSOAPLogout(ctx context.Context, sess *Session, initiator string) bool {
+	_, failed := s.notifyLogout(ctx, sess)
 	ok := len(failed) == 0
 	for _, p := range sess.SAMLParts {
 		if p.EntityID == initiator {
@@ -123,11 +124,11 @@ func (s *Server) propagateSOAPLogout(sess *Session, initiator string) bool {
 		switch {
 		case err != nil:
 		case sp.SLOSOAPURL != "":
-			if !s.soapLogout(sp, p, sess.SAMLIndex) {
+			if !s.soapLogout(ctx, sp, p, sess.SAMLIndex) {
 				ok = false
 			}
 		case sp.SLOURL != "":
-			s.log.Info("SOAP SLO: provider has only a front-channel logout URL and can't be reached without a browser", "sp", sp.EntityID)
+			s.log.InfoContext(ctx, "SOAP SLO: provider has only a front-channel logout URL and can't be reached without a browser", "sp", sp.EntityID)
 			ok = false
 		}
 	}

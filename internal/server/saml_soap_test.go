@@ -144,7 +144,10 @@ func TestSOAPMetadataImport(t *testing.T) {
 
 // ---- a service provider with a SOAP logout endpoint ----
 
-type soapCall struct{ Method, ContentType, SOAPAction, Body string }
+type soapCall struct {
+	Method, ContentType, SOAPAction, Body string
+	Header                                http.Header
+}
 
 // soapSP is an httptest server acting as a SAML SP's SOAP logout endpoint.
 // It records each request and answers with reply, by default a LogoutResponse
@@ -171,7 +174,7 @@ func newSOAPSP(t *testing.T, entity string) *soapSP {
 	p.ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		p.mu.Lock()
-		p.calls = append(p.calls, soapCall{r.Method, r.Header.Get("Content-Type"), r.Header.Get("SOAPAction"), string(body)})
+		p.calls = append(p.calls, soapCall{r.Method, r.Header.Get("Content-Type"), r.Header.Get("SOAPAction"), string(body), r.Header.Clone()})
 		reply := p.reply
 		p.mu.Unlock()
 		var req *saml.LogoutRequest

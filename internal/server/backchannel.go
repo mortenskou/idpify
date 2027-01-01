@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/url"
@@ -30,7 +31,7 @@ const (
 // notifyLogout sends a logout token to each client of the ended session
 // that has a back-channel logout URI, in parallel, and returns the display
 // names of the clients that confirmed (2xx) and of those that did not.
-func (s *Server) notifyLogout(sess *Session) (done, failed []string) {
+func (s *Server) notifyLogout(ctx context.Context, sess *Session) (done, failed []string) {
 	if sess == nil {
 		return nil, nil
 	}
@@ -59,7 +60,7 @@ func (s *Server) notifyLogout(sess *Session) (done, failed []string) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ok[i] = s.deliverLogout(keys, c, sess)
+			ok[i] = s.deliverLogout(ctx, keys, c, sess)
 		}()
 	}
 	wg.Wait()
@@ -109,7 +110,7 @@ func (s *Server) logoutToken(keys *keySnapshot, c *store.Client, sess *Session) 
 func (s *Server) outboundClient() *http.Client {
 	return &http.Client{
 		Timeout:       time.Duration(s.bclTimeout.Load()),
-		Transport:     s.bclTransport,
+		Transport:     traceTransport{s.bclTransport},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
@@ -117,28 +118,28 @@ func (s *Server) outboundClient() *http.Client {
 // deliverLogout POSTs the logout token to the client's URI and reports
 // whether it answered 2xx. Redirects are not followed and nothing is
 // retried; failures are logged.
-func (s *Server) deliverLogout(keys *keySnapshot, c *store.Client, sess *Session) bool {
+func (s *Server) deliverLogout(ctx context.Context, keys *keySnapshot, c *store.Client, sess *Session) bool {
 	tok, err := s.logoutToken(keys, c, sess)
 	if err != nil {
-		s.log.Error("back-channel logout: signing the logout token", "client", c.ID, "err", err)
+		s.log.ErrorContext(ctx, "back-channel logout: signing the logout token", "client", c.ID, "err", err)
 		return false
 	}
 	client := s.outboundClient()
-	req, err := http.NewRequest(http.MethodPost, c.BackchannelLogoutURI, strings.NewReader(url.Values{"logout_token": {tok}}.Encode()))
+	req, err := outboundRequest(ctx, http.MethodPost, c.BackchannelLogoutURI, strings.NewReader(url.Values{"logout_token": {tok}}.Encode()))
 	if err != nil {
-		s.log.Warn("back-channel logout not confirmed", "client", c.ID, "uri", c.BackchannelLogoutURI, "err", err)
+		s.log.WarnContext(ctx, "back-channel logout not confirmed", "client", c.ID, "uri", c.BackchannelLogoutURI, "err", err)
 		return false
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	res, err := client.Do(req)
 	if err != nil {
-		s.log.Warn("back-channel logout not confirmed", "client", c.ID, "uri", c.BackchannelLogoutURI, "err", err)
+		s.log.WarnContext(ctx, "back-channel logout not confirmed", "client", c.ID, "uri", c.BackchannelLogoutURI, "err", err)
 		return false
 	}
 	io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
 	res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		s.log.Warn("back-channel logout not confirmed", "client", c.ID, "uri", c.BackchannelLogoutURI, "status", res.StatusCode)
+		s.log.WarnContext(ctx, "back-channel logout not confirmed", "client", c.ID, "uri", c.BackchannelLogoutURI, "status", res.StatusCode)
 		return false
 	}
 	return true
