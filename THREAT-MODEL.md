@@ -1,102 +1,110 @@
 # Threat model: IdPify
 <!-- threat-model-format: 1 -->
 
-Written from `SECURITY.md`, `CLAUDE.md`, `README.md`, `docs/` and the code, and confirmed by the owner.
+Written from `SECURITY.md`, `CLAUDE.md`, `README.md`, `docs/` and the code, and confirmed by the owner; updated for 1.5.
 
 ## System
 A test identity provider (OIDC/OAuth 2.0 server, SAML 2.0 IdP) for end-to-end tests, CI and development: one Go
 binary or container image, configured by one JSON file or `IDPIFY_CONFIG`, state in one JSON file or in memory. It
 runs next to the apps under test, also in shared test environments (stated); never on the internet or with real
-accounts (`SECURITY.md`). Tests, `testdata/`, `examples/`, `tools/`, `openspec/` and the `design-system/` reference
-files do not ship; `.github/workflows` builds and publishes the releases.
+accounts (`SECURITY.md`). It deliberately offers test switches, faults and provider emulations that a production IdP
+would not; those are features when configured (see Not wanted). Tests, `testdata/`, `examples/`, `tools/`,
+`openspec/` and the `design-system/` reference files do not ship; `.github/workflows` builds and publishes releases.
 
 ## Principals
-- P1 Network peer without credentials: any party that can reach the listener (a test network, a CI runner, or a
-  browser page on another site that makes the user's browser send requests). Controls: every request to the public
-  endpoints (`/authorize`, `/token`, `/par`, `/userinfo`, `/introspect`, `/revoke`, `/saml/*`, `/login*`, `/device`,
-  `/bc-authorize`, `/register` when open, profile routes), cross-site navigations and form posts. Trusted for: nothing.
-- P2 Relying party / service provider (OIDC client or SAML SP): holds a client secret, a private key, or a registered
-  SP certificate. Controls: authorization and token request parameters, request objects, client assertions, DPoP
-  proofs, AuthnRequests, LogoutRequests/Responses, SOAP messages, and (with registration) its own metadata including
-  redirect, logout, back-channel and ping URLs. Trusted for: tokens and assertions for itself and the users that
-  sign in to it; not for another client's tokens, codes, grants or sessions.
-- P3 End user: a non-admin account. Controls: credentials, TOTP codes, passkeys, consent answers, account-page
-  actions, device and CIBA approvals. Trusted for: their own account and sessions only.
-- P4 SCIM server and other outbound peers (apps' SCIM servers, back-channel logout, CIBA ping and SOAP SLO
-  endpoints). Controls: the responses to IdPify's outbound requests. Trusted for: nothing beyond their answer.
-- P5 Test harness with `test_mode.api_key`: may reset state, mint tokens, rotate keys, manage users and approve CIBA
-  requests through `/test/*`. Trusted for: everything the test API offers, when configured.
-- P6 Admin user (web UI): trusted for every configuration change in the UI.
-- P7 Operator: writes `config.json` / `IDPIFY_CONFIG`, environment variables and the data directory; chooses the
-  listener, TLS, `trust_proxy`, profile, test switches and faults. Fully trusted.
+- P1 Network peer without credentials (a test network, a CI runner, or a page on another site driving the user's
+  browser). Controls: every request to the public endpoints, profile routes, `/register` when open and the two keyless
+  test paths; cross-site navigations and form posts; TLS client certificates. Trusted for: nothing.
+- P2 Relying party / service provider: holds a client secret, private key, TLS client certificate or SP certificate.
+  Controls: request parameters, request objects, assertions, DPoP proofs, SAML and SOAP messages, and (with
+  registration) its metadata and URLs. Trusted for: tokens for itself and its users, never another client's.
+- P3 End user (non-admin): credentials, factors, consent, account-page actions, device and CIBA approvals. Trusted
+  for: their own account and sessions only.
+- P4 Outbound peers (SCIM, back-channel logout, CIBA ping, SOAP SLO, `jwks_uri`, `request_uri`): their answers only.
+- P5 Test harness with `test_mode.api_key`: everything `/test/*` offers (reset, tokens, sign-in links, test clock,
+  keys, users in bulk, clients, outages, rate limits, lockout, events, export with credentials, snapshots, CIBA).
+- P6 Admin user (web UI): every change the UI offers, including export, snapshots, bulk users and outages.
+- P7 Operator: the configuration, environment, data directory, TLS, profile, test switches, faults and the
+  password hashing cost. Fully trusted.
 
 Deployment facts: single tenant, one emulation profile per server; reachable only from a private test network or
 localhost (stated); over https, usually with the self-signed certificate (stated; plain http is possible but
-not the intended setup); no reverse proxy unless `trust_proxy` is set; test switches,
-registration, device flow, CIBA and persisted sessions are off unless configured.
+not the intended setup); no reverse proxy unless `trust_proxy` is set; test switches, registration, device flow,
+CIBA, TLS client certificates, rate limits, lockout, outages and persisted sessions are off unless configured.
 
 ## Assets
-- A1 Token-signing keys and SAML signing/encryption key (RS256, PS256, ES256 private keys in the data directory).
+- A1 Signing keys (RS256 always; PS256, ES256, RS384, RS512, ES384, EdDSA when enabled; Keycloak's HS512 refresh key)
+  and the SAML signing/encryption key.
 - A2 Session cookies, CSRF tokens, flow state, authorization and device codes, CIBA `auth_req_id`s, refresh tokens,
-  opaque access tokens, pushed request URIs.
+  opaque access tokens, pushed request URIs, browser sign-in links.
 - A3 User credentials and factors: password hashes, TOTP secrets, passkey credentials, consent records.
-- A4 Client secrets, registration access tokens, `test_mode.api_key`, SCIM bearer tokens.
+- A4 Client secrets, registration access tokens, `test_mode.api_key`, SCIM bearer tokens; exports with credentials
+  and snapshots, which hold A2-A4.
 - A5 Issued ID/access tokens and SAML assertions: whoever forges or steals one signs in to an app as a user.
 - A6 Integrity of the store (`state.json`) and the admin flag of accounts.
 - A7 The network position of the IdP host: outbound requests it can be made to send.
 
 ## Wanted
-- W1 A token, code, assertion or session issued to or for one client/SP/user that another client, SP or
-  user can obtain or redeem (code injection, redirect or `RelayState` manipulation, missing client binding, PKCE or
-  DPoP bypass, wrong audience accepted). Where: S2, S3, S5.
+- W1 A token, code, assertion or session of one client/SP/user that another can obtain or redeem (code injection,
+  redirect or `RelayState` tricks, a PKCE, DPoP or certificate binding bypassed, a FAPI rule skipped, a wrong
+  audience accepted). Where: S2, S3, S5.
 - W2 A way around a signature, certificate or XML parsing check (signature wrapping, XXE, DTDs, key taken from the
-  message, algorithm confusion, `none`/HMAC accepted). Where: S3, S4. Why: stated in `SECURITY.md`.
+  message, algorithm confusion, `none`/HMAC accepted, a client certificate accepted outside its chain or key).
+  Where: S2, S3, S4. Why: stated in `SECURITY.md`.
 - W3 CSRF, open redirect, cross-site scripting, clickjacking or path traversal on the web UI and the protocol
   endpoints. Where: S1, S2, S3, S6. Why: stated in `SECURITY.md`.
-- W4 A test switch (test API, password grant, `magic_otp`, `show_totp_codes`, fault injection) that works while it
-  is turned off, or a fault that applies to a client that did not choose it. Where: S2, S7. Why: `SECURITY.md`.
-- W5 Secrets or tokens leaking into logs, error messages, pages or responses where they do not belong. Where: all.
-- W6 Sign-in bypass: a second factor, step-up, consent, enrollment gate, disabled user or ended
+- W4 A test switch, fault, outage or rate limit that works while off or for a client that did not choose it, or a
+  profile behaviour outside its surface. Where: S2, S5, S7. Why: `SECURITY.md`.
+- W5 Secrets or tokens leaking into logs, errors, pages or responses (an export without credentials carrying one, an
+  upload or import reading the server's environment or files). Where: all.
+- W6 Sign-in bypass: a second factor, step-up, consent, enrollment gate, lockout, disabled user or ended
   session/grant that is skipped or still accepted. Where: S1, S2, S5.
 - W7 A non-admin user or an unauthenticated peer changing configuration, users or keys, or a client making
-  IdPify send requests to addresses that only the IdP host can reach. Where: S6, S7, S8.
+  IdPify send requests to addresses that only the IdP host can reach without registration being open. Where: S6, S7, S8.
 
 ## Not wanted
 - N1 The test API and the test-mode password grant issuing tokens without a sign-in page once configured.
   Reason: feature for testing. Source: `SECURITY.md`.
-- N2 Fault injection producing expired, unsigned or otherwise broken tokens and responses for the client or SP that
-  has the fault set. Reason: feature. Source: `SECURITY.md`.
-- N3 `test_mode.magic_otp` and `test_mode.show_totp_codes` when set. Reason: feature. Source: `SECURITY.md`.
-- N4 The self-signed TLS certificate and the example passwords in `config.example.json`. Reason: accepted.
+- N2 Fault injection breaking tokens and responses for the client or SP that has the fault set. Reason: feature.
   Source: `SECURITY.md`.
-- N5 No rate limiting and no account lockout (password guessing, TOTP guessing, request floods). Reason: accepted;
-  an optional, realistic rate limit is planned. Source: `SECURITY.md`, `README.md`.
+- N3 `test_mode.magic_otp` and `test_mode.show_totp_codes` when set. Reason: feature. Source: `SECURITY.md`.
+- N4 The self-signed TLS certificate and `config.example.json`'s example passwords. Reason: accepted. Source:
+  `SECURITY.md`.
+- N5 No rate limiting and no account lockout unless configured for a test (password guessing, TOTP guessing, request
+  floods). Reason: accepted. Source: `SECURITY.md`.
 - N6 Problems that need IdPify reachable from the internet or holding real accounts. Reason: out of the deployment
   model. Source: `SECURITY.md`.
-- N7 Actions of the admin user (P6), the test-API holder (P5) or the operator (P7) within their documented powers,
-  including admin actions on users without step-up. Reason: trusted principals. Source: `CLAUDE.md` ("Admin actions
-  on users are not gated"), `SECURITY.md`.
-- N8 Dynamic client registration without `initial_access_token` letting anyone create clients. Reason: documented
-  and warned at start. Source: `internal/server/register.go` `registrationRoutes`, `docs/`.
+- N7 Actions of P5, P6 or P7 within their documented powers (admin actions without step-up, a sign-in link for any
+  account, the test clock). Reason: trusted. Source: `CLAUDE.md`, `SECURITY.md`, `docs/test-api.md` ("Mind the key").
+- N8 Open registration (no `initial_access_token`) letting anyone create clients, with URLs IdPify later fetches or
+  posts to. Reason: documented, warned at start. Source: `register.go` `registrationRoutes`, `docs/oidc.md`.
 - N9 Documented limitations (`docs/limitations.md`), unless they break an invariant below. Source: the docs.
+- N10 A profile reproducing its provider's weaker behaviour at its own surface (Auth0's `SameSite=None` cookie,
+  Google's unauthenticated revocation, Keycloak's HS512 refresh tokens, non-expiring GitHub tokens), and loopback
+  redirect URIs on any port (RFC 8252). Reason: mirror the real providers. Source: `docs/profiles.md`, `docs/oidc.md`.
+- N11 Configured outages, rate limits and lockouts. Reason: availability faults for tests. Source: `docs/faults.md`.
+- N12 Exports with credentials, snapshots and imports carrying hashes, TOTP seeds, passkeys, secrets and sessions for
+  P5 and P6. Reason: feature. Source: `docs/test-api.md` ("Mind the contents"), `docs/configuration.md`.
+- N13 A lowered `password_hashing.iterations` set by P7 (warned). Reason: feature. Source: `docs/configuration.md`.
+- N14 The keyless `GET /test/openapi.json` and `GET /test/sign-in/{token}` (the token is the credential). Reason: by
+  design. Source: `docs/test-api.md`.
 
 ## Validation
 - V1 A finding names the request, the principal (P1-P4) that sends it, the configuration it needs (which switches,
   profile and client settings), and the handler path to the operation, with file and line.
-- V2 A finding that needs a test switch or fault must show it working while that switch is off, or for a client or SP
-  that did not choose it; otherwise N1-N3 apply.
+- V2 A finding that needs a test switch, fault or profile must show it working while that switch is off, for a client
+  or SP that did not choose it, or outside the profile's surface; otherwise N1-N3 and N10-N11 apply.
 - V3 A denial of service counts only when one unauthenticated request or a small number of them (P1) causes CPU,
-  memory or disk use far above the request size despite the documented limits (`MaxBytesReader` 1 MiB,
-  `saml.MaxMessage`, `maxDepth`); request floods are N5 (stated).
+  memory or disk use far above the request size despite the documented limits (G1, `saml.MaxMessage`, `maxDepth`,
+  the 64 KiB outbound answers); request floods are N5.
 - V4 Crypto/format findings are checked against an independent implementation (`tools/crosscheck/run.sh`, the
-  generators in `internal/saml/testdata/` and `internal/jose/testdata/`); behaviour with the e2e tests (`go test ./...`).
+  `testdata/` generators); behaviour with the e2e tests (`go test ./...`).
 
 ## Surfaces
 ### S1 Sign-in pipeline, sessions and account self-service
-- paths: `internal/server/login.go`, `internal/server/account.go`, `internal/server/server.go`, `internal/server/persist.go`, `internal/server/revoke_sessions.go`, `internal/totp/**`, `internal/webauthn/**`, `internal/cbor/**`, `internal/qr/**`, `internal/server/web/**`
+- paths: `internal/server/login.go`, `internal/server/account*.go`, `internal/server/server.go`, `internal/server/persist.go`, `internal/server/revoke_sessions.go`, `internal/server/lockout.go`, `internal/server/hashing.go`, `internal/totp/**`, `internal/webauthn/**`, `internal/cbor/**`, `internal/qr/**`, `internal/server/web/**`
 - reached by: P1, P3
-- input: credentials, TOTP codes, WebAuthn client data, authenticator data and CBOR attestation, flow IDs, return
-  paths, cookies, CSRF tokens.
+- input: credentials, TOTP codes, WebAuthn data and CBOR, flow IDs, return paths, cookies, CSRF tokens.
 - invariants:
   - I1 Every POST under `/account` and `/admin` checks the session's CSRF token in constant time. Enforced:
     `internal/server/server.go` `requireUser`, `checkCSRF`.
@@ -113,29 +121,29 @@ registration, device flow, CIBA and persisted sessions are off unless configured
   - I7 Responses carry the strict CSP (`script-src 'self'`, `frame-ancestors 'none'`) and `X-Frame-Options: DENY`;
     only the web-message page names one framing origin. Enforced: `internal/server/server.go` `middleware`,
     `cspFramableBy`.
-  - I7a A sign-in attempt belongs to one account: the password and passkey steps refuse an attempt bound to another
-    account, inside the attempt's locked update; a step-up attempt ends with the session it started from; cancelling
-    is `POST /login/cancel` with the attempt's ID and cookie. Enforced: `internal/server/login.go`
-    `handleLoginPassword`, `stepUpLive`, `flowForPost`.
+  - I7a A sign-in attempt belongs to one account and a step-up ends with its session. Enforced:
+    `internal/server/login.go` `handleLoginPassword`, `stepUpLive`, `flowForPost`.
+  - I35 Every password check goes through the lockout check; an unknown user costs one hash at the configured cost.
+    Enforced: `internal/server/lockout.go` `checkPassword`, `internal/server/hashing.go` `dummyCheck`.
 - sinks: session creation, store writes of factors, HTML templates.
 
 ### S2 OIDC/OAuth 2.0 endpoints
-- paths: `internal/server/oidc.go`, `internal/server/clientauth.go`, `internal/server/requestobject.go`, `internal/server/par.go`, `internal/server/consent.go`, `internal/server/device.go`, `internal/server/ciba.go`, `internal/server/poll.go`, `internal/server/dpop.go`, `internal/server/cors.go`, `internal/server/exchange.go`, `internal/server/opaque.go`, `internal/server/jsonform.go`, `internal/server/register.go`, `internal/server/backchannel.go`, `internal/server/frontchannel.go`
+- paths: `internal/server/oidc.go`, `internal/server/clientauth.go`, `internal/server/requestobject.go`, `internal/server/par.go`, `internal/server/consent.go`, `internal/server/claims.go`, `internal/server/device.go`, `internal/server/ciba.go`, `internal/server/poll.go`, `internal/server/dpop.go`, `internal/server/mtls.go`, `internal/server/fapi.go`, `internal/server/jarm.go`, `internal/server/encryption.go`, `internal/server/resource.go`, `internal/server/idtokenhint.go`, `internal/server/jwksuri.go`, `internal/server/cors.go`, `internal/server/exchange.go`, `internal/server/opaque.go`, `internal/server/jsonform.go`, `internal/server/register.go`, `internal/server/softwarestatement.go`, `internal/server/backchannel.go`, `internal/server/frontchannel.go`, `internal/mtls/**`
 - reached by: P1, P2, P3
-- input: authorization request parameters, request objects, pushed requests, token request forms and JSON bodies,
-  client credentials and assertions, DPoP proofs, bearer tokens, `Origin` headers, registration metadata.
+- input: authorization and token requests, request objects, client credentials, assertions and certificates, DPoP
+  proofs, bearer tokens, `Origin` headers, registration metadata and software statements.
 - invariants:
   - I8 Every authorization request (from `/authorize`, `/par` or a request object) passes the same checks before it
-    is stored, and redirect URIs are compared exactly with the registered ones. Enforced: `internal/server/oidc.go`
-    `validateAuthorization`.
+    is stored, and redirect URIs are compared exactly with the registered ones (loopback ports aside, N10).
+    Enforced: `internal/server/oidc.go` `validateAuthorization`.
   - I9 Every client-authenticating endpoint goes through one function; public clients send no secret; secrets are
     compared in constant time; assertion `jti`s are recorded only after they verify. Enforced:
     `internal/server/clientauth.go` `authenticateClient`, `authenticateAssertion`.
-  - I10 Client JWTs are verified only with that client's configured keys; `none`, HMAC, `crit` and header keys
-    (`jwk`, `jku`, `x5c`, `x5u`) are refused; nothing is fetched. Client and DPoP RSA keys are 2048
-    to 8192 bits (`jose.MaxRSABits`). Enforced: `internal/jose/clientkeys.go` `VerifyClientJWT`.
+  - I10 Client JWTs are verified only with that client's keys (inline or its registered `jwks_uri`); `none`, HMAC
+    (except `client_secret_jwt`), `crit` and header keys are refused. Client and DPoP RSA keys are 2048 to 8192 bits.
+    Enforced: `internal/jose/clientkeys.go` `VerifyClientJWT`, `internal/server/jwksuri.go` `verifyClientJWT`.
   - I11 Codes, device codes, CIBA requests, refresh tokens and pushed request URIs are single-use and bound to the
-    client that got them; PKCE and DPoP bindings are checked after the code is taken. Enforced:
+    client that got them; PKCE, DPoP and certificate bindings are checked after the code is taken. Enforced:
     `internal/server/oidc.go` `handleToken`, `internal/server/poll.go`, `internal/server/par.go`.
   - I12 DPoP proofs check `htm`, `htu`, `iat`, `ath`, nonce and `jti`, and record the `jti` last. Enforced:
     `internal/jose/dpop.go` `VerifyDPoPProof`, `internal/server/dpop.go` `checkDPoP`.
@@ -148,34 +156,34 @@ registration, device flow, CIBA and persisted sessions are off unless configured
     `internal/server/exchange.go`.
   - I15a A stored authorization request is answered only while its client still exists and still has the stored
     redirect URI. Enforced: `internal/server/oidc.go` `redirectRegistered`.
-  - I15b Token grants hold `Server.issuing` for reading across the grant switch and every revocation of refresh or
-    opaque tokens holds it for writing, so a revocation sees every token issued before it. The lock is not
-    reentrant: no revocation may be called from inside the grant switch. Enforced: `internal/server/oidc.go`
-    `handleToken`.
-  - I15c Profile hooks never change `auth_time`, which marks a user's access token for introspection and token
-    exchange. Enforced: `TestProfileClaimsKeepFaultClaims`, `TestProfileFaultsKeepAuthTime`.
+  - I15b Grants hold `Server.issuing` for reading, revocations for writing. Enforced: `oidc.go` `handleToken`.
+  - I15c Profile hooks never change `auth_time`. Enforced: `TestProfileFaultsKeepAuthTime`.
   - I16 Front-channel logout URIs are plain hosts only, checked again when frames are built. Enforced:
     `internal/config/config.go` `ValidFrontchannelLogoutURI`, `internal/server/frontchannel.go`.
-- sinks: token signing, redirects to client URIs, form_post and web_message pages, outbound back-channel and ping
-  requests.
+  - I36 `tls_client_auth` verifies the chain against `tls.client_ca` only, then the subject; the self-signed method
+    compares with the client's `x5c`. Enforced: `internal/server/mtls.go` `authenticateCertificate`, `certBinding`.
+  - I37 A FAPI client's rules (pushed requests, `code`, PKCE S256, bound tokens) hold for it; provider paths refuse
+    it. Enforced: `internal/server/fapi.go` `fapiBinding`, `internal/server/oidc.go` `validateAuthorization`.
+  - I38 `jwks_uri` and `request_uri` are fetched only when registered (no redirects, 64 KiB, status 200). Enforced:
+    `internal/server/jwksuri.go`, `internal/server/requestobject.go` `fetchRequestObject`.
+  - I39 An ID token hint verifies with the published keys, and with a client secret only for the HS256 client it is
+    addressed to. Enforced: `internal/server/idtokenhint.go` `verifyIDTokenHint`.
+- sinks: token signing, redirects to client URIs, form_post and web_message pages, outbound requests.
 
 ### S3 SAML IdP endpoints
-- paths: `internal/server/samlidp.go`, `internal/server/slo.go`, `internal/server/slo_soap.go`, `internal/server/soapclient.go`, `internal/saml/**`
+- paths: `internal/server/samlidp.go`, `internal/server/saml_message.go`, `internal/server/slo.go`, `internal/server/slo_soap.go`, `internal/server/soapclient.go`, `internal/saml/**`
 - reached by: P1, P2
-- input: AuthnRequests and Logout messages over Redirect, POST and SOAP; query-string signatures; `RelayState`;
-  `EncryptedID`.
+- input: AuthnRequests and Logout messages (Redirect, POST, SOAP), signatures, `RelayState`, `EncryptedID`.
 - invariants:
   - I17 XML is parsed without DTDs, nested at most 128 deep, at most 256 KiB per message, and canonicalized in time
-    linear in its size without a limit on namespace declarations (only the apex looks at the declarations in
-    scope). Enforced: `internal/saml/verify.go` `parseTree` and canonicalization, `internal/saml` `MaxMessage`.
+    linear in its size. Enforced: `internal/saml/verify.go` `parseTree` and canonicalization, `MaxMessage`.
   - I18 The only accepted signature is a direct child of the verified root, references the root's unique ID, and is
     checked with the SP's configured certificate, never `KeyInfo`; the application reads the verified node.
     Enforced: `internal/saml/verify.go` `verifyEnveloped`.
   - I19 Redirect-binding signatures match percent-decoded parameters and refuse repeated parameters. Enforced:
     `internal/saml/idp.go` `VerifyRedirectSignature`.
-  - I19a `/saml/slo/soap` refuses every unsigned LogoutRequest and every LogoutRequest from an SP without a
-    certificate, whatever `require_signed_requests` says (SAML 2.0 Profiles 4.4.3.1). Enforced:
-    `internal/server/slo_soap.go`.
+  - I19a `/saml/slo/soap` refuses every unsigned LogoutRequest and every one from an SP without a certificate.
+    Enforced: `internal/server/slo_soap.go`.
   - I20 `EncryptedID` decryption uses allow-listed algorithms and fails with one error after the signature checks.
     Enforced: `internal/saml/decrypt.go`.
   - I21 Responses go only to the SP's registered ACS / SLO URLs; outbound SOAP goes only to the stored
@@ -186,29 +194,30 @@ registration, device flow, CIBA and persisted sessions are off unless configured
 ### S4 Token formats and keys
 - paths: `internal/jose/**`, `internal/server/keys.go`, `internal/server/algkeys.go`, `internal/server/keyrotation.go`
 - reached by: P1, P2
-- input: JWTs presented as access tokens, ID token hints, logout tokens, subject tokens.
+- input: JWTs presented as access tokens, ID token hints, logout tokens, subject tokens, JWEs.
 - invariants:
-  - I22 JWT verification is key-led: the published key named by `kid` decides the algorithm; `none` and HMAC are
-    never accepted. Enforced: `internal/jose/keyset.go` `Verify`.
+  - I22 JWT verification is key-led (the key named by `kid` decides the algorithm); `none` and HMAC are never
+    accepted. Enforced: `internal/jose/keyset.go` `Verify`.
   - I23 The key set publishes public keys only. Enforced: `internal/jose/keyset.go` `JWKS`.
 - sinks: signing with A1.
 
 ### S5 Emulation profiles
-- paths: `internal/server/profile*.go`, `internal/server/entra_refresh.go`, `internal/server/firebase_toolkit.go`, `internal/server/uuid.go`, `internal/config/profile.go`, `internal/config/auth0.go`, `internal/config/google.go`
+- paths: `internal/server/profile*.go`, `internal/server/entra_refresh.go`, `internal/server/firebase_*.go`, `internal/server/apple_first.go`, `internal/server/keycloak_logout.go`, `internal/server/errorform.go`, `internal/server/devicestyle.go`, `internal/server/accounts.go`, `internal/server/uuid.go`, `internal/config/profile.go`, `internal/config/auth0.go`, `internal/config/google.go`
 - reached by: P1, P2, P3
-- input: provider-shaped requests at the profile's routes (tenant paths, `/oauth/*`, Identity Toolkit JSON bodies).
+- input: provider-shaped requests at the profile's routes (tenant and realm paths, Identity Toolkit bodies).
 - invariants:
   - I24 Profile hooks change only provider-specific claims and paths; the `claims` hook does not set `iss`, `exp`,
-    `aud`, `nonce`, `sid` or the hashes. Enforced: `internal/server/profile.go` (tested by
-    `TestProfileClaimsKeepFaultClaims`).
+    `aud`, `nonce`, `sid` or the hashes. Enforced: `internal/server/profile.go` (`TestProfileClaimsKeepFaultClaims`).
   - I25 The Firebase toolkit sign-in applies the same password, disabled-user and second-factor rules as the web
     sign-in (stated). Enforced: `internal/server/firebase_toolkit.go`.
+  - I40 A provider behaviour applies only at the profile's surface; IdPify's own root paths keep their checks.
+    Enforced: `internal/server/profile.go` `onProviderSurface`, `refuseProviderGrant`.
 - sinks: token issuance through `buildTokens`, refresh grants.
 
 ### S6 Admin UI
-- paths: `internal/server/admin.go`, `internal/server/scim_admin.go`, `internal/server/webui.go`, `internal/server/seed.go`
+- paths: `internal/server/admin.go`, `internal/server/*_admin.go`, `internal/server/webui.go`, `internal/server/seed.go`
 - reached by: P3, P6
-- input: forms for users, clients, SPs, provisioning targets, sessions and keys.
+- input: forms and uploads (users, clients, SPs, targets, sessions, keys, outages, snapshots, bulk users).
 - invariants:
   - I26 Every `/admin` route requires a signed-in user with `Admin` and, for POST, a valid CSRF token. Enforced:
     `internal/server/server.go` `requireAdmin`.
@@ -216,23 +225,28 @@ registration, device flow, CIBA and persisted sessions are off unless configured
     UI. Enforced: `internal/server/seed.go`.
 - sinks: store writes, key rotation, outbound SCIM runs.
 
-### S7 Test API and dynamic registration
-- paths: `internal/server/testapi.go`, `internal/server/scim_testapi.go`, `internal/server/register.go`
-- reached by: P1, P2, P5
-- input: bearer API key, JSON bodies, registration access tokens and client metadata.
+### S7 Test API, state documents and dynamic registration
+- paths: `internal/server/test*.go`, `internal/server/scim_testapi.go`, `internal/server/events.go`, `internal/server/outage.go`, `internal/server/ratelimit.go`, `internal/server/export.go`, `internal/server/snapshot.go`, `internal/server/bulk.go`, `internal/server/openapi.go`, `internal/server/register.go`, `internal/config/seeds.go`, `internal/config/marshal*.go`
+- reached by: P1, P2, P5, P6
+- input: the API key, JSON and CSV bodies, uploaded configuration documents, registration tokens and metadata.
 - invariants:
   - I28 `/test/*` routes exist only with `test_mode.api_key` (at least 16 characters) and compare the bearer key in
-    constant time. Enforced: `internal/server/testapi.go` `testAPIRoutes`, `requireAPIKey`;
-    `internal/config/config.go`.
+    constant time; only the OpenAPI description and the sign-in link are keyless. Enforced:
+    `internal/server/testapi.go` `testAPIRoutes`, `requireAPIKey`; `internal/config/config.go`.
   - I29 Registration routes exist only with `registration.enabled`; read, update and delete need the client's
     registration access token. Enforced: `internal/server/register.go` `registrationRoutes`, `requireRegistration`.
-- sinks: store writes, token minting.
+  - I41 A browser sign-in link works once, within 60 seconds, for a user that is still enabled. Enforced:
+    `internal/server/testsignin.go` `handleTestSignIn`.
+  - I42 Snapshot uploads and imports are parsed without the environment, checked against this server's settings and
+    applied all or nothing. Enforced: `config.ParseSnapshot`, `config.CheckUserSeeds`, `snapshotPlan`, `bulkCreate`.
+  - I43 An export without credentials writes every secret as `${NAME}` and escapes `${` in values. Enforced:
+    `internal/server/export.go` `exportSecretPaths` (`TestExportSecretFieldsKnown`), `internal/config` `Marshal`.
+- sinks: store writes, token minting, session creation.
 
 ### S8 Outbound clients and provisioning
-- paths: `internal/server/scim.go`, `internal/server/backchannel.go`, `internal/server/soapclient.go`, `internal/server/ciba.go`
+- paths: `internal/server/scim*.go`, `internal/server/backchannel.go`, `internal/server/soapclient.go`, `internal/server/ciba.go`, `internal/server/jwksuri.go`, `internal/server/trace.go`
 - reached by: P2, P4, P6
-- input: responses of SCIM, back-channel, ping and SOAP endpoints; the URLs come from configuration, the admin UI or
-  registration.
+- input: answers of SCIM, logout, ping, SOAP and key-set endpoints at configured or registered URLs.
 - invariants:
   - I30 Outbound requests use a client with a timeout and no redirects, and cap the size of answers. Enforced:
     `internal/server/backchannel.go` `outboundClient`, `internal/server/soapclient.go`, `internal/server/scim.go`.
@@ -247,8 +261,8 @@ registration, device flow, CIBA and persisted sessions are off unless configured
 - invariants:
   - I32 Unknown config fields are refused; `${NAME}` is substituted after parsing, never in raw text; errors name the
     source, never the content. Enforced: `internal/config/config.go`, `internal/config/env.go`, `main.go` `loadConfig`.
-  - I33 Store changes are all-or-nothing and passwords are hashed with PBKDF2-SHA256. Enforced:
-    `internal/store/store.go` `commitLocked`.
+  - I33 Store changes are all-or-nothing and passwords are hashed with PBKDF2-SHA256 (1000 to 10,000,000
+    iterations, default 210,000). Enforced: `internal/store/store.go` `commitLocked`, `internal/config/hashing.go`.
 - sinks: files in the data directory (keys, state, sessions).
 
 ### S10 Build and release pipeline
@@ -261,7 +275,9 @@ registration, device flow, CIBA and persisted sessions are off unless configured
 - sinks: published release archives and container images.
 
 ## Global invariants
-- G1 Request bodies are capped at 1 MiB. Enforced: `internal/server/server.go` `middleware`.
+- G1 Request bodies are capped at 1 MiB, except snapshot uploads and user imports at 8 MiB. Enforced:
+  `internal/server/server.go` `middleware`, `internal/server/snapshot.go` `largeUpload`.
 - G2 Every place that ends a session on purpose calls `notifyLogout`; an ended session, grant or disabled user is not
   accepted again. Enforced: `internal/server/backchannel.go` `notifyLogout`, `server.go` `currentSession`.
 - G3 The binary has no third-party Go dependencies. Enforced: `repo_test.go`.
+- G4 Logs never carry a secret, password, code, token, assertion or query string. Enforced: `TestLogNoSecrets`.
