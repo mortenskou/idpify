@@ -329,3 +329,34 @@ func TestClaimsProviderIgnored(t *testing.T) {
 		t.Errorf("malformed claims at the tenant path: %v", cb)
 	}
 }
+
+// Spec: oidc / Claims with text after the object refused
+func TestClaimsTrailingText(t *testing.T) {
+	t.Parallel()
+	e := newEnvCfg(t, consentFor("web"))
+	b, _ := e.signIn("alice", "alice-pass")
+	for _, c := range []string{`{"id_token":{"email":null}}}`, `{"id_token":{"email":null}}]`, `{"id_token":{"email":null}} {}`} {
+		res, body := b.follow(b.get("/authorize?" + with(webScopes("openid"), "claims", c).Encode()))
+		if strings.Contains(body, `value="claim:email"`) {
+			t.Errorf("%s: consent page shown", c)
+			continue
+		}
+		if cb := callbackParams(t, res); cb.Get("error") != "invalid_request" {
+			t.Errorf("%s: callback %v", c, cb)
+		}
+	}
+	body, _ := b.consentPage(with(webScopes("openid"), "claims", `{"id_token":{"email":null}} `))
+	// Spec: oidc / Claims with trailing white space accepted
+	if !strings.Contains(body, `value="claim:email"`) {
+		t.Errorf("trailing space: consent page without the email claim:\n%s", body)
+	}
+}
+
+func TestNarrowClaimsUnreadable(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{`{"id_token":{"email":null}}}`, `not json`} {
+		if got := narrowClaims(raw, "openid", nil); strings.Contains(got, "email") {
+			t.Errorf("narrowClaims(%q) = %q keeps the unchecked claim", raw, got)
+		}
+	}
+}

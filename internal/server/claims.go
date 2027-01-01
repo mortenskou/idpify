@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 
@@ -38,7 +39,9 @@ func parseClaimsRequest(raw string) (*claimsRequest, error) {
 	if err := dec.Decode(&top); err != nil || top == nil {
 		return nil, fmt.Errorf("claims must be a JSON object with id_token and userinfo members")
 	}
-	if dec.More() {
+	// Only white space may follow the object. More() is false before a
+	// closing bracket, so a stray "}" or "]" is caught by reading on.
+	if _, err := dec.Token(); err != io.EOF {
 		return nil, fmt.Errorf("claims must be one JSON object")
 	}
 	cr := &claimsRequest{}
@@ -268,10 +271,12 @@ func splitConsent(granted string) (scope string, claims []string) {
 // narrowClaims drops from a claims request the held claims that neither
 // scope nor granted covers, so what the user unchecked is not issued.
 // Everything else (unknown claims, acr, sub, values) stays as sent.
+// A value that does not parse (the IdP checked it when it was accepted)
+// is dropped whole, never kept as sent.
 func narrowClaims(raw, scope string, granted []string) string {
 	var top map[string]any
 	if raw == "" || json.Unmarshal([]byte(raw), &top) != nil {
-		return raw
+		return ""
 	}
 	for _, member := range []string{"id_token", "userinfo"} {
 		claims, _ := top[member].(map[string]any)
@@ -283,7 +288,7 @@ func narrowClaims(raw, scope string, granted []string) string {
 	}
 	b, err := json.Marshal(top)
 	if err != nil {
-		return raw
+		return ""
 	}
 	return string(b)
 }

@@ -34,6 +34,7 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 ### Fixed
 
 - **Security review:** the source code was reviewed for security defects before this release; the entries marked *(security review)* are the fixes it led to.
+- **Claims parameter with text after the object** *(security review)*: a `claims` value with an extra `}` or `]` after its JSON object is refused with `invalid_request`, as other malformed values are. Before, it was accepted, and a claim the user unchecked on the consent page was still issued in the ID token and userinfo.
 - **Password at the second step** *(security review)*: a sign-in with a passkey that does not verify the user (a security key without a PIN) that then needs a second factor asks for the user's password on the second-step page, and enrollment is offered only when no password, code or unused passkey is left. Before, such a user was sent to enrollment, so whoever held the key could add an authenticator of their own and get an MFA session without the password.
 - **`expires_in` is rounded:** the token response's `expires_in` is the access token's lifetime rounded to the nearest second, so a one-hour token answers 3600; before, it was sometimes 3599.
 - **Provisioning log:** a SCIM request that gets no answer in time is always logged as `Timeout: no answer within …`; before, Go's HTTP client sometimes reported it as a bare `context deadline exceeded`.
