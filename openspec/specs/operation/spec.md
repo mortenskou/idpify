@@ -1544,3 +1544,11 @@ An account made through self sign-up (the Firebase toolkit's `accounts:signUp`) 
 - **GIVEN** `taken@example.com` signed up through the Firebase toolkit
 - **WHEN** the server starts with an `admin` block named `Taken@Example.com`, or with `seed_mode` `overwrite` and a user seed `taken@example.com` with `admin: true`
 - **THEN** the start fails with an error naming `taken@example.com` and self sign-up, while a `create` seed of the same name starts and leaves the account without the admin flag
+
+### Requirement: The store file is synced before it replaces the old one
+Every write of the JSON store MUST flush the new file to the disk before renaming it over the old one, so a crash or power loss leaves the old or the new file, never an empty or partial one. A failed flush SHALL count as a failed write: the change is undone and the old file stays.
+
+#### Scenario: The store file is synced before it replaces the old one
+- **GIVEN** a store kept in a file
+- **WHEN** a user is created, and then another while flushing the file fails
+- **THEN** the first write flushes the new file once, before it is in place; the second change fails, is not kept in memory, leaves the file as it was and leaves no temporary file
