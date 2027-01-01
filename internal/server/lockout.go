@@ -87,7 +87,8 @@ func (l *lockoutState) unlock(userID string) {
 	l.mu.Unlock()
 }
 
-// checkPassword checks pw for u, which exists. With lockout configured it
+// checkPassword checks pw for u, which exists, at the cost of one hash
+// whatever the answer (hashCheck). With lockout configured it
 // refuses a locked account before looking at the password (lockedFor > 0),
 // counts a wrong password and locks the account at the threshold, and
 // resets the count on success. A success is recorded only if the account
@@ -95,12 +96,15 @@ func (l *lockoutState) unlock(userID string) {
 func (s *Server) checkPassword(u *store.User, pw string) (ok bool, lockedFor time.Duration) {
 	lo := s.lockout.current()
 	if lo == nil {
-		return u.PasswordHash != "" && store.CheckPassword(u.PasswordHash, pw), 0
+		return s.hashCheck(u.PasswordHash, pw), 0
 	}
 	if d := s.lockout.lockedFor(u.ID, s.now()); d > 0 {
+		// The same cost as any other check, so a locked account cannot be
+		// told apart by time.
+		s.dummyCheck()
 		return false, d
 	}
-	ok = u.PasswordHash != "" && store.CheckPassword(u.PasswordHash, pw)
+	ok = s.hashCheck(u.PasswordHash, pw)
 	now := s.now()
 	l := &s.lockout
 	l.mu.Lock()

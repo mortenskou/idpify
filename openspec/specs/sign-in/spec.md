@@ -912,3 +912,11 @@ When the configuration has `lockout`, the current password a user gives to chang
 - **GIVEN** alice's account locked after three wrong current passwords on the account page
 - **WHEN** she submits the form with her correct current password and a new password
 - **THEN** the answer is 400 with "This account is locked after too many failed sign-ins. Try again in 60 seconds.", and her password is unchanged
+
+### Requirement: Every refused password costs one hash
+Every password check, and every CIBA user code check, MUST cost one hash at the configured cost whatever the answer: for an unknown user, a user without a password (or user code), a wrong password, and a locked account alike, so the time does not tell which usernames exist or which accounts are locked.
+
+#### Scenario: Every refused password costs one hash
+- **GIVEN** lockout after one wrong password, and `bob` without a password
+- **WHEN** the sign-in page gets an unknown username, `bob`, a wrong password for `alice`, and then `alice`'s right password while her account is locked
+- **THEN** each of the four checks costs one hash

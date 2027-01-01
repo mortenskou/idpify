@@ -212,6 +212,8 @@ type testHooks struct {
 	// beforeToolkitTokens runs before the Firebase toolkit mints a
 	// sign-in's tokens.
 	beforeToolkitTokens func()
+	// hashChecked runs for every password hash checked (hashCheck).
+	hashChecked func()
 }
 
 // setHooks changes the test hooks.
