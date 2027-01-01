@@ -443,6 +443,12 @@ func TestProfileGrantMatrix(t *testing.T) {
 		config.ProfileApple: {grants: []string{"authorization_code", "refresh_token"}},
 		// B2C: the code, refresh and client credentials grants (ROPC only
 		// through a ROPC user flow, not emulated).
+		// AD FS: code, refresh, client credentials, password, device code
+		// and on-behalf-of; no introspection, revocation, registration,
+		// PAR or DPoP.
+		config.ProfileADFS: {check: true, grants: []string{"authorization_code", "refresh_token", "client_credentials", "password", deviceGrantType, jwtBearerGrantType},
+			noDiscovery: []string{"introspection_endpoint", "revocation_endpoint", "registration_endpoint",
+				"pushed_authorization_request_endpoint", "require_pushed_authorization_requests"}},
 		config.ProfileB2C: {grants: []string{"authorization_code", "refresh_token", "client_credentials"},
 			noDiscovery: []string{"grant_types_supported", "introspection_endpoint", "revocation_endpoint", "registration_endpoint",
 				"pushed_authorization_request_endpoint", "require_pushed_authorization_requests", "userinfo_endpoint"}},

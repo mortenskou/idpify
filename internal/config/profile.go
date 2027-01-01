@@ -17,7 +17,7 @@ const (
 )
 
 // Profiles lists the accepted values of emulate.profile.
-var Profiles = []string{ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak, ProfileApple, ProfileB2C}
+var Profiles = []string{ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak, ProfileApple, ProfileB2C, ProfileADFS}
 
 // ProfileFaults are the client faults that only one profile has, by
 // profile. A client in the file may name one only with that profile.
@@ -31,6 +31,7 @@ var ProfileFaults = map[string][]string{
 	ProfileKeycloak: {"keycloak_no_audience", "keycloak_missing_roles"},
 	ProfileApple:    {"apple_string_booleans", "apple_no_user"},
 	ProfileB2C:      {"b2c_wrong_policy", "b2c_acr_policy"},
+	ProfileADFS:     {"adfs_access_issuer", "adfs_no_upn"},
 }
 
 // FaultProfile names the profile a fault belongs to, or "" for a fault
@@ -58,6 +59,7 @@ type Emulate struct {
 	Keycloak KeycloakSettings `json:"keycloak"`
 	Apple    AppleSettings    `json:"apple"`
 	B2C      B2CSettings      `json:"b2c"`
+	ADFS     ADFSSettings     `json:"adfs"`
 }
 
 // CognitoSettings are the Cognito profile's settings.
@@ -83,7 +85,7 @@ type EntraSettings struct {
 func (c *Config) checkEmulate() error {
 	e := &c.Emulate
 	switch e.Profile {
-	case "", ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak, ProfileApple, ProfileB2C:
+	case "", ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak, ProfileApple, ProfileB2C, ProfileADFS:
 	default:
 		return fmt.Errorf("emulate.profile %q is not one of: %s", e.Profile, strings.Join(Profiles, ", "))
 	}
@@ -113,6 +115,9 @@ func (c *Config) checkEmulate() error {
 		return err
 	}
 	if err := c.checkGoogle(); err != nil {
+		return err
+	}
+	if err := c.checkADFS(); err != nil {
 		return err
 	}
 	if err := c.checkB2C(); err != nil {

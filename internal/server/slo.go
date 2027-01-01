@@ -80,7 +80,8 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		c, err := s.store.Client(clientID)
-		if err != nil || !slices.Contains(c.PostLogoutRedirectURIs, postLogout) {
+		if err != nil || !(slices.Contains(c.PostLogoutRedirectURIs, postLogout) ||
+			s.prof.logoutToRedirectURIs && slices.Contains(c.RedirectURIs, postLogout)) {
 			s.logoutRefused(w, r, "You were signed out, but post_logout_redirect_uri is not registered for this client, so you were not sent back.")
 			return
 		}

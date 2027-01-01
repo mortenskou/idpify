@@ -240,7 +240,19 @@ check_b2c() {
   expect "ID token sub is the oid" "$(printf '%s' "$idt" | jq -r '.sub == .oid')" true
 }
 
-[ "$#" -gt 0 ] || set -- entra cognito okta auth0 google firebase keycloak apple b2c
+check_adfs() {
+  discovery "$IDP/adfs/.well-known/openid-configuration" "$IDP/adfs"
+  expect "key URL" "$jwks" "$IDP/adfs/discovery/keys"
+  expect "access_token_issuer" "$(curl -s "$IDP/adfs/.well-known/openid-configuration" | jq -r .access_token_issuer)" "http://localhost/adfs/services/trust"
+  tokens=$(test_token "openid")
+  idt=$(claims "$(printf '%s' "$tokens" | jq -r .id_token)")
+  at=$(claims "$(printf '%s' "$tokens" | jq -r .access_token)")
+  expect "ID token upn" "$(printf '%s' "$idt" | jq -r .upn)" "alice@localhost"
+  expect "access token iss" "$(printf '%s' "$at" | jq -r .iss)" "http://localhost/adfs/services/trust"
+  expect "access token aud" "$(printf '%s' "$at" | jq -r .aud)" "urn:microsoft:userinfo"
+}
+
+[ "$#" -gt 0 ] || set -- entra cognito okta auth0 google firebase keycloak apple b2c adfs
 for profile in "$@"; do
   echo "$profile:"
   start "$profile"

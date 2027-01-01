@@ -150,6 +150,7 @@ var profileSamples = map[string]string{
 	"keycloak": keycloakBlock,
 	"apple":    appleWith(""),
 	"b2c":      b2cWith(""),
+	"adfs":     adfsBlock,
 	// With the Identity Toolkit, so its routes are checked too.
 	"firebase": firebaseWith(`"toolkit_client": "web"`) +
 		`"clients": [{"client_id": "web", "client_secret": "s", "redirect_uris": ["http://app.test/cb"]}],`,
@@ -196,7 +197,9 @@ func TestProfileRoutesLiteral(t *testing.T) {
 			if path == "" {
 				path = rt.pattern
 			}
-			if strings.ContainsAny(rt.pattern, "{}") {
+			// {$} at the end only makes a pattern ending in a slash exact
+			// (AD FS's trailing-slash paths); it is no wildcard.
+			if strings.ContainsAny(strings.TrimSuffix(rt.pattern, "/{$}"), "{}") {
 				t.Errorf("profile %s: pattern %q has a wildcard", name, rt.pattern)
 			}
 			for _, own := range ownPrefixes {

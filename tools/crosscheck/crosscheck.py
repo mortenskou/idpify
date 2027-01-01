@@ -582,6 +582,12 @@ if __name__ == "__main__":
     out = sys.argv[1]
     check_signed_response(os.path.join(out, "unit.xml"), "unit response")
     check_signed_response(os.path.join(out, "e2e.xml"), "e2e response")
+    # The AD FS profile's SAML Response from /adfs/ls/: signed, and issued
+    # by the Federation Service Identifier.
+    check_signed_response(os.path.join(out, "adfs.xml"), "adfs response")
+    issuers = [e.text for e in etree.parse(os.path.join(out, "adfs.xml")).getroot().iter(f"{{{SAML}}}Issuer")]
+    report("adfs response: issued by http://{host}/adfs/services/trust",
+           len(issuers) == 2 and all(i.startswith("http://") and i.endswith("/adfs/services/trust") for i in issuers), str(issuers))
     check_encrypted(os.path.join(out, "enc", "resp.xml"), os.path.join(out, "enc", "sp.key"))
     check_encrypted_ids(os.path.join(out, "enc"))
     check_rotation(os.path.join(out, "rot"))
