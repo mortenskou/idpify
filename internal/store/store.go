@@ -287,6 +287,9 @@ type Store struct {
 	mu   sync.RWMutex
 	path string // empty = in memory
 	d    data
+	// sync flushes the new file to the disk before it replaces the old
+	// one; nil is (*os.File).Sync. Tests replace it.
+	sync func(*os.File) error
 }
 
 // Open loads (or creates) the store. path "" keeps everything in memory.
@@ -336,7 +339,25 @@ func (s *Store) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	// Written and synced before the rename, so a crash or power loss
+	// leaves the old file or the new one, never an empty or partial one.
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		sync := s.sync
+		if sync == nil {
+			sync = (*os.File).Sync
+		}
+		err = sync(f)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, s.path)
