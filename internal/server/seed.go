@@ -25,6 +25,14 @@ func (s *Server) seed(st *store.Store) error {
 
 // seedFrom seeds st from cfg's admin block and seeds: the configuration's,
 // or a snapshot's (restoreSnapshot).
+// errSignedUp refuses to seed over an account its user made through
+// self sign-up: taking it over would give the seed's rights (an admin
+// flag, a known password) to an account whose passkeys, second factor and
+// sessions belong to whoever signed up.
+func errSignedUp(u *store.User) error {
+	return fmt.Errorf("the configuration names %q, an account made through self sign-up; delete that account or choose another username", u.Username)
+}
+
 func (s *Server) seedFrom(st *store.Store, cfg *config.Config) error {
 	if err := checkSeedIDs(st, cfg); err != nil {
 		return err
@@ -48,6 +56,8 @@ func (s *Server) seedFrom(st *store.Store, cfg *config.Config) error {
 		s.log.Info("created admin from config", "username", a.Username)
 	case err != nil:
 		return err
+	case existing.SignedUp:
+		return errSignedUp(existing)
 	default:
 		updated, err := st.UpdateUser(existing.ID, func(u *store.User) error {
 			u.Admin, u.Managed, u.Disabled = true, true, false
@@ -137,6 +147,8 @@ func (s *Server) seedUser(st *store.Store, us config.UserSeed, overwrite bool) e
 		return err
 	case !overwrite:
 		return nil
+	case existing.SignedUp:
+		return errSignedUp(existing)
 	}
 	updated, err := st.UpdateUser(existing.ID, func(u *store.User) error {
 		u.Username = us.Username

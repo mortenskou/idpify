@@ -52,7 +52,7 @@ func (s *Server) handleToolkitSignUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.store.CreateUser(&store.User{Username: email, Email: email, Name: toolkitString(m, "displayName"),
-		PasswordHash: hash, Claims: map[string]any{"email_verified": false}})
+		PasswordHash: hash, Claims: map[string]any{"email_verified": false}, SignedUp: true})
 	switch {
 	case errors.Is(err, store.ErrExists):
 		writeToolkitError(w, toolkitFail("EMAIL_EXISTS", ""))

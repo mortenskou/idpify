@@ -1536,3 +1536,11 @@ The description's operations MUST be exactly the test API's endpoints, each MUST
 - **GIVEN** the description
 - **WHEN** its structure is checked
 - **THEN** operation IDs are unique, every `{name}` in a path is a declared path parameter and no other is declared, every `$ref` resolves, every operation has a summary and a success answer, and every keyed operation has a 401 answer; a document breaking one of these fails the check naming the operation
+
+### Requirement: Seeding never takes over a signed-up account
+An account made through self sign-up (the Firebase toolkit's `accounts:signUp`) MUST be marked as such. A start whose `admin` block, or a user seed under `seed_mode` `overwrite`, names such an account (in any letter case) MUST stop with an error naming the username; a user seed under `seed_mode` `create` SHALL leave the account unchanged.
+
+#### Scenario: Seed names a signed-up account
+- **GIVEN** `taken@example.com` signed up through the Firebase toolkit
+- **WHEN** the server starts with an `admin` block named `Taken@Example.com`, or with `seed_mode` `overwrite` and a user seed `taken@example.com` with `admin: true`
+- **THEN** the start fails with an error naming `taken@example.com` and self sign-up, while a `create` seed of the same name starts and leaves the account without the admin flag
