@@ -58,8 +58,9 @@ const entraSPARefresh = 24 * time.Hour
 
 // entraRefreshScope is the Entra profile's refreshScope: without a scope
 // the grant's own; otherwise the request's OIDC scopes, each of which the
-// grant must have, and the scopes of the first API it names (the others
-// are dropped, as Entra returns a token for the first resource only).
+// grant must have, the scopes of the first API it names (the others are
+// dropped, as Entra returns a token for the first resource only), and
+// other scopes only when the grant has them.
 func entraRefreshScope(s *Server, c *store.Client, u *store.User, g *refreshGrant, req string) (string, int, *oauthError) {
 	if strings.TrimSpace(req) == "" {
 		return g.Scope, 0, nil
@@ -75,7 +76,8 @@ func entraRefreshScope(s *Server, c *store.Client, u *store.User, g *refreshGran
 			kept = append(kept, sc)
 			continue
 		}
-		if id, _, ok := apiScopeParts(sc); ok {
+		id, _, ok := apiScopeParts(sc)
+		if ok {
 			if api, err := s.store.Client(id); err == nil && len(api.APIScopes) > 0 {
 				if first == "" {
 					first = id
@@ -85,6 +87,9 @@ func entraRefreshScope(s *Server, c *store.Client, u *store.User, g *refreshGran
 				}
 				apiScopes = append(apiScopes, sc)
 			}
+		} else if !slices.Contains(granted, sc) {
+			// Neither an OIDC nor an API scope: only one the grant has.
+			return "", aadstsConsent, &oauthError{400, "invalid_grant", fmt.Sprintf("the user has not consented to %q for this app: it was not in the original grant; sign in again to ask for it", sc)}
 		}
 		kept = append(kept, sc)
 	}

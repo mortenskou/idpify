@@ -117,6 +117,19 @@ func TestEntraRefreshUnagreedAPI(t *testing.T) {
 	}
 }
 
+// Spec: emulation-profiles / Scope outside the grant at refresh
+func TestEntraRefreshUngrantedScope(t *testing.T) {
+	t.Parallel()
+	e := entraRefreshEnv(t, nil)
+	_, tok := e.codeFlow(tenantAuthorize, tenantToken, "openid offline_access")
+	rt := tok["refresh_token"].(string)
+	st, out := e.refreshScoped(tenantToken, rt, "openid custom.scope", "web", "web-secret")
+	wantAADSTS(t, "a scope that was never granted", st, out, 400, "invalid_grant", 65001)
+	if st, out := e.refreshScoped(tenantToken, rt, "openid offline_access", "web", "web-secret"); st != 200 {
+		t.Fatalf("refresh with granted scopes: %d %v", st, out)
+	}
+}
+
 // Spec: emulation-profiles / Old refresh token still works
 func TestEntraRefreshReuse(t *testing.T) {
 	t.Parallel()
