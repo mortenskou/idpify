@@ -57,7 +57,7 @@ func generateAlgKey(alg string) (*jose.Signer, error) {
 	case jose.EdDSA:
 		_, key, err = ed25519.GenerateKey(rand.Reader)
 	default:
-		key, err = rsa.GenerateKey(rand.Reader, 2048)
+		key, err = newRSAKey()
 	}
 	if err != nil {
 		return nil, err

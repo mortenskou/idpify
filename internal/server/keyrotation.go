@@ -1,7 +1,6 @@
 package server
 
 import (
-	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
@@ -115,7 +114,7 @@ func (s *Server) rotateKeys() (*keySnapshot, error) {
 // rotateLocked is rotateKeys with keyMu held.
 func (s *Server) rotateLocked() (*keySnapshot, error) {
 	old := s.keys()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := newRSAKey()
 	if err != nil {
 		return nil, err
 	}
