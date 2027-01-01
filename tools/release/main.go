@@ -438,6 +438,12 @@ func build(o buildOptions) error {
 	if len(docs) == 0 {
 		return fmt.Errorf("no documentation pages in %s", filepath.Join(o.Root, "docs"))
 	}
+	// So does the test API's OpenAPI description, which the pages link.
+	openapi := filepath.Join(o.Root, "docs", "test-api.openapi.json")
+	if _, err := os.Stat(openapi); err != nil {
+		return fmt.Errorf("the test API's OpenAPI description: %w", err)
+	}
+	docs = append(docs, openapi)
 	if _, err := os.Stat(filepath.Join(o.Root, "CHANGELOG.md")); err != nil {
 		return fmt.Errorf("CHANGELOG.md: %w", err)
 	}

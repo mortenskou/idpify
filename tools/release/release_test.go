@@ -253,6 +253,8 @@ func docPages(t *testing.T) []string {
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("no documentation pages: %v", err)
 	}
+	// The test API's OpenAPI description travels with the pages.
+	paths = append(paths, filepath.Join(repoRoot, "docs", "test-api.openapi.json"))
 	var pages []string
 	for _, p := range paths {
 		pages = append(pages, filepath.Base(p))
@@ -281,6 +283,9 @@ func TestBuildArchivesCarryDocs(t *testing.T) {
 		}
 		if !packed[dir+"/CHANGELOG.md"] {
 			t.Errorf("%s: CHANGELOG.md missing", archiveName(tg))
+		}
+		if !packed[dir+"/docs/test-api.openapi.json"] {
+			t.Errorf("%s: docs/test-api.openapi.json missing", archiveName(tg))
 		}
 		readme, err := os.ReadFile(filepath.Join(extracted, "README.md"))
 		if err != nil {

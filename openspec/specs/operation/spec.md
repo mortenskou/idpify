@@ -710,7 +710,7 @@ A panic while handling a request MUST produce a 500 response that does not inclu
 - **THEN** the response is 500
 
 ### Requirement: The test API is off unless a key is configured
-The endpoints under `/test/` SHALL exist only when `test_mode.api_key` is set, and MUST answer 404 otherwise. A configured key MUST be at least 16 characters, or loading fails naming the setting. Each request MUST carry `Authorization: Bearer <api_key>`; a missing or wrong key MUST be answered with 401 and change nothing. The key SHALL be compared in constant time. The server SHALL log a warning at start when the API is on.
+The endpoints under `/test/` SHALL exist only when `test_mode.api_key` is set, and MUST answer 404 otherwise. A configured key MUST be at least 16 characters, or loading fails naming the setting. Requests MUST carry `Authorization: Bearer <api_key>` (except a browser sign-in link and the OpenAPI description); a missing or wrong key MUST get 401 and change nothing. The key SHALL be compared in constant time, and the server SHALL log a warning at start when the API is on.
 
 #### Scenario: API off
 - **GIVEN** no `test_mode.api_key`
@@ -1505,3 +1505,34 @@ The configuration SHALL accept `password_hashing.iterations`, from 1,000 to 10,0
 - **GIVEN** `password_hashing.iterations` 1000
 - **WHEN** a password is checked for a username that does not exist
 - **THEN** the check computes a hash with 1000 iterations
+
+### Requirement: OpenAPI description of the test API
+With the test API on, `GET /test/openapi.json` SHALL answer 200, without the key, with the OpenAPI 3.1 document of the repository's documentation (`application/json`), its `servers` naming the issuer. It SHALL describe each test API endpoint's method, path, path parameters, request body, answers and security (the bearer key, or none for the keyless endpoints). Without a test API key the path MUST answer 404 like every test path.
+
+#### Scenario: Description served
+- **GIVEN** a test API key and the issuer `http://127.0.0.1:<port>`
+- **WHEN** a client gets `/test/openapi.json` without the key
+- **THEN** the answer is 200 JSON with `openapi` `3.1.0`, `servers[0].url` the issuer, and an operation for `POST /test/reset` that requires the bearer key
+
+#### Scenario: Description without the test API
+- **GIVEN** no test API key
+- **WHEN** a client gets `/test/openapi.json`
+- **THEN** the answer is 404
+
+### Requirement: The description is kept in step
+The description's operations MUST be exactly the test API's endpoints, each MUST have a row in the documentation's test API tables, and its structure MUST follow the OpenAPI rules it relies on. Checks SHALL fail naming the operation that breaks one of these.
+
+#### Scenario: Every endpoint described
+- **GIVEN** the test API's endpoints and the description
+- **WHEN** they are compared
+- **THEN** each endpoint has exactly one operation and each operation names an endpoint: a keyed operation asked without the key gets 401 from a running server, and one that is neither gets the check failing, naming it
+
+#### Scenario: Description and docs agree
+- **GIVEN** the description and the test API tables of the documentation
+- **WHEN** they are compared
+- **THEN** every operation has a table row and every row an operation; a missing one fails the check naming the method and path
+
+#### Scenario: Description well formed
+- **GIVEN** the description
+- **WHEN** its structure is checked
+- **THEN** operation IDs are unique, every `{name}` in a path is a declared path parameter and no other is declared, every `$ref` resolves, every operation has a summary and a success answer, and every keyed operation has a 401 answer; a document breaking one of these fails the check naming the operation

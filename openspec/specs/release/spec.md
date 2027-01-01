@@ -4,6 +4,7 @@
 How IdPify is distributed and released: the module, the version a binary reports, the repository's release files and documentation checks, the release pipeline, the versioning policy and the usage examples.
 
 ## Requirements
+
 ### Requirement: Installable by its public module path
 The module SHALL be named `github.com/mortenskou/idpify`, so that `go install github.com/mortenskou/idpify@<version>` builds a binary named `idpify`. All packages of the project MUST be importable under that path and no package MUST still use the old bare `idpify` path.
 
@@ -75,12 +76,12 @@ Every relative link in the README, the pages under `docs/`, the examples' README
 - **THEN** it fails naming both broken links, and not the one in the code block
 
 ### Requirement: Archives carry the documentation
-Every release archive SHALL hold the pages under `docs/` in a `docs` folder next to `README.md`, and `CHANGELOG.md` next to `README.md`, so that the README's links to them work in an unpacked archive. A build from a source tree without documentation pages MUST fail before any archive is written.
+Every release archive SHALL hold the pages under `docs/` and the test API's OpenAPI description in a `docs` folder next to `README.md`, and `CHANGELOG.md` next to `README.md`, so that the README's links to them work in an unpacked archive. A build from a source tree without documentation pages MUST fail before any archive is written.
 
 #### Scenario: Documentation packed
 - **GIVEN** the tag `v1.2.3` and the repository
 - **WHEN** a release build runs
-- **THEN** each archive holds every `docs/*.md` page under `docs/` and `CHANGELOG.md`, and every `docs/` link in the packed README names a packed page
+- **THEN** each archive holds every `docs/*.md` page and `docs/test-api.openapi.json` under `docs/` and `CHANGELOG.md`, and every `docs/` link in the packed README names a packed page
 
 #### Scenario: Documentation missing
 - **GIVEN** a source tree without a `docs` folder

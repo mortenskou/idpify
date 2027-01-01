@@ -83,7 +83,8 @@ curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" http://localhost:8080/test/
 |---|---|
 | `POST /test/users`, `PATCH /test/users/{username}`, `DELETE /test/users/{username}` | Creates, changes or deletes a user (JSON body: `username`, `password`, `email`, `name`, `groups`, `claims`, `disabled`, `admin`, `ciba_user_code` (at least 4 characters; `""` removes it); a change applies only the fields given) and provisions it. Answers `{"id", "username", "provisioning": [{"target", "succeeded", "failed"}]}`, with `"held": true` for a target in [quarantine](#cycles-and-quarantine) that held the change back. The configured admin can't be changed or deleted (400). |
 | `POST /test/provisioning/{target}/sync` | Provision now; with `{"restart": true}`, Restart provisioning. Answers `{"target", "succeeded", "failed"}`. |
-| `POST /test/provisioning/{target}/users/{username}` | Provisions one user on demand. `DELETE` deprovisions the user at that app. |
+| `POST /test/provisioning/{target}/users/{username}` | Provisions one user on demand. |
+| `DELETE /test/provisioning/{target}/users/{username}` | Deprovisions the user at that app. |
 | `PATCH /test/provisioning/{target}` | `{"enabled": false}` or `true` switches the target off or on; sends nothing. |
 | `GET /test/provisioning/{target}` | The target's `enabled`, `cycle_interval`, `next_cycle` (null without cycles, switched off or in quarantine) and `quarantine` (`since`, `reason`, `next_retry`, `switched_off_at`; null when not in quarantine). |
 | `GET /test/provisioning/{target}/log?after=<seq>` | The log as JSON, newest first, only entries after `seq` when given. |
