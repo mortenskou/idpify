@@ -1337,8 +1337,8 @@ func (c *Config) AlgorithmEnabled(alg string) bool {
 }
 
 // ClientAlgorithms returns the algorithms a client's ID token and access
-// token settings may name: the enabled ones, or only RS256 under the Google
-// and Firebase profiles, as Google signs with RS256 only.
+// token settings may name: the enabled ones, or only RS256 under the Google,
+// Firebase and Apple profiles, as Google and Apple sign with RS256 only.
 func (c *Config) ClientAlgorithms() []string {
 	if c.rs256Profile() {
 		return []string{jose.RS256}
@@ -1368,7 +1368,8 @@ func (c *Config) hs256Profile() bool {
 
 // profileNames are the providers' names for messages.
 var profileNames = map[string]string{ProfileEntra: "Entra", ProfileCognito: "Cognito", ProfileOkta: "Okta",
-	ProfileAuth0: "Auth0", ProfileGoogle: "Google", ProfileFirebase: "Firebase", ProfileKeycloak: "Keycloak"}
+	ProfileAuth0: "Auth0", ProfileGoogle: "Google", ProfileFirebase: "Firebase", ProfileKeycloak: "Keycloak",
+	ProfileApple: "Apple"}
 
 // FaultHS256Secret is the client fault that signs with HS256 keyed with
 // the client's secret.
@@ -1403,7 +1404,7 @@ func CheckClientSecretAlgs(public bool, authMethod, secret, idAlg, fault string)
 // only.
 func (c *Config) rs256Profile() bool {
 	p := c.Profile()
-	return p == ProfileGoogle || p == ProfileFirebase
+	return p == ProfileGoogle || p == ProfileFirebase || p == ProfileApple
 }
 
 // AuthClientSecretJWT is the client authentication method with an

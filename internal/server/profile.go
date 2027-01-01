@@ -272,7 +272,27 @@ type profile struct {
 	noDiscovery []string
 	// noDPoP: the provider has no DPoP. At the provider surface a proof
 	// is ignored (tokens stay Bearer) and discovery does not list it.
-	noDPoP bool
+	// clientSecretJWT: at the provider's paths a client authenticates
+	// with a client_secret that is a JWT it signs (Apple's,
+	// appleClientSecret), not a shared secret.
+	// authzRules replaces IdPify's response type rules (and its client
+	// permission and nonce rules for id_token) at the provider's
+	// authorization path: a refusal's error code and description, or "".
+	authzRules func(q url.Values, rt responseType, rtOK bool) (code, desc string)
+	// cancelError is the error a cancelled sign-in answers at the
+	// provider's path, with no description ("" keeps access_denied).
+	cancelError string
+	// firstAuthorization runs before a provider request's answer: it may
+	// answer itself (done), or return the request to answer.
+	firstAuthorization func(s *Server, w http.ResponseWriter, r *http.Request, p *Pending, sess *Session) (*Pending, bool)
+	// authzResponse adds members to a provider request's successful
+	// authorization response.
+	authzResponse   func(s *Server, p *Pending, sess *Session, params map[string]string)
+	clientSecretJWT bool
+	// bareErrors: the token endpoint and revocation answer an error at the
+	// provider's paths as 400 with {"error": code} only (Apple's).
+	bareErrors bool
+	noDPoP     bool
 	// mtls: the provider offers mutual TLS client authentication and
 	// certificate-bound tokens at its paths (RFC 8705). Without it the
 	// provider surface refuses them and discovery does not list them.
@@ -328,6 +348,9 @@ type claimCtx struct {
 	// front says the token is returned by the authorization endpoint
 	// (implicit and hybrid responses).
 	front bool
+	// first says the token comes from the user's first authorization of
+	// the client (Apple profile).
+	first bool
 }
 
 // route is one profile endpoint. alias names the root path of the CORS
@@ -352,6 +375,7 @@ var profiles = map[string]*profile{
 	config.ProfileGoogle:   &googleProfile,
 	config.ProfileFirebase: &firebaseProfile,
 	config.ProfileKeycloak: &keycloakProfile,
+	config.ProfileApple:    &appleProfile,
 }
 
 // profileFor returns the profile the configuration chooses. Loading has
@@ -640,8 +664,11 @@ func (s *Server) refuseProviderGrant(w http.ResponseWriter, r *http.Request) boo
 // lacks, noDiscovery members and DPoP.
 func (s *Server) providerDiscovery(doc map[string]any) {
 	p := s.prof
-	// The provider paths ignore the claims parameter.
-	doc["claims_parameter_supported"] = false
+	// The provider paths ignore the claims parameter (a document that
+	// lists its members, as Apple's, has no such member).
+	if _, ok := doc["claims_parameter_supported"]; ok {
+		doc["claims_parameter_supported"] = false
+	}
 	lacks := func(g string) bool { return p.grants != nil && !slices.Contains(p.grants, g) }
 	if g, ok := doc["grant_types_supported"].([]string); ok {
 		doc["grant_types_supported"] = slices.DeleteFunc(slices.Clone(g), func(g string) bool {
@@ -674,8 +701,11 @@ func (s *Server) providerDiscovery(doc map[string]any) {
 		doc["response_modes_supported"] = slices.DeleteFunc(slices.Clone(m), func(m string) bool { return slices.Contains(jarmModes, m) })
 	}
 	delete(doc, "authorization_signing_alg_values_supported")
-	// The providers take only their pushed request URIs.
-	doc["request_uri_parameter_supported"] = false
+	// The providers take only their pushed request URIs (a document that
+	// lists its members, as Apple's, has no such member).
+	if _, ok := doc["request_uri_parameter_supported"]; ok {
+		doc["request_uri_parameter_supported"] = false
+	}
 	delete(doc, "require_request_uri_registration")
 	// No emulated provider signs userinfo or encrypts ID tokens.
 	delete(doc, "userinfo_signing_alg_values_supported")

@@ -1,0 +1,21 @@
+{{define "header"}}
+<div>
+  <h1>Share your email?</h1>
+  <p class="app-lead"><strong>{{.D.AppName}}</strong> would like your email address. It gets the one you choose now, and in every sign-in after this one.</p>
+</div>
+{{end}}
+{{define "content"}}
+<form method="post" action="/auth/authorize/email" class="app-stack">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="req" value="{{.D.Req}}">
+  <dl class="app-kv">
+    <dt>Share my email</dt><dd><code>{{.D.Email}}</code></dd>
+    <dt>Hide my email</dt><dd><code>{{.D.Relay}}</code><span class="app-small app-muted"> forwards to your email; the app never sees your address</span></dd>
+  </dl>
+  <p class="app-small app-muted">Signed in as {{.User.Username}}. Sign in with Apple asks this only the first time you use an app.</p>
+  <div class="app-stack app-stack--tight">
+    <button class="ma-btn ma-btn--lg ma-btn--primary app-block" name="email_choice" value="share">Share my email</button>
+    <button class="ma-btn ma-btn--lg ma-btn--secondary app-block" name="email_choice" value="hide">Hide my email</button>
+  </div>
+</form>
+{{end}}

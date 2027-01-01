@@ -210,7 +210,21 @@ check_keycloak() {
   expect "a wrong password" "$err" "Invalid user credentials"
 }
 
-[ "$#" -gt 0 ] || set -- entra cognito okta auth0 google firebase keycloak
+check_apple() {
+  discovery "$IDP/.well-known/openid-configuration" https://appleid.apple.com
+  expect "key URL" "$jwks" "$IDP/auth/keys"
+  # Apple's token path has the code and refresh grants only, and answers
+  # an error with nothing but its code: the tokens come from the test API.
+  expect "password grant at /auth/token" "$(curl -s -d grant_type=password -d client_id=app "$IDP/auth/token")" '{"error":"unsupported_grant_type"}'
+  tokens=$(test_token "openid email")
+  idt=$(claims "$(printf '%s' "$tokens" | jq -r .id_token)")
+  expect "ID token iss" "$(printf '%s' "$idt" | jq -r .iss)" https://appleid.apple.com
+  printf '%s' "$idt" | jq -r .sub | grep -Eq '^[0-9]{6}\.[0-9a-f]{32}\.[0-9]{4}$' || fail "sub is not in Apple's form"
+  echo "   ID token sub: $(printf '%s' "$idt" | jq -r .sub)"
+  expect "ID token nonce_supported" "$(printf '%s' "$idt" | jq -r .nonce_supported)" true
+}
+
+[ "$#" -gt 0 ] || set -- entra cognito okta auth0 google firebase keycloak apple
 for profile in "$@"; do
   echo "$profile:"
   start "$profile"

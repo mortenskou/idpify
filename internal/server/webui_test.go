@@ -233,6 +233,12 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 	res, body = kb.get(kcOIDC + "/logout?client_id=web")
 	add("keycloak_logout", body, res.StatusCode, false)
 
+	// Apple's email choice on the first authorization.
+	ap := newApple(t, "", nil)
+	abr, _ := ap.signIn("alice", "alice-pass")
+	res, body = abr.follow(abr.get("/auth/authorize?" + appleQuery("email", "form_post").Encode()))
+	add("apple_email", body, res.StatusCode, false)
+
 	// The overview with a rotation schedule, after a rotation, so the card
 	// shows the next rotation and the retirement.
 	re := newEnvCfg(t, withRotation(24*time.Hour, 2*time.Hour))

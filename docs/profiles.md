@@ -1,6 +1,6 @@
 # Emulation profiles
 
-How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In, Firebase Authentication or a Keycloak realm against IdPify.
+How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In, Firebase Authentication, a Keycloak realm or Sign in with Apple against IdPify.
 
 - [Loopback redirect URIs](#loopback-redirect-uris)
 - [Account picker (Entra and Google)](#account-picker-entra-and-google)
@@ -11,6 +11,7 @@ How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-
 - [Replacing Google Sign-In](#replacing-google-sign-in)
 - [Replacing Firebase Authentication](#replacing-firebase-authentication)
 - [Replacing Keycloak](#replacing-keycloak)
+- [Replacing Sign in with Apple](#replacing-sign-in-with-apple)
 
 An emulation profile makes IdPify present the protocol surface of a hosted identity provider: its issuer, endpoint paths, discovery documents, claims and SAML attribute names. An app built against that provider can then be tested without changing its configuration beyond the host. This is compatibility with the provider's protocols for testing; IdPify is not affiliated with any provider, and shows no provider branding. Provider and product names are trademarks of their owners and are used only to say what is emulated.
 
@@ -21,8 +22,8 @@ An emulation profile makes IdPify present the protocol surface of a hosted ident
 }
 ```
 
-- **The profiles:** `none` (the default, also when `profile` is empty or the block is left out), `entra` ([Replacing Entra ID](#replacing-entra-id)), `cognito` ([Replacing Amazon Cognito](#replacing-amazon-cognito)), `okta` ([Replacing Okta](#replacing-okta)), `auth0` ([Replacing Auth0](#replacing-auth0)), `google` ([Replacing Google Sign-In](#replacing-google-sign-in)), `firebase` ([Replacing Firebase Authentication](#replacing-firebase-authentication)) and `keycloak` ([Replacing Keycloak](#replacing-keycloak)). Each profile's settings are an object under `emulate` named after it. They are checked when the file is loaded, even for a profile that is not chosen, and a chosen profile without its required settings stops the server with a message naming the setting.
-- **IdPify's own endpoints stay:** the web UI, `/static/`, the test API, SAML and the root OIDC endpoints work as without a profile, except the root paths a profile presents as its provider's (Google's `/token`, `/revoke` and discovery; root discovery under the Auth0 profile and Okta's `org` server). A profile's endpoints are extra paths next to them, and tokens from either are the same.
+- **The profiles:** `none` (the default, also when `profile` is empty or the block is left out), `entra` ([Replacing Entra ID](#replacing-entra-id)), `cognito` ([Replacing Amazon Cognito](#replacing-amazon-cognito)), `okta` ([Replacing Okta](#replacing-okta)), `auth0` ([Replacing Auth0](#replacing-auth0)), `google` ([Replacing Google Sign-In](#replacing-google-sign-in)), `firebase` ([Replacing Firebase Authentication](#replacing-firebase-authentication)), `keycloak` ([Replacing Keycloak](#replacing-keycloak)) and `apple` ([Replacing Sign in with Apple](#replacing-sign-in-with-apple)). Each profile's settings are an object under `emulate` named after it. They are checked when the file is loaded, even for a profile that is not chosen, and a chosen profile without its required settings stops the server with a message naming the setting.
+- **IdPify's own endpoints stay:** the web UI, `/static/`, the test API, SAML and the root OIDC endpoints work as without a profile, except the root paths a profile presents as its provider's (Google's `/token`, `/revoke` and discovery; root discovery under the Auth0 and Apple profiles and Okta's `org` server). A profile's endpoints are extra paths next to them, and tokens from either are the same.
 - **The provider's paths offer only what the provider offers:** there, a grant the provider lacks is refused with the provider's error, discovery leaves out what it lacks, and a DPoP proof is ignored (tokens stay `Bearer`) where it has no DPoP, so an app set up to use something its provider doesn't have fails in tests as it would in production. IdPify's other root paths and the test API keep every feature on purpose: to use the password grant, CIBA or token exchange under any profile, send it to `/token` (its tokens carry the profile's issuer and claims) or use `/test/token`. Faults work everywhere. Where a provider doesn't document its error text, the error code follows RFC 6749 and the description is IdPify's; don't test for it.
 
 | Profile | The provider's token path refuses | Its discovery leaves out | DPoP proofs |
@@ -34,8 +35,9 @@ An emulation profile makes IdPify present the protocol surface of a hosted ident
 | `google` | at `/token`, client credentials, the password grant, CIBA, RFC 8693 and on-behalf-of: 400 `unsupported_grant_type` | the other grant types, introspection, registration, PAR, CIBA, DPoP | ignored |
 | `firebase` | nothing: Firebase has no OAuth server of its own, so IdPify's flows issue its tokens | nothing | as at `/token` |
 | `keycloak` | on-behalf-of and any other grant Keycloak lacks: 400 `unsupported_grant_type` `Unsupported grant_type` | the `jwt-bearer` grant type | as at `/token` |
+| `apple` | at `/auth/token`, anything but `authorization_code` and `refresh_token`: 400 `{"error":"unsupported_grant_type"}` and nothing else | Apple's document lists its own members only: no grant types, userinfo, introspection, registration, PAR, device authorization, CIBA or DPoP | ignored |
 
-- **Mutual TLS:** only the Keycloak realm's paths offer [mutual TLS](oidc.md#mutual-tls) client authentication and certificate-bound tokens. The other providers' paths refuse a `tls_client_auth` or `self_signed_tls_client_auth` client with 401 `invalid_client` and a client with `tls_client_certificate_bound_access_tokens` with 400 `invalid_request`, and their discovery lists neither (Entra, Cognito, Google and Firebase have no mTLS; Okta and Auth0 offer it at a separate host IdPify does not emulate).
+- **Mutual TLS:** only the Keycloak realm's paths offer [mutual TLS](oidc.md#mutual-tls) client authentication and certificate-bound tokens. The other providers' paths refuse a `tls_client_auth` or `self_signed_tls_client_auth` client with 401 `invalid_client` and a client with `tls_client_certificate_bound_access_tokens` with 400 `invalid_request`, and their discovery lists neither (Entra, Cognito, Google, Firebase and Apple have no mTLS; Okta and Auth0 offer it at a separate host IdPify does not emulate).
 - **Upgrading:** earlier versions accepted every grant at a profile's token path and listed every feature in its discovery. A test that used a grant from the table there now gets the provider's error: send it to `/token` instead, or, under the Google profile, where `/token` is Google's, get its tokens from `/test/token`.
 - **One profile per server.** A server has one OIDC issuer, and the profile decides it. To test an app that signs in through two providers, run two instances, each with its own small config file:
 
@@ -390,3 +392,52 @@ Settings (the code flow, refresh, userinfo, introspection and sign-out are check
 Not emulated: the Admin REST API and the Account Console, the login-status iframe and third-party-cookie check pages, wildcards in redirect URIs, composite roles, client scopes beyond those above, identity brokering and user federation, UMA and the authorization services, token exchange's Keycloak-specific parameters, and Keycloak's login, error and account pages.
 
 Example: [`examples/emulate-keycloak`](../examples/emulate-keycloak/).
+
+## Replacing Sign in with Apple
+
+Choose the Apple profile, and an app that offers Sign in with Apple on the web (Apple's REST API at `appleid.apple.com`, or Sign in with Apple JS) can use IdPify with only its URLs changed. This is compatibility with Apple's sign-in protocol for testing; IdPify is not affiliated with Apple, and shows no Apple branding.
+
+```json
+"emulate": {"profile": "apple", "apple": {"team_id": "EXAMPLE123", "issuer": "provider", "real_user_status": 2}}
+```
+
+`team_id` is required: ten upper-case letters or digits, the team ID from the app's Apple developer account. `issuer` and `real_user_status` are optional.
+
+Apple's paths are served on IdPify's host, next to IdPify's own:
+
+| Path | What |
+|---|---|
+| `/auth/authorize` | authorization, with Apple's rules (below) |
+| `/auth/token` | token, with the code and refresh grants only and Apple's client secret |
+| `/auth/revoke` | revocation: 200 with an empty body |
+| `/auth/keys` | JWKS |
+| `/.well-known/openid-configuration` | discovery: Apple's document, with exactly Apple's members and these paths |
+
+A client is set up as a `private_key_jwt` client whose `jwks` holds the public half of the app's signing key (the `.p8` key from the developer account), with its key ID as `kid`:
+
+```json
+{"client_id": "com.example.web", "redirect_uris": ["https://app.example/callback"], "token_endpoint_auth_method": "private_key_jwt",
+ "jwks": {"keys": [{"kty": "EC", "crv": "P-256", "kid": "ABC123DEFG", "x": "…", "y": "…"}]}}
+```
+
+- **Issuer:** `https://appleid.apple.com` in every ID token, in discovery and in the `iss` authorization response parameter, which Apple libraries compare. For generic OIDC libraries that want discovery's `issuer` to be its URL, set `"issuer": "local"`. Tokens that claim Apple's issuer are signed with IdPify's key: only an app told to fetch its keys from IdPify accepts them. Never point a production app's key URL at a test IdP.
+- **Client secret:** at `/auth/token` and `/auth/revoke` the app sends `client_id` and `client_secret` in the form (HTTP Basic is refused); the secret is an ES256 JWT the app signs with its key, as Apple asks: header `kid` (a key in the client's `jwks`), `iss` the team ID, `sub` the client ID, `aud` `https://appleid.apple.com`, `iat` not in the future and `exp` at most six months after it, checked on real time. Anything else is `invalid_client`. IdPify's own `/token` takes the client as any `private_key_jwt` client.
+- **Authorization rules:** `response_type` `code` or `code id_token` (no implicit setting needed); `id_token` needs `response_mode` `fragment` or `form_post`; the `name` and `email` scopes need `form_post`; anything else is refused with Apple's error. A cancelled sign-in answers `error=user_cancelled_authorize`. `openid` is always granted, so every token response has an ID token.
+- **The first authorization:** the first time a user authorizes a client, the answer carries a `user` form field, a JSON string with what the scopes ask for: `{"name": {"firstName": "…", "lastName": "…"}, "email": "…"}`. The name comes from the user's `given_name` and `family_name` claims, else from `name` split at the first space. Later authorizations have no `user`, as Apple sends it once only: an app must store it then. With the `email` scope the first authorization asks Share my email or Hide my email; hidden, the app gets a relay address `…@privaterelay.appleid.com`, the same for the user and team every time, in `user` and in every ID token after, with `is_private_email` true. The choice is kept with the user; to start over, delete the client or reset with `/test/reset`.
+- **Subject and claims:** `sub` is in Apple's form (`000000.<32 hex>.0000`), derived from the user and the team ID, so the same for the team's clients. The ID token has `nonce_supported` true, and when the first authorization included `email`: `email`, `email_verified` (true) and `is_private_email`; no `name`, `preferred_username` or `groups`, as Apple's. With `real_user_status` set (0 unsupported, 1 unknown, 2 likely real) the first authorization's ID token carries it, as Apple's does for native apps. Tokens from `/test/token` and IdPify's own paths carry the same claims.
+- **Tokens:** access tokens are opaque (Apple has no endpoint that reads them; IdPify's `/userinfo` and `/introspect` do). The code grant returns a refresh token; a refresh returns a new ID token and access token, and no new refresh token: the refresh token stays valid until revoked. `expires_in` is 3600.
+- **Errors:** at `/auth/token` and `/auth/revoke` an error is 400 `{"error": "invalid_grant"}` and nothing else, as Apple's: `invalid_request`, `invalid_client`, `invalid_grant`, `unauthorized_client`, `unsupported_grant_type` or `invalid_scope`. IdPify's log line for the request has the description.
+- **RS256 only:** as Apple signs with RS256 only, a client's `id_token_signed_response_alg` and `access_token_signed_response_alg` must be RS256 or unset.
+- **Faults:** `apple_string_booleans` sends `email_verified` and `is_private_email` as the strings `"true"` and `"false"`, which Apple also sends, for apps that compare with a boolean; `apple_no_user` leaves the `user` field out of the first authorization, for apps that must cope without a name. The built-in faults keep working. The Apple faults are accepted in the config file and the admin form only with the profile.
+- **Seeing it:** the admin overview shows the issuer and the discovery, token and key URLs.
+
+Here IdPify runs at `http://idp.test:8080`:
+
+| Library | Settings |
+|---|---|
+| Your own code | Authorization URL `http://idp.test:8080/auth/authorize`, token URL `http://idp.test:8080/auth/token`, key URL `http://idp.test:8080/auth/keys`; the ID token's issuer stays `https://appleid.apple.com`. |
+| Generic OIDC libraries | `"issuer": "local"`, and IdPify's `issuer` as the issuer URL; they read the paths from discovery. |
+
+Not emulated: the native flows (AuthenticationServices), server-to-server notifications (email disabled, consent revoked, account deleted), account transfer between teams (`transfer_sub`), Sign in with Apple at Work & School, the user stopping use of Apple ID with the app (delete the client or use `/test/reset`), and mail through the relay. Apple has no OpenID Connect logout; IdPify's `/logout` works as without the profile.
+
+Example: [`examples/emulate-apple`](../examples/emulate-apple/).

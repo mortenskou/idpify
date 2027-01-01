@@ -95,6 +95,11 @@ type Pending struct {
 	// Claims is the claims request parameter as received (JSON), "" for
 	// none; narrowed to what the user agreed to on a consent page.
 	Claims string
+	// AppleFirst marks the user's first authorization of the client under
+	// the Apple profile (the user field, real_user_status); EmailChoice is
+	// the user's answer on its email page ("share" or "hide").
+	AppleFirst  bool
+	EmailChoice string
 
 	// SAML
 	SPEntityID, ACSURL, RequestID, RelayState, NameIDFormat string
@@ -843,6 +848,10 @@ func (s *Server) denyPending(w http.ResponseWriter, r *http.Request, p *Pending)
 		return
 	}
 	if p.Kind == "oidc" {
+		if e := s.prof.cancelError; e != "" && p.Provider {
+			s.oidcRespond(w, r, p, map[string]string{"error": e})
+			return
+		}
 		s.oidcErrorRedirect(w, r, p, "access_denied", "The user cancelled the sign-in.")
 		return
 	}

@@ -1,0 +1,15 @@
+{
+  "issuer": "http://localhost:${IDP_PORT:-8080}",
+  "listen": "127.0.0.1:${IDP_PORT:-8080}",
+  "in_memory": true,
+  "admin": {"username": "admin", "password": "${IDP_ADMIN_PASSWORD}"},
+  "emulate": {"profile": "apple", "apple": {"team_id": "EXAMPLE123", "real_user_status": 2}},
+  "users": [
+    {"id": "alice-1", "username": "alice", "password": "alice-pass", "email": "alice@example.test", "name": "Alice Example"}
+  ],
+  "clients": [
+    {"client_id": "com.example.web", "name": "Example web app", "redirect_uris": ["http://localhost:3000/callback"],
+     "token_endpoint_auth_method": "private_key_jwt",
+     "jwks": {"keys": [{"kty": "EC", "crv": "P-256", "kid": "${APPLE_KEY_ID}", "x": "${APPLE_KEY_X}", "y": "${APPLE_KEY_Y}"}]}}
+  ]
+}

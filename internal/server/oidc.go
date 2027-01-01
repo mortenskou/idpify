@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -40,6 +41,8 @@ type codeGrant struct {
 	Offline bool
 	// Claims is the authorization request's claims parameter.
 	Claims string
+	// First marks a code from a first authorization (Apple profile).
+	First bool
 }
 
 type refreshGrant struct {
@@ -521,6 +524,14 @@ func (s *Server) validateAuthorization(ctx context.Context, q url.Values, src au
 		inner.object = true
 		return s.validateAuthorization(ctx, values, inner)
 	}
+	// A provider's own response type and mode rules at its path, which
+	// then replace IdPify's client permission and nonce rules below.
+	providerRules := src.provider && s.prof.authzRules != nil
+	if providerRules {
+		if code, desc := s.prof.authzRules(q, rt, rtOK); code != "" {
+			return fail(code, desc)
+		}
+	}
 	if !rtOK {
 		return fail("unsupported_response_type",
 			"supported: code, id_token, id_token token, code id_token, code token, code id_token token")
@@ -533,7 +544,7 @@ func (s *Server) validateAuthorization(ctx context.Context, q url.Values, src au
 			return fail("invalid_request", "FAPI 2.0 Message Signing requires a JARM response_mode: jwt, query.jwt, fragment.jwt or form_post.jwt")
 		}
 	}
-	if rt.idToken && !client.ImplicitIDToken || rt.token && !client.ImplicitAccessToken {
+	if !providerRules && (rt.idToken && !client.ImplicitIDToken || rt.token && !client.ImplicitAccessToken) {
 		return fail("unauthorized_client",
 			"this client is not allowed to receive tokens from the authorization endpoint; turn on the implicit and hybrid flow settings for it")
 	}
@@ -543,7 +554,7 @@ func (s *Server) validateAuthorization(ctx context.Context, q url.Values, src au
 	if rt.token && client.DPoPBoundAccessTokens {
 		return fail("invalid_request", "this client requires DPoP-bound access tokens, which the authorization endpoint cannot issue; use response_type=code")
 	}
-	if rt.idToken && (p.Nonce == "" || !slices.Contains(strings.Fields(p.Scope), "openid")) {
+	if !providerRules && rt.idToken && (p.Nonce == "" || !slices.Contains(strings.Fields(p.Scope), "openid")) {
 		return fail("invalid_request", "a response type with id_token needs a nonce and the openid scope")
 	}
 	if v := q.Get("dpop_jkt"); q.Has("dpop_jkt") {
@@ -702,6 +713,14 @@ func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Reque
 	if !s.redirectRegistered(w, r, p) {
 		return
 	}
+	// A provider's step before the first answer to a client (Apple's email
+	// choice and its record of the first authorization).
+	if f := s.prof.firstAuthorization; f != nil && p.Provider {
+		var done bool
+		if p, done = f(s, w, r, p, sess); done {
+			return
+		}
+	}
 	rt := p.ResponseType
 	params := map[string]string{}
 	code, lin := "", lineage{}.orNew()
@@ -716,7 +735,7 @@ func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Reque
 			s.oidcErrorRedirect(w, r, p, "server_error", "the client or the user no longer exists")
 			return
 		}
-		resp, oerr := s.buildTokens(r.Context(), c, u, p.Scope, p.Nonce, sess.Handle, sess.AuthTime, sess.AMR, tokenOpts{code: code, noAccessToken: !rt.token, lineage: lin, audience: p.Audience, org: p.Org, front: true, provider: p.Provider, claims: p.Claims})
+		resp, oerr := s.buildTokens(r.Context(), c, u, p.Scope, p.Nonce, sess.Handle, sess.AuthTime, sess.AMR, tokenOpts{code: code, noAccessToken: !rt.token, lineage: lin, audience: p.Audience, org: p.Org, front: true, provider: p.Provider, claims: p.Claims, first: p.AppleFirst})
 		if oerr != nil {
 			s.oidcErrorRedirect(w, r, p, oerr.code, oerr.desc)
 			return
@@ -736,12 +755,15 @@ func (s *Server) issueAuthorizationResponse(w http.ResponseWriter, r *http.Reque
 		s.codes.put(code, &codeGrant{
 			ClientID: p.ClientID, RedirectURI: p.RedirectURI, RedirectURIProvided: p.RedirectURIProvided, UserID: sess.UserID,
 			Scope: p.Scope, Nonce: p.Nonce, SID: sess.Handle, Challenge: p.CodeChallenge, Method: p.CodeChallengeMethod,
-			AuthTime: sess.AuthTime, AMR: sess.AMR, DPoPJKT: p.DPoPJKT, Lineage: lin, Audience: p.Audience, Org: p.Org, Offline: p.Offline, Claims: p.Claims,
+			AuthTime: sess.AuthTime, AMR: sess.AMR, DPoPJKT: p.DPoPJKT, Lineage: lin, Audience: p.Audience, Org: p.Org, Offline: p.Offline, Claims: p.Claims, First: p.AppleFirst,
 		}, time.Minute)
 	}
 	s.addApp(sess, "oidc:"+p.ClientID)
 	if f := s.prof.authzParams; f != nil {
 		f(s, params, sess.Handle)
+	}
+	if f := s.prof.authzResponse; f != nil && p.Provider {
+		f(s, p, sess, params)
 	}
 	s.oidcRespond(w, r, p, params)
 }
@@ -849,6 +871,10 @@ func tokenError(w http.ResponseWriter, e oauthError) {
 }
 
 func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
+	if bw := s.bareErrors(w, r); bw != nil {
+		defer bw.flush()
+		w = bw
+	}
 	if err := s.parseTokenForm(r); err != nil {
 		tokenError(w, oauthError{400, "invalid_request", err.Error()})
 		return
@@ -978,7 +1004,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			spaExp = s.now().Add(min(s.prof.spaRefresh, s.cfg.Tokens.RefreshTokenTTL.Duration))
 		}
 		s.issueTokens(r.Context(), w, client, u, g.Scope, g.Nonce, g.SID, g.AuthTime, g.AMR, tokenOpts{refresh: true, jkt: jkt, x5t: x5t, provider: prov, lineage: g.Lineage,
-			grant: "authorization_code", audience: g.Audience, org: g.Org, offline: g.Offline, spaExpires: spaExp, claims: g.Claims})
+			grant: "authorization_code", audience: g.Audience, org: g.Org, offline: g.Offline, spaExpires: spaExp, claims: g.Claims, first: g.First})
 	case "refresh_token":
 		// A profile that keeps or reuses refresh tokens, and a FAPI client
 		// (keepsRefresh), reads the grant;
@@ -1191,6 +1217,8 @@ func (s *Server) issueTokens(ctx context.Context, w http.ResponseWriter, c *stor
 // tokenOpts says what else a token response holds, for the token endpoint
 // and the authorization endpoint alike.
 type tokenOpts struct {
+	// first: the tokens come from a first authorization (Apple profile).
+	first bool
 	// claims is the sign-in's claims request parameter (JSON), "" for none.
 	claims string
 	// refresh says the response may carry a refresh token (token endpoint
@@ -1424,7 +1452,7 @@ func (s *Server) buildTokens(ctx context.Context, c *store.Client, u *store.User
 	}
 	resp := map[string]any{
 		"access_token": accessToken, "token_type": tokenType,
-		"expires_in": int(atExp.Sub(s.now()).Seconds()),
+		"expires_in": int(math.Round(atExp.Sub(s.now()).Seconds())),
 	}
 	if scope != "" {
 		resp["scope"] = scope
@@ -1461,7 +1489,7 @@ func (s *Server) buildTokens(ctx context.Context, c *store.Client, u *store.User
 				claims["nonce"] = nonce
 			}
 		}
-		idCtx := claimCtx{kind: claimsIDToken, user: u, client: c, scope: scope, lineage: lin, grant: o.grant, org: o.org, front: o.front}
+		idCtx := claimCtx{kind: claimsIDToken, user: u, client: c, scope: scope, lineage: lin, grant: o.grant, org: o.org, front: o.front, first: o.first}
 		s.profileClaims(idCtx, claims)
 		s.profileFault(idCtx, claims)
 		idToken, err := sign(idAlg, claims, "JWT", false)
@@ -1802,6 +1830,10 @@ func (s *Server) accessTokenOfUser(tok string, opaque bool, claims map[string]an
 }
 
 func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
+	if bw := s.bareErrors(w, r); bw != nil {
+		defer bw.flush()
+		w = bw
+	}
 	if err := s.parseTokenForm(r); err != nil {
 		tokenError(w, oauthError{400, "invalid_request", err.Error()})
 		return
