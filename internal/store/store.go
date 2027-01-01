@@ -60,10 +60,23 @@ type User struct {
 	// Consents maps a client ID to what the user agreed that client may
 	// have.
 	Consents map[string]Consent `json:"consents,omitempty"`
+	// AppleApps are the clients the user authorized under the Apple
+	// profile, by client ID: Apple sends the user's name only the first
+	// time, and keeps the email choice.
+	AppleApps map[string]AppleApp `json:"apple_apps,omitempty"`
 	// Managed users come from the config file's admin block.
 	Managed   bool      `json:"managed,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	LastLogin time.Time `json:"last_login"`
+}
+
+// AppleApp is a user's first authorization of a client under the Apple
+// profile: the Apple scopes it asked for (name, email), whether the user
+// chose Hide My Email, and when.
+type AppleApp struct {
+	Scope     string    `json:"scope,omitempty"`
+	HideEmail bool      `json:"hide_email,omitempty"`
+	Created   time.Time `json:"created"`
 }
 
 // Consent is a user's agreement that a client may have the given scopes.
@@ -626,14 +639,18 @@ func (s *Store) DeleteClient(id string) error {
 	}
 	undos := []func(){restore(s.d.Clients, id)}
 	delete(s.d.Clients, id)
-	// Every user's consent to the client goes with it, in the same write.
+	// Every user's consent to the client, and Apple authorization of it,
+	// goes with it, in the same write.
 	for uid, u := range s.d.Users {
-		if _, ok := u.Consents[id]; !ok {
+		_, consented := u.Consents[id]
+		_, authorized := u.AppleApps[id]
+		if !consented && !authorized {
 			continue
 		}
 		undos = append(undos, restore(s.d.Users, uid))
 		c := clone(u)
 		delete(c.Consents, id)
+		delete(c.AppleApps, id)
 		s.d.Users[uid] = c
 	}
 	return s.commitLocked(func() {

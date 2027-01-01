@@ -32,6 +32,9 @@ func (s *Server) authenticateClient(r *http.Request) (*store.Client, *oauthError
 	} else {
 		id, secret = r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
 	}
+	if s.prof.clientSecretJWT && s.onProviderSurface(r) {
+		return s.appleClientSecret(r, basic)
+	}
 	if r.PostForm.Has("client_assertion_type") || r.PostForm.Has("client_assertion") {
 		if basic || r.PostForm.Has("client_secret") {
 			return nil, &oauthError{401, "invalid_client", "send either a client assertion or a client secret, not both"}

@@ -17,7 +17,7 @@ const (
 )
 
 // Profiles lists the accepted values of emulate.profile.
-var Profiles = []string{ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak}
+var Profiles = []string{ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak, ProfileApple}
 
 // ProfileFaults are the client faults that only one profile has, by
 // profile. A client in the file may name one only with that profile.
@@ -29,6 +29,7 @@ var ProfileFaults = map[string][]string{
 	ProfileGoogle:   {"google_wrong_hd", "google_email_unverified", "google_issuer_without_scheme", "google_no_refresh_token"},
 	ProfileFirebase: {"firebase_wrong_project"},
 	ProfileKeycloak: {"keycloak_no_audience", "keycloak_missing_roles"},
+	ProfileApple:    {"apple_string_booleans", "apple_no_user"},
 }
 
 // FaultProfile names the profile a fault belongs to, or "" for a fault
@@ -54,6 +55,7 @@ type Emulate struct {
 	Google   GoogleSettings   `json:"google"`
 	Firebase FirebaseSettings `json:"firebase"`
 	Keycloak KeycloakSettings `json:"keycloak"`
+	Apple    AppleSettings    `json:"apple"`
 }
 
 // CognitoSettings are the Cognito profile's settings.
@@ -77,7 +79,7 @@ type EntraSettings struct {
 func (c *Config) checkEmulate() error {
 	e := &c.Emulate
 	switch e.Profile {
-	case "", ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak:
+	case "", ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak, ProfileApple:
 	default:
 		return fmt.Errorf("emulate.profile %q is not one of: %s", e.Profile, strings.Join(Profiles, ", "))
 	}
@@ -107,6 +109,9 @@ func (c *Config) checkEmulate() error {
 		return err
 	}
 	if err := c.checkGoogle(); err != nil {
+		return err
+	}
+	if err := c.checkApple(); err != nil {
 		return err
 	}
 	return c.checkAuth0()

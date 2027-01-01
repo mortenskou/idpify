@@ -456,6 +456,7 @@ func TestProfileInStartupLog(t *testing.T) {
 		{"auth0", `, "emulate": {"profile": "auth0"}`, " profile=auth0"},
 		// Spec: emulation-profiles / Keycloak in the startup log
 		{"keycloak", `, "emulate": {"profile": "keycloak"}`, " profile=keycloak"},
+		{"apple", `, "emulate": {"profile": "apple", "apple": {"team_id": "TEAM123456"}}`, " profile=apple"},
 	} {
 		addr := freeAddr(t)
 		stop := make(chan os.Signal, 1)

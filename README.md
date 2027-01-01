@@ -9,7 +9,7 @@ It is one Go binary with **zero third-party dependencies** (only the Go standard
 
 - **OIDC and OAuth 2.0:** code flow with PKCE, refresh tokens, client credentials, device flow, CIBA, token exchange, PAR, signed request objects, signed authorization responses (JARM), encrypted ID tokens and signed userinfo, `private_key_jwt` and `client_secret_jwt`, mutual TLS, DPoP, FAPI 2.0 clients, CORS for browser apps, back- and front-channel logout.
 - **SAML 2.0:** SP- and IdP-initiated SSO, signed and encrypted assertions, Single Logout over the Redirect, POST and SOAP bindings.
-- **Emulation profiles** for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In, Firebase Authentication and Keycloak: their issuers, paths and claims, so an app set up for one of them can be tested against IdPify. This is protocol compatibility for testing; IdPify is not affiliated with any of these providers.
+- **Emulation profiles** for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In, Firebase Authentication, Keycloak and Sign in with Apple: their issuers, paths and claims, so an app set up for one of them can be tested against IdPify. This is protocol compatibility for testing; IdPify is not affiliated with any of these providers.
 - **SCIM 2.0 provisioning** to your app, as Entra ID does it.
 - **Fault injection, outages, a test API and reproducible setups** for CI: broken tokens and assertions, and endpoints that are slow, answer 5xx or stop answering.
 
@@ -41,7 +41,7 @@ Use it to:
 - run end-to-end sign-in tests in CI without a real tenant or real accounts;
 - give tests fixed users, IDs, signing keys and TOTP seeds, so results don't change between runs;
 - prove that your app refuses expired, misaddressed, unsigned or forged tokens and assertions ([Security testing in CI](#security-testing-in-ci));
-- test an app built for Entra ID, Cognito, Okta, Auth0, Google, Firebase or a Keycloak realm with only its URLs changed ([Emulation profiles](docs/profiles.md));
+- test an app built for Entra ID, Cognito, Okta, Auth0, Google, Firebase, a Keycloak realm or Sign in with Apple with only its URLs changed ([Emulation profiles](docs/profiles.md));
 - try flows that are hard to set up elsewhere: key rotation, back-channel and SOAP logout, DPoP, CIBA, SCIM.
 
 Don't use it in production, for load tests (clear errors matter more to it than throughput), or as evidence of conformance: it is not certified against any specification.
@@ -227,7 +227,7 @@ The details are in [`docs`](docs/), one page per topic:
 - [Configuration](docs/configuration.md): every key of the configuration file, users, clients and service providers, `${NAME}` environment variables, `IDPIFY_CONFIG`, `seed_mode`, TLS, and sessions across restarts.
 - [OpenID Connect and OAuth 2.0](docs/oidc.md): refresh tokens, consent, implicit and hybrid flows, `private_key_jwt`, signed request objects, PAR, signed authorization responses (JARM), encrypted ID tokens and signed userinfo, DPoP, mutual TLS, FAPI 2.0, CORS, APIs and token exchange, dynamic registration, the device flow, CIBA, back- and front-channel logout.
 - [SAML 2.0](docs/saml.md): encrypted NameIDs and attributes, and SOAP Single Logout.
-- [Emulation profiles](docs/profiles.md): replacing Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In, Firebase Authentication and Keycloak, with each profile's paths, claims, faults and library settings.
+- [Emulation profiles](docs/profiles.md): replacing Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In, Firebase Authentication, Keycloak and Sign in with Apple, with each profile's paths, claims, faults and library settings.
 - [Signing keys](docs/signing-keys.md): rotating the key, the other signing algorithms (PS256, ES256, RS384, RS512, ES384, EdDSA, HS256), and the algorithm faults.
 - [Provisioning (SCIM)](docs/provisioning.md): SCIM 2.0 targets, what is sent when, Entra's PATCH style, faults and the request log.
 - [Test API](docs/test-api.md): the test-mode password grant, and reset, tokens without a browser, key rotation, CIBA answers and revoking a user's sessions over HTTP.

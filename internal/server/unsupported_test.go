@@ -438,6 +438,9 @@ func TestProfileGrantMatrix(t *testing.T) {
 		},
 		// No OAuth server of its own: IdPify's flows issue its tokens.
 		config.ProfileFirebase: {dpop: true},
+		// Apple: the code and refresh grants; its discovery document is
+		// its own list of members (appleDiscovery), not a filtered copy.
+		config.ProfileApple: {grants: []string{"authorization_code", "refresh_token"}},
 		// Keycloak has every grant IdPify has but the on-behalf-of form.
 		config.ProfileKeycloak: {
 			grants: []string{"authorization_code", "refresh_token", "client_credentials", "password", deviceGrantType, cibaGrantType, tokenExchangeGrantType},

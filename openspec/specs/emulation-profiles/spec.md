@@ -2861,3 +2861,143 @@ The Keycloak realm's paths SHALL offer mTLS client authentication and certificat
 - **GIVEN** the Okta profile, the server asking for client certificates, and client `svc` with `tls_client_auth`
 - **WHEN** `svc` asks Okta's token path for a token with its certificate
 - **THEN** the answer is 401 `invalid_client`, and Okta's discovery lists neither mTLS method
+
+### Requirement: Apple profile setting
+The configuration SHALL accept `apple` as `emulate.profile`, with `emulate.apple.team_id` (required with the profile: ten upper-case letters or digits), `emulate.apple.issuer` (`provider`, the default when empty, or `local`) and `emulate.apple.real_user_status` (`0`, `1` or `2`; missing means none). Loading MUST fail naming the setting for a missing or malformed team ID with the profile, or for another issuer or status value.
+
+#### Scenario: Apple profile chosen
+- **GIVEN** `emulate.profile` is `apple` and `emulate.apple.team_id` is `TEAM123456`
+- **WHEN** the configuration is loaded
+- **THEN** loading succeeds and the profile is `apple`
+
+#### Scenario: Invalid Apple settings
+- **WHEN** `emulate.apple.team_id` is missing, `team123456` or `TEAM12`, `emulate.apple.issuer` is `apple`, or `emulate.apple.real_user_status` is `3`, with `emulate.profile` `apple`
+- **THEN** loading fails naming the setting
+
+### Requirement: Apple issuer and discovery
+With the Apple profile the OIDC issuer SHALL be `https://appleid.apple.com`, or the configured issuer with `emulate.apple.issuer` `local`. Root discovery SHALL be Apple's document: the issuer, `authorization_endpoint`, `token_endpoint`, `revocation_endpoint` and `jwks_uri` at `{issuer}/auth/authorize`, `/auth/token`, `/auth/revoke` and `/auth/keys` on the configured host, and Apple's values of the other members, nothing else.
+
+#### Scenario: Apple discovery
+- **GIVEN** the Apple profile and `issuer` `http://127.0.0.1:9000`
+- **WHEN** `/.well-known/openid-configuration` is requested
+- **THEN** `issuer` is `https://appleid.apple.com`, `token_endpoint` is `http://127.0.0.1:9000/auth/token`, `response_types_supported` is `["code"]`, `scopes_supported` is `["openid","email","name"]`, `token_endpoint_auth_methods_supported` is `["client_secret_post"]`, and there is no `userinfo_endpoint`
+
+#### Scenario: Local issuer (Apple)
+- **GIVEN** the Apple profile with `emulate.apple.issuer` `local`
+- **WHEN** `alice` completes the code flow at `/auth/authorize`
+- **THEN** the ID token's `iss` and the discovery `issuer` are the configured issuer
+
+### Requirement: Apple endpoint paths
+With the Apple profile the server SHALL serve authorization at `/auth/authorize`, the token endpoint at `/auth/token`, revocation at `/auth/revoke` and the key set at `/auth/keys`. Without the profile these paths MUST be 404. The token endpoint SHALL offer only the code and refresh grants (`unsupported_grant_type` otherwise) and ignore DPoP proofs.
+
+#### Scenario: Code flow through Apple paths
+- **GIVEN** the Apple profile and client `web` with an ES256 key
+- **WHEN** `alice` authorizes `web` at `/auth/authorize` and `web` redeems the code at `/auth/token` with its client secret JWT
+- **THEN** the answer has `access_token`, `token_type` `Bearer`, `expires_in` 3600, `refresh_token` and `id_token`, and the ID token verifies with `/auth/keys`
+
+#### Scenario: Apple paths without the profile
+- **GIVEN** no `emulate` block
+- **WHEN** `/auth/authorize`, `/auth/token` and `/auth/keys` are requested
+- **THEN** each answers 404
+
+#### Scenario: Grants Apple lacks
+- **GIVEN** the Apple profile and client `web`
+- **WHEN** `web` sends `grant_type=client_credentials` to `/auth/token` with its client secret JWT
+- **THEN** the answer is 400 `{"error":"unsupported_grant_type"}`
+
+### Requirement: Apple client secret
+At `/auth/token` and `/auth/revoke` a client SHALL authenticate with `client_id` and `client_secret` in the form, the secret an ES256 JWT signed with the client's P-256 key named by `kid`, with `iss` the team ID, `sub` the client ID, `aud` `https://appleid.apple.com`, `iat` not in the future and `exp` in the future at most 15777000 seconds after `iat`. Anything else, and HTTP Basic, MUST be answered 400 `{"error":"invalid_client"}`.
+
+#### Scenario: Client secret accepted
+- **GIVEN** the Apple profile and client `web` whose keys hold an ES256 key `k1`
+- **WHEN** `web` redeems a code with a client secret signed by `k1` with `kid` `k1`, `iss` the team ID, `sub` `web`, `aud` `https://appleid.apple.com` and `exp` an hour ahead
+- **THEN** the answer is 200
+
+#### Scenario: Client secret refused
+- **GIVEN** the Apple profile and client `web` with key `k1`
+- **WHEN** the client secret has another team ID, `sub` `other`, `aud` the configured issuer, an `exp` seven months after `iat`, an expired `exp`, a signature by another key, or is sent with HTTP Basic
+- **THEN** each answer is 400 `{"error":"invalid_client"}` and the code stays unused
+
+### Requirement: Apple authorization rules
+At `/auth/authorize` `response_type` SHALL be `code` or `code id_token`; `id_token` needs `response_mode` `fragment` or `form_post`, and a request with the `name` or `email` scope needs `form_post`. Other requests MUST be refused with `invalid_request` (`unsupported_response_type` for the type). A cancelled sign-in SHALL answer `error=user_cancelled_authorize`.
+
+#### Scenario: Scope without form_post
+- **GIVEN** the Apple profile
+- **WHEN** `web` asks for `scope=name email` with `response_mode=query`, and for `response_type=code id_token` with `response_mode=query`
+- **THEN** both are answered `error=invalid_request`, and `response_type=id_token` is answered `error=unsupported_response_type`
+
+#### Scenario: Cancelled sign-in
+- **GIVEN** the Apple profile
+- **WHEN** `alice` starts an authorization at `/auth/authorize` and cancels on the sign-in page
+- **THEN** the redirect carries `error=user_cancelled_authorize` and the request's `state`
+
+### Requirement: Apple user on the first authorization
+With `form_post`, the first authorization of a client by a user SHALL post a `user` field: JSON with `name` (`firstName`, `lastName`) for the `name` scope and `email` for the `email` scope. Later authorizations of that client by that user MUST carry no `user`. The record is kept in the store per user and client; `/test/reset` forgets it.
+
+#### Scenario: User on the first authorization only
+- **GIVEN** the Apple profile and user `alice` named `Alice Example`
+- **WHEN** `alice` authorizes `web` twice with `scope=name email` and `response_mode=form_post`, sharing her email
+- **THEN** the first post has `user` `{"name":{"firstName":"Alice","lastName":"Example"},"email":"alice@x.test"}` and the second has no `user`
+
+### Requirement: Apple hide my email
+On the first authorization with the `email` scope the user SHALL choose Share My Email or Hide My Email. Hidden, the email in the `user` field and in ID tokens SHALL be a relay address at `privaterelay.appleid.com`, the same for the user across the team's clients, with `is_private_email` true; shared, it is the user's email with `is_private_email` false. Later authorizations keep the choice.
+
+#### Scenario: Email hidden
+- **GIVEN** the Apple profile
+- **WHEN** `alice` authorizes `web` with `scope=email` and `response_mode=form_post`, chooses Hide My Email, and later authorizes `web` again
+- **THEN** both ID tokens have the same `email` ending in `@privaterelay.appleid.com` and `is_private_email` true, and the first `user` field has that email
+
+### Requirement: Apple subject and claims
+With the Apple profile `sub` SHALL be `NNNNNN.<32 hex>.NNNN`, the same for a user across the team's clients, and the server SHALL find the user back from it. ID tokens SHALL carry `nonce_supported` true, `email`, `email_verified` true and `is_private_email` when the user's authorization of the client included `email`, and `real_user_status` on the first authorization when configured, but no name.
+
+#### Scenario: Apple claims
+- **GIVEN** the Apple profile with `emulate.apple.real_user_status` 2
+- **WHEN** `alice` authorizes `web` twice with `scope=name email` and `response_mode=form_post`
+- **THEN** both ID tokens have a `sub` of that form, `nonce_supported` true, `email_verified` true and no `name`, and only the first has `real_user_status` 2
+
+### Requirement: Apple tokens and revocation
+With the Apple profile access tokens SHALL be opaque, a code grant SHALL get a refresh token without `offline_access`, and a refresh SHALL answer `access_token`, `token_type`, `expires_in` and `id_token` without a new refresh token. `/auth/revoke` SHALL answer 200 with no body for any token, and a revoked refresh token MUST then be refused with `invalid_grant`. Errors there and at `/auth/token` SHALL be `{"error": code}` only.
+
+#### Scenario: Refresh without a new refresh token
+- **GIVEN** the Apple profile and a refresh token of `web`
+- **WHEN** `web` refreshes at `/auth/token` twice with the same refresh token
+- **THEN** both answers have `id_token` and no `refresh_token`
+
+#### Scenario: Revoked refresh token
+- **GIVEN** the Apple profile and a refresh token of `web`
+- **WHEN** `web` revokes it at `/auth/revoke`, revokes `unknown` too, and then refreshes with it
+- **THEN** both revocations answer 200 with no body, and the refresh answers 400 `{"error":"invalid_grant"}` with no other member
+
+### Requirement: Apple profile faults
+With the Apple profile a client's fault MAY be `apple_string_booleans`, which sends `email_verified` and `is_private_email` as the strings `"true"` and `"false"`, or `apple_no_user`, which leaves the `user` field out of the first authorization. Under another profile loading MUST fail naming the fault and the profile.
+
+#### Scenario: Booleans as strings
+- **GIVEN** the Apple profile and `web` with fault `apple_string_booleans`
+- **WHEN** `alice` authorizes `web` with `scope=email` and `response_mode=form_post`, sharing her email
+- **THEN** the ID token has `email_verified` `"true"` and `is_private_email` `"false"`
+
+#### Scenario: No user on the first authorization
+- **GIVEN** the Apple profile and `web` with fault `apple_no_user`
+- **WHEN** `alice` authorizes `web` for the first time with `scope=name` and `response_mode=form_post`
+- **THEN** the post has a `code` and no `user`
+
+#### Scenario: Apple fault under another profile
+- **GIVEN** no `emulate` block
+- **WHEN** a client's fault is `apple_no_user`
+- **THEN** loading fails naming the fault and the Apple profile
+
+### Requirement: Apple clients use RS256
+Under the Apple profile a client's ID token and access token algorithms SHALL be RS256 or unset, as Apple signs with RS256 only; the config file MUST refuse another, naming the client, the setting and the profile.
+
+#### Scenario: Config file client with ES256 under Apple
+- **GIVEN** the Apple profile, `signing.algorithms` `["ES256"]` and a client with `id_token_signed_response_alg` `ES256`
+- **WHEN** the configuration is loaded
+- **THEN** loading fails naming the client, `id_token_signed_response_alg` and the Apple profile
+
+### Requirement: Apple profile on the overview
+With the Apple profile the admin overview SHALL show the Apple issuer, discovery, token endpoint and key set URLs, and the startup log SHALL name the profile.
+
+#### Scenario: Apple overview
+- **GIVEN** the Apple profile and a signed-in admin
+- **WHEN** the admin opens the overview
+- **THEN** it shows `https://appleid.apple.com` and `{issuer}/auth/keys`
