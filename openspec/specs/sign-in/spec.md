@@ -920,3 +920,11 @@ Every password check, and every CIBA user code check, MUST cost one hash at the 
 - **GIVEN** lockout after one wrong password, and `bob` without a password
 - **WHEN** the sign-in page gets an unknown username, `bob`, a wrong password for `alice`, and then `alice`'s right password while her account is locked
 - **THEN** each of the four checks costs one hash
+
+### Requirement: A waiting request follows the current MFA policy
+When a stored OIDC, SAML or device request is resumed after sign-in, the system MUST apply the MFA policy its client or service provider has at that time. A policy set to `required` while the request waited SHALL make the request ask for a second factor (or its enrollment) before it is answered; a requirement the request already had stays.
+
+#### Scenario: Policy raised while the request waits
+- **GIVEN** an OIDC request of `web`, a SAML request of `http://sp.test/metadata` and a device sign-in of `cli`, each waiting at the sign-in page, and `alice` without a second factor
+- **WHEN** the application's MFA policy is set to `required` and `alice` then signs in with her password
+- **THEN** each gets the enrollment page of a second factor, not an answer to the application
