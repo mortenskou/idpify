@@ -3382,3 +3382,11 @@ Under the Entra profile, a password set through `PATCH /test/users/{username}` M
 - **GIVEN** Entra tenant ID `T`, and refresh tokens for `alice` of public client `cli` from a password sign-in, of public client `cli2` from a passkey sign-in, and of confidential client `web`
 - **WHEN** the test API sets `alice`'s password
 - **THEN** the tokens of `cli` and `cli2` get 400 `invalid_grant` with `AADSTS50173`, and `web`'s refreshes with 200
+
+### Requirement: An Entra refresh adds no scope outside the grant
+Under the Entra profile, a refresh that names a scope which is neither an OIDC scope nor an API's scope MUST be refused with 400 `invalid_grant` and `AADSTS65001` unless the original grant has that scope.
+
+#### Scenario: Scope outside the grant at refresh
+- **GIVEN** Entra tenant ID `T` and a refresh token of `web` for `openid offline_access`
+- **WHEN** `web` refreshes it at `/T/oauth2/v2.0/token` with `scope` `openid custom.scope`
+- **THEN** the answer is 400 `invalid_grant` with `error_codes` `[65001]`, and a refresh with `openid offline_access` answers 200
