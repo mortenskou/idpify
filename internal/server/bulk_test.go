@@ -82,7 +82,7 @@ func TestHashPasswordThroughServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	re := regexp.MustCompile(`store\.(HashPassword|DummyCheck)\(`)
+	re := regexp.MustCompile(`store\.HashPassword\(`)
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue

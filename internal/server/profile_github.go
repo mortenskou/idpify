@@ -281,10 +281,8 @@ func (s *Server) githubAnswer(h http.HandlerFunc, token bool) http.HandlerFunc {
 			w.Write([]byte(b.String()))
 		default:
 			v := url.Values{}
-			var keys []string
 			for _, kv := range out {
 				v.Set(kv[0], kv[1])
-				keys = append(keys, kv[0])
 			}
 			w.Header().Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
 			w.Write([]byte(v.Encode()))

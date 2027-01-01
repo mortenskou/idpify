@@ -446,22 +446,13 @@ func BuildErrorResponse(issuer, destination, inResponseTo, top, second, message 
 
 // ---- Metadata ----
 
-// IdPMetadata returns the IdP EntityDescriptor XML, with one signing
-// KeyDescriptor per certificate, in the order given (current key first).
-func IdPMetadata(entityID, ssoURL, sloURL string, certDERs ...[]byte) string {
-	return IdPMetadataWithEncryption(entityID, ssoURL, sloURL, nil, certDERs...)
-}
-
-// IdPMetadataWithEncryption is IdPMetadata with, when encCertDER is set, a
-// KeyDescriptor use="encryption" for that certificate after the signing
-// ones, listing the algorithms the IdP decrypts (DecryptNameID).
-func IdPMetadataWithEncryption(entityID, ssoURL, sloURL string, encCertDER []byte, certDERs ...[]byte) string {
-	return IdPMetadataFull(entityID, ssoURL, sloURL, "", encCertDER, certDERs...)
-}
-
-// IdPMetadataFull is IdPMetadataWithEncryption with, when both sloURL and
-// soapSLOURL are set, a third SingleLogoutService for the SOAP binding at
-// soapSLOURL, after the HTTP-Redirect and HTTP-POST ones.
+// IdPMetadataFull returns the IdP EntityDescriptor XML, with one signing
+// KeyDescriptor per certificate, in the order given (current key first);
+// when encCertDER is set, a KeyDescriptor use="encryption" for that
+// certificate after the signing ones, listing the algorithms the IdP
+// decrypts (DecryptNameID); and, when both sloURL and soapSLOURL are set,
+// a third SingleLogoutService for the SOAP binding at soapSLOURL, after the
+// HTTP-Redirect and HTTP-POST ones.
 func IdPMetadataFull(entityID, ssoURL, sloURL, soapSLOURL string, encCertDER []byte, certDERs ...[]byte) string {
 	idp := El("md:IDPSSODescriptor", "WantAuthnRequestsSigned", "false", "protocolSupportEnumeration", NSProtocol)
 	keyInfo := func(der []byte) *Node {
