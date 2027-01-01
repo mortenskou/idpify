@@ -139,6 +139,10 @@ type Config struct {
 	Registration struct {
 		Enabled            bool   `json:"enabled"`
 		InitialAccessToken string `json:"initial_access_token"`
+		// AllowLocalURLs lets registered clients give URLs that IdPify
+		// calls (back-channel logout, CIBA ping, jwks_uri, request_uris)
+		// at loopback, private and link-local addresses.
+		AllowLocalURLs bool `json:"allow_local_urls"`
 		// SoftwareStatements are the issuers whose software statements
 		// (RFC 7591 section 2.3) registration trusts.
 		SoftwareStatements struct {

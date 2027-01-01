@@ -96,13 +96,13 @@ func (s *Server) jwksStatus(c *store.Client) *jwksStatus {
 
 // fetchJWKS GETs a key set: no redirects, the outbound timeout, status
 // 200, at most jwksMaxBody bytes, checked like inline keys.
-func (s *Server) fetchJWKS(ctx context.Context, url string) (jose.ClientKeys, error) {
+func (s *Server) fetchJWKS(ctx context.Context, c *store.Client, url string) (jose.ClientKeys, error) {
 	req, err := outboundRequest(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return jose.ClientKeys{}, err
 	}
 	req.Header.Set("Accept", "application/jwk-set+json, application/json")
-	res, err := s.outboundClient().Do(req)
+	res, err := s.outboundClient(c).Do(req)
 	if err != nil {
 		return jose.ClientKeys{}, err
 	}
@@ -122,7 +122,7 @@ func (s *Server) fetchJWKS(ctx context.Context, url string) (jose.ClientKeys, er
 
 // refetchJWKS fetches the entry's set again (e.mu held) and records the result.
 func (s *Server) refetchJWKS(ctx context.Context, c *store.Client, e *jwksEntry, now time.Time) {
-	ks, err := s.fetchJWKS(ctx, e.url)
+	ks, err := s.fetchJWKS(ctx, c, e.url)
 	e.fetched, e.err = now, err
 	if err != nil {
 		s.log.WarnContext(ctx, "client key set could not be fetched", "client", c.ID, "jwks_uri", e.url, "err", err)

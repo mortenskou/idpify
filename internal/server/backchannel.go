@@ -2,13 +2,18 @@ package server
 
 import (
 	"context"
+	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
+	"github.com/mortenskou/idpify/internal/config"
 	"github.com/mortenskou/idpify/internal/jose"
 	"github.com/mortenskou/idpify/internal/store"
 )
@@ -105,14 +110,42 @@ func (s *Server) logoutToken(keys *keySnapshot, c *store.Client, sess *Session) 
 	return tok, err
 }
 
-// outboundClient is the HTTP client of back-channel logout and CIBA pings:
-// the back-channel timeout, the shared transport, and no redirects.
-func (s *Server) outboundClient() *http.Client {
+// outboundClient is the HTTP client of back-channel logout, CIBA pings and
+// the fetches of a client's keys and request objects: the back-channel
+// timeout, the shared transport, and no redirects. For a client that
+// registered itself, unless registration.allow_local_urls is set, it is
+// the guarded transport, which does not connect to local addresses.
+func (s *Server) outboundClient(c *store.Client) *http.Client {
+	t := s.bclTransport
+	if c != nil && c.Registration != nil && !s.cfg.Registration.AllowLocalURLs {
+		t = s.guardedTransport
+	}
 	return &http.Client{
 		Timeout:       time.Duration(s.bclTimeout.Load()),
-		Transport:     traceTransport{s.bclTransport},
+		Transport:     traceTransport{t},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+}
+
+// errLocalAddress refuses a connection of the guarded transport.
+var errLocalAddress = errors.New("the address is a loopback, private or link-local one, which IdPify does not call for a registered client")
+
+// guardedTransport is a transport without a proxy whose connections to a
+// local address are refused after the name is resolved, so a name that
+// resolves to one at connect time is refused too.
+func guardedTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second,
+		Control: func(_, address string, _ syscall.RawConn) error {
+			ap, err := netip.ParseAddrPort(address)
+			if err != nil || config.LocalAddr(ap.Addr()) {
+				return errLocalAddress
+			}
+			return nil
+		}}
+	t.DialContext = d.DialContext
+	return t
 }
 
 // deliverLogout POSTs the logout token to the client's URI and reports
@@ -124,7 +157,7 @@ func (s *Server) deliverLogout(ctx context.Context, keys *keySnapshot, c *store.
 		s.log.ErrorContext(ctx, "back-channel logout: signing the logout token", "client", c.ID, "err", err)
 		return false
 	}
-	client := s.outboundClient()
+	client := s.outboundClient(c)
 	req, err := outboundRequest(ctx, http.MethodPost, c.BackchannelLogoutURI, strings.NewReader(url.Values{"logout_token": {tok}}.Encode()))
 	if err != nil {
 		s.log.WarnContext(ctx, "back-channel logout not confirmed", "client", c.ID, "uri", c.BackchannelLogoutURI, "err", err)

@@ -316,7 +316,9 @@ func TestRegisterJWKSURI(t *testing.T) {
 	t.Parallel()
 	k := rsaKey("k1")
 	ks := newKeyServer(t, jwksOf(k))
-	e := newEnvCfg(t, withRegistration)
+	// The key server listens on loopback, which a registered client may
+	// use only with allow_local_urls.
+	e := newEnvCfg(t, func(c *config.Config) { withRegistration(c); c.Registration.AllowLocalURLs = true })
 	md, _ := json.Marshal(map[string]any{"redirect_uris": []string{"http://app.test/cb"}, "jwks_uri": ks.url(),
 		"token_endpoint_auth_method": "private_key_jwt", "grant_types": []string{"client_credentials"}})
 	st, out := e.regCall("POST", "/register", "", string(md))

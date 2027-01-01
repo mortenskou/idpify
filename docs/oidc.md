@@ -482,6 +482,7 @@ curl -s -X DELETE -H "Authorization: Bearer $RAT" http://localhost:8080/register
 - **Software statements:** see [below](#software-statements).
 - **Not supported:** per-client restrictions: `grant_types` is checked and echoed, but a client can use every grant, like any other client.
 - **Open registration** lets anyone who can reach IdPify create clients. The server logs a warning at start. Outside a private test network, set `registration.initial_access_token`.
+- **Local addresses:** a registered client's URLs that IdPify calls (`backchannel_logout_uri`, `backchannel_client_notification_endpoint`, `jwks_uri`, `request_uris`) may not point to a loopback, private, link-local or multicast address, `localhost` or a name below it (`invalid_client_metadata`). A host name is checked again against the address it resolves to when IdPify connects, and those calls go direct, not through `HTTPS_PROXY`. Set `registration.allow_local_urls` when the registering apps run on the same host or network, as in a local test setup. Clients from the configuration file or the admin page are not restricted.
 
 ### Software statements
 
@@ -630,7 +631,7 @@ Apps that keep their own session can be told when the user's session at IdPify e
 - **Delivery:** before the request that ended the session is answered, so your test can check the app right away. All clients at once, 5 seconds each, no redirects followed, no retries. A 2xx answer counts as signed out, anything else as not confirmed.
 - **Reporting:** the "Signed out" page lists each app as signed out or not confirmed. A SAML provider that started the logout gets `PartialLogout` if an app did not confirm. A revocation in the admin UI says so, and the test API's revocation lists the apps under `backchannel`. Each failure is logged with the client, URI and status.
 - **Faults:** `logout_expired`, `logout_wrong_audience`, `logout_wrong_issuer`, `logout_bad_signature` and `logout_nonce` break only the logout token, so the app can sign in normally and then be sent a bad one. The other faults leave logout tokens alone.
-- **Outbound requests:** IdPify POSTs to whatever URI a client has. With open registration anyone who can register can make IdPify call an address it can reach, when a user who signed in to that client logs out. The body is fixed, the answer is discarded and only its status is logged. Set `registration.initial_access_token` outside a private network. The system trust store is used for https, so a self-signed endpoint fails; use `http` in a test network.
+- **Outbound requests:** IdPify POSTs to whatever URI a client from the configuration file or the admin page has. For a client that [registered itself](#dynamic-client-registration) it does not call loopback, private or link-local addresses unless `registration.allow_local_urls` is set (see there). The body is fixed, the answer is discarded and only its status is logged. The system trust store is used for https, so a self-signed endpoint fails; use `http` in a test network.
 
 ## Front-channel logout
 
