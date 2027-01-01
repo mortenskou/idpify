@@ -556,7 +556,7 @@ func (s *Server) notifyCIBA(ctx context.Context, authReqID string, req *cibaRequ
 	}
 	hr.Header.Set("Content-Type", "application/json")
 	hr.Header.Set("Authorization", "Bearer "+token)
-	res, err := s.outboundClient().Do(hr)
+	res, err := s.outboundClient(c).Do(hr)
 	if err != nil {
 		s.log.WarnContext(ctx, "CIBA ping not delivered", "client", c.ID, "uri", uri, "err", err)
 		return

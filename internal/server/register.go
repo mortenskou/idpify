@@ -355,6 +355,17 @@ func parseMetadata(r *http.Request, cfg *config.Config, statement func(map[strin
 	if err := config.CheckCIBASigningAlg(m.CIBASigningAlg, m.JWKS, m.JWKSURI); err != nil {
 		return nil, badMetadata(err.Error())
 	}
+	// A registered client may not make IdPify call an address only its
+	// host or network reaches, unless the operator allows it.
+	if !cfg.Registration.AllowLocalURLs {
+		called := append([]string{m.BackchannelURI, m.JWKSURI, m.NotificationEndpoint}, m.RequestURIs...)
+		names := append([]string{"backchannel_logout_uri", "jwks_uri", "backchannel_client_notification_endpoint"}, slices.Repeat([]string{"request_uris"}, len(m.RequestURIs))...)
+		for k, u := range called {
+			if u != "" && config.LocalURL(u) {
+				return nil, badMetadata(names[k] + " " + u + " points to a loopback, private or link-local address, which IdPify does not call for a registered client (registration.allow_local_urls allows it)")
+			}
+		}
+	}
 	m.DeliveryMode = normalizeDeliveryMode(mode)
 	grants, given, err := list("grant_types")
 	if err != nil {

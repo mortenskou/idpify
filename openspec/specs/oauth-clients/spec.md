@@ -1428,3 +1428,21 @@ When a dynamically registered client is deleted through its registration client 
 - **GIVEN** a registered client with a refresh token for `alice`
 - **WHEN** it is deleted through its registration client URI, and a client with the same ID and settings is created again
 - **THEN** the refresh token gets 400 `invalid_grant`
+
+### Requirement: Registered clients do not make IdPify call local addresses
+Unless `registration.allow_local_urls` is set, registration MUST refuse with `invalid_client_metadata` a URL IdPify calls (`backchannel_logout_uri`, `backchannel_client_notification_endpoint`, `jwks_uri`, `request_uris`) at `localhost`, a name below it, or a local address (loopback, private, link-local, multicast, unspecified, `0.0.0.0/8`, `100.64.0.0/10`). Calls to a registered client's URLs MUST NOT connect to a local address. Other clients SHALL keep calling any address.
+
+#### Scenario: Registered URL at a local address
+- **GIVEN** registration is enabled, with CIBA
+- **WHEN** a client registers with one of those URLs at `127.0.0.1`, `localhost`, `app.localhost`, `[::1]`, `10.0.0.5`, `192.168.1.1`, `172.16.0.1`, `169.254.169.254`, `[fe80::1]`, `0.0.0.0`, `100.100.100.200` or `[::ffff:127.0.0.1]`
+- **THEN** the answer is 400 `invalid_client_metadata`, and the same URLs at `app.example` are registered with 201
+
+#### Scenario: Local URLs allowed by the operator
+- **GIVEN** registration is enabled with `registration.allow_local_urls`
+- **WHEN** a client registers with `backchannel_logout_uri` `http://127.0.0.1:8080/bcl`
+- **THEN** the answer is 201
+
+#### Scenario: Local address reached only at connect time
+- **GIVEN** a stored registered `private_key_jwt` client whose `jwks_uri` is on a server at a loopback address
+- **WHEN** it authenticates at `/token` with an assertion
+- **THEN** the answer is 401, the server gets no request, and a client from the configuration file with the same `jwks_uri` has its keys fetched

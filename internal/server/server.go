@@ -139,6 +139,11 @@ type Server struct {
 	// tests shorten it), bclTransport is the transport of those requests.
 	bclTimeout   atomic.Int64
 	bclTransport *http.Transport
+	// guardedTransport is bclTransport for the calls to registered
+	// clients' URLs: it refuses to connect to a local address
+	// (config.LocalAddr) and uses no proxy, so the address it checks is
+	// the one it reaches.
+	guardedTransport *http.Transport
 	// soapTimeout bounds each SAML SOAP logout call (nanoseconds; tests
 	// shorten it). Those calls use bclTransport too.
 	soapTimeout atomic.Int64
@@ -347,6 +352,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	s.soapTimeout.Store(int64(defaultSOAPTimeout))
 	s.scimTimeout.Store(int64(defaultSCIMTimeout))
 	s.bclTransport = http.DefaultTransport.(*http.Transport).Clone()
+	s.guardedTransport = guardedTransport()
 	if cfg.TestMode.APIKey != "" {
 		s.events = newEventLog()
 	}
@@ -401,6 +407,7 @@ func (s *Server) Close() {
 		close(s.done)
 		s.saveSessions()
 		s.bclTransport.CloseIdleConnections()
+		s.guardedTransport.CloseIdleConnections()
 	})
 }
 

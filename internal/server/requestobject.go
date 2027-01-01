@@ -120,7 +120,7 @@ func (s *Server) registeredRequestURI(c *store.Client, q url.Values, src authzSo
 // fetchRequestObject GETs a registered request URI without its fragment and
 // returns the request object it holds; a failure is logged.
 func (s *Server) fetchRequestObject(ctx context.Context, c *store.Client, uri string) (string, bool) {
-	tok, err := s.getRequestObject(ctx, uri)
+	tok, err := s.getRequestObject(ctx, c, uri)
 	if err != nil {
 		s.log.WarnContext(ctx, "request object could not be fetched", "client", c.ID, "request_uri", uri, "err", err)
 		return "", false
@@ -128,7 +128,7 @@ func (s *Server) fetchRequestObject(ctx context.Context, c *store.Client, uri st
 	return tok, true
 }
 
-func (s *Server) getRequestObject(ctx context.Context, uri string) (string, error) {
+func (s *Server) getRequestObject(ctx context.Context, c *store.Client, uri string) (string, error) {
 	u, err := url.Parse(uri)
 	if err != nil {
 		return "", err
@@ -139,7 +139,7 @@ func (s *Server) getRequestObject(ctx context.Context, uri string) (string, erro
 		return "", err
 	}
 	req.Header.Set("Accept", "application/oauth-authz-req+jwt, application/jwt")
-	res, err := s.outboundClient().Do(req)
+	res, err := s.outboundClient(c).Do(req)
 	if err != nil {
 		return "", err
 	}
