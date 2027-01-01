@@ -295,6 +295,11 @@ func (s *Server) handleTestUserChange(w http.ResponseWriter, r *http.Request) {
 	if updated.Disabled {
 		s.revokeUserSessions(r.Context(), u.ID, false)
 	}
+	// A password set here is an administrator's change, as on the admin
+	// form.
+	if req.Password != nil && *req.Password != "" {
+		s.revokeOnPasswordChange(u.ID, false)
+	}
 	s.testUserChanged(r.Context(), w, http.StatusOK, updated, trigUserUpdated)
 }
 
