@@ -254,6 +254,7 @@ func (s *Server) handleAccountPassword(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	s.revokeOnPasswordChange(u.ID, true)
+	s.endPasswordSessions(r.Context(), u.ID, sess.ID)
 	redirectMsg(w, r, "/account", "password")
 }
 

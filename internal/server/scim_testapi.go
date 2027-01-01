@@ -299,6 +299,7 @@ func (s *Server) handleTestUserChange(w http.ResponseWriter, r *http.Request) {
 	// form.
 	if req.Password != nil && *req.Password != "" {
 		s.revokeOnPasswordChange(u.ID, false)
+		s.endPasswordSessions(r.Context(), u.ID, "")
 	}
 	s.testUserChanged(r.Context(), w, http.StatusOK, updated, trigUserUpdated)
 }

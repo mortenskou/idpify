@@ -233,3 +233,25 @@ func (s *Server) handleAccountSignOutEverywhere(w http.ResponseWriter, r *http.R
 	s.revokeAllSessions(r.Context(), u.ID)
 	s.signedOutEverywhere(w)
 }
+
+// endPasswordSessions ends every session of the user but keep (the
+// session that changed its own password; "" for none) after a password
+// change, and tells each one's clients and SOAP providers
+// (endSessionNotify), so whoever signed in with the old password is
+// signed out. Refresh tokens follow the profile's rule
+// (revokeOnPasswordChange).
+func (s *Server) endPasswordSessions(ctx context.Context, userID, keep string) {
+	var ids []string
+	s.sessions.each(func(k string, x *Session) {
+		if x.UserID == userID && k != keep {
+			ids = append(ids, k)
+		}
+	})
+	var wg sync.WaitGroup
+	for _, k := range ids {
+		if sess, ok := s.sessions.take(k); ok {
+			wg.Go(func() { s.endSessionNotify(ctx, sess) })
+		}
+	}
+	wg.Wait()
+}

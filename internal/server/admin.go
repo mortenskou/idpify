@@ -287,6 +287,12 @@ func (s *Server) handleAdminUserSave(w http.ResponseWriter, r *http.Request, ses
 	}
 	if password != "" {
 		s.revokeOnPasswordChange(id, false)
+		// An administrator setting their own password keeps this session.
+		keep := ""
+		if id == admin.ID {
+			keep = sess.ID
+		}
+		s.endPasswordSessions(r.Context(), id, keep)
 	}
 	s.redirectProvisioned(w, r, "/admin/users/"+id, "saved", s.provisionUser(r.Context(), trigUserUpdated, id))
 }
