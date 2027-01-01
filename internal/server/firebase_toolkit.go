@@ -263,18 +263,16 @@ func (s *Server) toolkitKey(r *http.Request) *toolkitErr {
 // userByToolkitEmail finds the one user with this email, ignoring case;
 // a shared address signs nobody in, and the log says why.
 func (s *Server) userByToolkitEmail(email string) (*store.User, bool) {
-	var found *store.User
-	for _, u := range s.store.Users() {
-		if u.Email != "" && strings.EqualFold(u.Email, email) {
-			if found != nil {
-				s.log.Info("firebase sign-in refused: several users have this email", "email", email,
-					"hint", "give each user its own email address")
-				return nil, false
-			}
-			found = u
-		}
+	found := s.store.MatchUsers(func(u *store.User) bool { return u.Email != "" && strings.EqualFold(u.Email, email) })
+	if len(found) > 1 {
+		s.log.Info("firebase sign-in refused: several users have this email", "email", email,
+			"hint", "give each user its own email address")
+		return nil, false
 	}
-	return found, found != nil
+	if len(found) == 0 {
+		return nil, false
+	}
+	return found[0], true
 }
 
 // handleToolkitSignIn is accounts:signInWithPassword.

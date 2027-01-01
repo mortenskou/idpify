@@ -64,13 +64,7 @@ var oktaProfile = profile{
 	},
 	subject: func(s *Server, id string) string { return oktaUserID(id) },
 	userBySubject: func(s *Server, sub string) (*store.User, error) {
-		// A test IdP has few users, so a scan is fine.
-		for _, u := range s.store.Users() {
-			if oktaUserID(u.ID) == sub {
-				return u, nil
-			}
-		}
-		return nil, store.ErrNotFound
+		return s.store.FindUser(func(u *store.User) bool { return oktaUserID(u.ID) == sub })
 	},
 	// An access token's sub is the username; its uid names the user.
 	tokenUser: func(s *Server, claims map[string]any) (*store.User, error) {

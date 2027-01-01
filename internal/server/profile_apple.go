@@ -33,13 +33,7 @@ var appleProfile = profile{
 	},
 	subject: func(s *Server, id string) string { return s.appleSubject(id) },
 	userBySubject: func(s *Server, sub string) (*store.User, error) {
-		// A test IdP has few users, so a scan is fine.
-		for _, u := range s.store.Users() {
-			if s.appleSubject(u.ID) == sub {
-				return u, nil
-			}
-		}
-		return nil, store.ErrNotFound
+		return s.store.FindUser(func(u *store.User) bool { return s.appleSubject(u.ID) == sub })
 	},
 	// Apple's authorization rules, its cancel error, and the first
 	// authorization's email choice and user field.

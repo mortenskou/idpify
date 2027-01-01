@@ -69,13 +69,7 @@ var googleProfile = profile{
 	noDPoP:  true,
 	subject: func(_ *Server, id string) string { return googleSubject(id) },
 	userBySubject: func(s *Server, sub string) (*store.User, error) {
-		// A test IdP has few users, so a scan is fine.
-		for _, u := range s.store.Users() {
-			if googleSubject(u.ID) == sub {
-				return u, nil
-			}
-		}
-		return nil, store.ErrNotFound
+		return s.store.FindUser(func(u *store.User) bool { return googleSubject(u.ID) == sub })
 	},
 	faults: []option{
 		{faultGoogleWrongHD, "Google: hd of another Workspace domain"},
@@ -286,12 +280,13 @@ func googleUserByHint(s *Server, hint string) string {
 	if hint == "" {
 		return ""
 	}
-	for _, u := range s.store.Users() {
-		if googleSubject(u.ID) == hint || (u.Email != "" && strings.EqualFold(u.Email, hint)) {
-			return u.Username
-		}
+	u, err := s.store.FindUser(func(u *store.User) bool {
+		return googleSubject(u.ID) == hint || (u.Email != "" && strings.EqualFold(u.Email, hint))
+	})
+	if err != nil {
+		return ""
 	}
-	return ""
+	return u.Username
 }
 
 // googleAuthorize reads Google's authorization parameters: login_hint is a

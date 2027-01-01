@@ -62,13 +62,7 @@ var cognitoProfile = profile{
 	noDPoP:  true,
 	subject: func(s *Server, id string) string { return cognitoSubject(s.oidcIssuer, id) },
 	userBySubject: func(s *Server, sub string) (*store.User, error) {
-		// A test IdP has few users, so a scan is fine.
-		for _, u := range s.store.Users() {
-			if cognitoSubject(s.oidcIssuer, u.ID) == sub {
-				return u, nil
-			}
-		}
-		return nil, store.ErrNotFound
+		return s.store.FindUser(func(u *store.User) bool { return cognitoSubject(s.oidcIssuer, u.ID) == sub })
 	},
 }
 

@@ -35,6 +35,7 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 ### Fixed
 
 - **Security review:** the source code was reviewed for security defects before this release; the entries marked *(security review)* are the fixes it led to.
+- **Lookups with many users:** finding a user by email, provider subject or login hint, and counting users on the admin dashboard, no longer copy every user. With 10,000 users a userinfo call under the Cognito profile took 35 ms; it now takes a fraction of that.
 - **Store file on a power loss:** `store.json` is flushed to the disk before it replaces the old file, so a power loss can no longer leave it empty or partial.
 - **Caches that were never swept:** the userinfo claims of `claims` requests and unused test sign-in links are now dropped when they expire. Before, a long-running server kept them until a reset.
 - **OpenSpec CLI in CI** *(security review)*: CI installs the OpenSpec CLI as the release's binary, checked against a SHA-256 in the workflow, instead of running the npm package through `npx`, which resolved its dependencies afresh on each run.
