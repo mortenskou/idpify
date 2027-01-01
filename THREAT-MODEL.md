@@ -123,7 +123,7 @@ CIBA, TLS client certificates, rate limits, lockout, outages and persisted sessi
     `cspFramableBy`.
   - I7a A sign-in attempt belongs to one account and a step-up ends with its session. Enforced:
     `internal/server/login.go` `handleLoginPassword`, `stepUpLive`, `flowForPost`.
-  - I35 Every password check goes through the lockout check; an unknown user costs one hash at the configured cost.
+  - I35 Every password check goes through the lockout check; every refused check (an unknown user, a user without a password, a locked account) costs one hash at the configured cost.
     Enforced: `internal/server/lockout.go` `checkPassword`, `internal/server/hashing.go` `dummyCheck`.
 - sinks: session creation, store writes of factors, HTML templates.
 
