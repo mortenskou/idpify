@@ -89,7 +89,12 @@ var auth0Profile = profile{
 		return "JWT"
 	},
 	// Userinfo takes an access token only when it was issued for it.
-	userinfoAudience: true,
+	userinfoAudience: func(s *Server, aud any) error {
+		if !audienceHas(aud, []string{s.oidcIssuer + "userinfo"}) {
+			return fmt.Errorf("this access token is not for userinfo: its aud lacks %suserinfo; ask for the openid scope", s.oidcIssuer)
+		}
+		return nil
+	},
 	// Auth0 SDKs (auth0-python, auth0.js) post JSON to these.
 	jsonPaths: []string{"/oauth/token", "/oauth/revoke", "/oauth/device/code"},
 	// auth0-spa-js's silent authentication and loginWithPopup.

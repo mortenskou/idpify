@@ -188,7 +188,7 @@ func keycloakRoutes(s *Server) []route {
 		{"POST " + p + "revoke", s.handleRevoke, "/revoke"},
 		{"POST " + p + "ext/par/request", s.handlePAR, "/par"},
 		{p + "logout", s.keycloakLogout, ""},
-		{"/realms/" + s.cfg.KeycloakRealm() + "/protocol/saml", s.keycloakSAML, ""},
+		{"/realms/" + s.cfg.KeycloakRealm() + "/protocol/saml", s.samlByMessage, ""},
 		{"GET /realms/" + s.cfg.KeycloakRealm() + "/protocol/saml/descriptor", s.outageWrap("saml_metadata", s.keycloakDescriptor), ""},
 	}
 	if s.cfg.DeviceFlow.Enabled {

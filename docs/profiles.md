@@ -1,6 +1,6 @@
 # Emulation profiles
 
-How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In, Firebase Authentication, a Keycloak realm, Sign in with Apple or Azure AD B2C against IdPify.
+How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-In, Firebase Authentication, a Keycloak realm, Sign in with Apple, Azure AD B2C or AD FS against IdPify.
 
 - [Loopback redirect URIs](#loopback-redirect-uris)
 - [Account picker (Entra and Google)](#account-picker-entra-and-google)
@@ -14,6 +14,7 @@ How to test an app built for Entra ID, Amazon Cognito, Okta, Auth0, Google Sign-
 - [Replacing Keycloak](#replacing-keycloak)
 - [Replacing Sign in with Apple](#replacing-sign-in-with-apple)
 - [Replacing Azure AD B2C](#replacing-azure-ad-b2c)
+- [Replacing AD FS](#replacing-ad-fs)
 
 An emulation profile makes IdPify present the protocol surface of a hosted identity provider: its issuer, endpoint paths, discovery documents, claims and SAML attribute names. An app built against that provider can then be tested without changing its configuration beyond the host. This is compatibility with the provider's protocols for testing; IdPify is not affiliated with any provider, and shows no provider branding. Provider and product names are trademarks of their owners and are used only to say what is emulated.
 
@@ -24,7 +25,7 @@ An emulation profile makes IdPify present the protocol surface of a hosted ident
 }
 ```
 
-- **The profiles:** `none` (the default, also when `profile` is empty or the block is left out), `entra` ([Replacing Entra ID](#replacing-entra-id)), `cognito` ([Replacing Amazon Cognito](#replacing-amazon-cognito)), `okta` ([Replacing Okta](#replacing-okta)), `auth0` ([Replacing Auth0](#replacing-auth0)), `google` ([Replacing Google Sign-In](#replacing-google-sign-in)), `firebase` ([Replacing Firebase Authentication](#replacing-firebase-authentication)), `keycloak` ([Replacing Keycloak](#replacing-keycloak)), `apple` ([Replacing Sign in with Apple](#replacing-sign-in-with-apple)) and `b2c` ([Replacing Azure AD B2C](#replacing-azure-ad-b2c)). Each profile's settings are an object under `emulate` named after it. They are checked when the file is loaded, even for a profile that is not chosen, and a chosen profile without its required settings stops the server with a message naming the setting.
+- **The profiles:** `none` (the default, also when `profile` is empty or the block is left out), `entra` ([Replacing Entra ID](#replacing-entra-id)), `cognito` ([Replacing Amazon Cognito](#replacing-amazon-cognito)), `okta` ([Replacing Okta](#replacing-okta)), `auth0` ([Replacing Auth0](#replacing-auth0)), `google` ([Replacing Google Sign-In](#replacing-google-sign-in)), `firebase` ([Replacing Firebase Authentication](#replacing-firebase-authentication)), `keycloak` ([Replacing Keycloak](#replacing-keycloak)), `apple` ([Replacing Sign in with Apple](#replacing-sign-in-with-apple)), `b2c` ([Replacing Azure AD B2C](#replacing-azure-ad-b2c)) and `adfs` ([Replacing AD FS](#replacing-ad-fs)). Each profile's settings are an object under `emulate` named after it. They are checked when the file is loaded, even for a profile that is not chosen, and a chosen profile without its required settings stops the server with a message naming the setting.
 - **IdPify's own endpoints stay:** the web UI, `/static/`, the test API, SAML and the root OIDC endpoints work as without a profile, except the root paths a profile presents as its provider's (Google's `/token`, `/revoke` and discovery; root discovery under the Auth0 and Apple profiles and Okta's `org` server). A profile's endpoints are extra paths next to them, and tokens from either are the same.
 - **The provider's paths offer only what the provider offers:** there, a grant the provider lacks is refused with the provider's error, discovery leaves out what it lacks, and a DPoP proof is ignored (tokens stay `Bearer`) where it has no DPoP, so an app set up to use something its provider doesn't have fails in tests as it would in production. IdPify's other root paths and the test API keep every feature on purpose: to use the password grant, CIBA or token exchange under any profile, send it to `/token` (its tokens carry the profile's issuer and claims) or use `/test/token`. Faults work everywhere. Where a provider doesn't document its error text, the error code follows RFC 6749 and the description is IdPify's; don't test for it.
 
@@ -39,8 +40,9 @@ An emulation profile makes IdPify present the protocol surface of a hosted ident
 | `keycloak` | on-behalf-of and any other grant Keycloak lacks: 400 `unsupported_grant_type` `Unsupported grant_type` | the `jwt-bearer` grant type | as at `/token` |
 | `apple` | at `/auth/token`, anything but `authorization_code` and `refresh_token`: 400 `{"error":"unsupported_grant_type"}` and nothing else | Apple's document lists its own members only: no grant types, userinfo, introspection, registration, PAR, device authorization, CIBA or DPoP | ignored |
 | `b2c` | at a policy's token path, anything but `authorization_code`, `refresh_token` and `client_credentials`: 400 `unsupported_grant_type` with `AADB2C90086` | the other grant types, userinfo, introspection, revocation, registration, PAR, DPoP | ignored |
+| `adfs` | at `/adfs/oauth2/token`, anything but `authorization_code`, `refresh_token`, `client_credentials`, `password`, the device code and on-behalf-of: 400 `unsupported_grant_type` | the other grant types, introspection, revocation, registration, PAR, DPoP | ignored |
 
-- **Mutual TLS:** only the Keycloak realm's paths offer [mutual TLS](oidc.md#mutual-tls) client authentication and certificate-bound tokens. The other providers' paths refuse a `tls_client_auth` or `self_signed_tls_client_auth` client with 401 `invalid_client` and a client with `tls_client_certificate_bound_access_tokens` with 400 `invalid_request`, and their discovery lists neither (Entra, Cognito, Google, Firebase, Apple and B2C have no mTLS; Okta and Auth0 offer it at a separate host IdPify does not emulate).
+- **Mutual TLS:** only the Keycloak realm's paths offer [mutual TLS](oidc.md#mutual-tls) client authentication and certificate-bound tokens. The other providers' paths refuse a `tls_client_auth` or `self_signed_tls_client_auth` client with 401 `invalid_client` and a client with `tls_client_certificate_bound_access_tokens` with 400 `invalid_request`, and their discovery lists neither (Entra, Cognito, Google, Firebase, Apple, B2C and AD FS have no mTLS here; Okta and Auth0 offer it at a separate host IdPify does not emulate).
 - **Upgrading:** earlier versions accepted every grant at a profile's token path and listed every feature in its discovery. A test that used a grant from the table there now gets the provider's error: send it to `/token` instead, or, under the Google profile, where `/token` is Google's, get its tokens from `/test/token`.
 - **One profile per server.** A server has one OIDC issuer, and the profile decides it. To test an app that signs in through two providers, run two instances, each with its own small config file:
 
@@ -501,3 +503,50 @@ Here IdPify runs at `https://idp.test`:
 Not emulated: the `tfp` issuer form, ROPC user flows, custom policy (Identity Experience Framework) behaviour, sign-up, profile edit and password reset pages (and their `newUser`, `idp` and `AADB2C90118`), SSO isolation and the "Require ID Token in logout requests" setting, custom domains, and `prompt` values other than IdPify's.
 
 Example: [`examples/emulate-b2c`](../examples/emulate-b2c/).
+
+## Replacing AD FS
+
+Choose the AD FS profile, and an app built for Active Directory Federation Services (AD FS 2019 or later), over OpenID Connect or SAML, can use IdPify with only its host changed. This is compatibility with AD FS's protocol surface for testing; IdPify is not affiliated with Microsoft.
+
+```json
+"emulate": {"profile": "adfs", "adfs": {"domain": "contoso.com"}}
+```
+
+`domain` is the UPN suffix (`upn` is `{username}@{domain}`); it defaults to the issuer's host name.
+
+| Path | What |
+|---|---|
+| `/adfs/.well-known/openid-configuration` | discovery |
+| `/adfs/oauth2/authorize/` | authorization (also without the trailing slash) |
+| `/adfs/oauth2/token/` | token (also without the trailing slash) |
+| `/adfs/oauth2/devicecode` | device authorization, with `device_flow.enabled` |
+| `/adfs/oauth2/logout` | sign-out |
+| `/adfs/userinfo` | userinfo |
+| `/adfs/discovery/keys` | JWKS |
+| `/adfs/ls/` | SAML sign-in and Single Logout (Redirect and POST bindings) |
+| `/FederationMetadata/2007-06/FederationMetadata.xml` | SAML metadata |
+
+- **Two issuers, as in AD FS:** ID tokens and discovery have `{issuer}/adfs`; access tokens have `http://{host}/adfs/services/trust` (discovery's `access_token_issuer`, plain `http` as AD FS's Federation Service Identifier), which is also the SAML entity ID. An app that checks an access token must use `access_token_issuer`, not `issuer`; IdPify itself accepts only that issuer in access tokens under the profile.
+- **Resources:** `resource` names an API (a client with `api_scopes`) by its client ID or `api://{client ID}`, at authorization and at the token endpoint; `scope=api://{client ID}/{scope}`, as MSAL sends it, works too. Without either the access token is for `urn:microsoft:userinfo`, AD FS's default resource. The token response names it in `resource`.
+- **Userinfo** answers `sub` only, and only for a token for `urn:microsoft:userinfo`; another is refused with 401 `invalid_token` and `MSIS9921`.
+- **Claims:** `sub` is pairwise, a hash of the client ID and the user, so each app sees its own value. ID tokens carry `upn`, `unique_name` (`{DOMAIN}\{username}`, the domain's first label in capitals), `sid` and `auth_time`, and the user claims only with the `allatclaims` scope. User access tokens carry `upn`, `unique_name`, `appid`, `apptype` (`Confidential` or `Public`), `ver` `1.0`, `scp`, `authmethod` (`urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport`, or `http://schemas.microsoft.com/claims/multipleauthn` after a second factor), `email`, `group` (a string for one group, an array for more) and `role` (a user's custom claim `roles`). Microsoft documents only the ID token claims; the access token claims are what AD FS's usual claim rules send, so an app should read the claims its own rules name.
+- **Grants:** authorization code (with PKCE), implicit and hybrid, refresh, client credentials, the password grant, the device flow (the device code also accepted as `code`, as AD FS's documentation names it) and on-behalf-of (`urn:ietf:params:oauth:grant-type:jwt-bearer` with `requested_token_use=on_behalf_of`). Other grants are refused at AD FS's token path.
+- **Refresh tokens** are multi-resource: a refresh may name another API in `resource` and gets an access token for it. The refresh token used keeps working. They last 8 hours (AD FS's lifetime on unregistered devices) unless `tokens.refresh_token_ttl` is set, and the response has `refresh_token_expires_in`.
+- **Errors:** a failed client authentication at the token path is `invalid_client` with `MSIS9622: Client authentication failed. …`; other refusals keep IdPify's wording, as Microsoft publishes no catalogue of MSIS codes.
+- **Sign-out:** `/adfs/oauth2/logout` ends the session as `/logout` does. As in AD FS, `post_logout_redirect_uri` may be any of the client's registered redirect URIs as well as its post-logout redirect URIs (exact match).
+- **SAML:** `/adfs/ls/` takes AuthnRequests and logout messages with IdPify's checks (signatures, "Require signed requests"). Assertions also carry AD FS's claim types: `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn`, `…/name` (`{DOMAIN}\{username}`), `…/emailaddress`, `…/givenname`, `…/surname`, `http://schemas.xmlsoap.org/claims/Group` and `http://schemas.microsoft.com/ws/2008/06/identity/claims/role`.
+- **RS256 only**, as AD FS signs with RS256.
+- **Faults:** `adfs_access_issuer` gives access tokens the ID token issuer (apps must check `access_token_issuer`); `adfs_no_upn` leaves `upn` out of every token. They are accepted in the config file and the admin form only with the profile.
+- **Seeing it:** the admin overview shows "AD FS", both issuers, the discovery URL and the federation metadata URL.
+
+Here IdPify runs at `https://idp.test`:
+
+| Library | Settings |
+|---|---|
+| MSAL.js / MSAL for Python | `authority: "https://idp.test/adfs"`, `knownAuthorities: ["idp.test"]` (MSAL.js); `authority="https://idp.test/adfs"`, `validate_authority=False` (Python). |
+| Microsoft.Identity.Web / OWIN OpenID Connect | `"Authority": "https://idp.test/adfs"`, `"ClientId"`, `"ClientSecret"`; access tokens for your API are validated with `ValidIssuer = "http://idp.test/adfs/services/trust"`. |
+| SAML (Sustainsys.Saml2, Spring Security SAML, …) | metadata `https://idp.test/FederationMetadata/2007-06/FederationMetadata.xml`, entity ID `http://idp.test/adfs/services/trust`. |
+
+Not emulated: WS-Federation (`wa=wsignin1.0`, `wsignout1.0`) and WS-Trust, Windows integrated authentication, the sign-on page `/adfs/ls/idpinitiatedsignon.aspx` (IdPify's own IdP-initiated sign-on works), application groups and per-client API permissions, MSIS codes other than `MSIS9622` and `MSIS9921`, `pwd_exp` and `pwd_url`, the certificate scopes and token binding, SAML artifact binding.
+
+Example: [`examples/emulate-adfs`](../examples/emulate-adfs/).

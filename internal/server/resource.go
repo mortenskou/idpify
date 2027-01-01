@@ -27,7 +27,7 @@ func (s *Server) resourceAPI(res []string) (*store.Client, *oauthError) {
 	}
 	r := res[0]
 	u, err := url.Parse(r)
-	if err != nil || !u.IsAbs() || strings.Contains(r, "#") {
+	if (err != nil || !u.IsAbs() || strings.Contains(r, "#")) && !s.prof.resource {
 		return target(fmt.Sprintf("resource %q must be an absolute URI without a fragment (RFC 8707), such as api://<client_id>", r))
 	}
 	id := r
@@ -100,4 +100,15 @@ func (s *Server) checkResource(res []string, req apiRequest) *oauthError {
 		return &oauthError{400, "invalid_target", fmt.Sprintf("resource names the API %q, which this grant's tokens are not for", api.ID)}
 	}
 	return nil
+}
+
+// oidcScopesOf keeps the OpenID Connect scopes of a scope string.
+func oidcScopesOf(scope string) string {
+	var out []string
+	for sc := range strings.FieldsSeq(scope) {
+		if slices.Contains(oidcScopes, sc) {
+			out = append(out, sc)
+		}
+	}
+	return strings.Join(out, " ")
 }

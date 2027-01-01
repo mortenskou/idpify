@@ -779,10 +779,14 @@ func (c *Config) applyDefaults() error {
 	}
 	def(&c.Tokens.AccessTokenTTL, time.Hour)
 	def(&c.Tokens.IDTokenTTL, time.Hour)
-	// Entra's refresh tokens last 90 days (from each one's issue).
+	// Entra's refresh tokens last 90 days (from each one's issue), AD
+	// FS's 8 hours (on devices that are not registered).
 	refreshTTL := 24 * time.Hour
-	if c.Profile() == ProfileEntra {
+	switch c.Profile() {
+	case ProfileEntra:
 		refreshTTL = 90 * 24 * time.Hour
+	case ProfileADFS:
+		refreshTTL = 8 * time.Hour
 	}
 	def(&c.Tokens.RefreshTokenTTL, refreshTTL)
 	def(&c.Tokens.SessionTTL, 8*time.Hour)
@@ -1369,7 +1373,7 @@ func (c *Config) hs256Profile() bool {
 // profileNames are the providers' names for messages.
 var profileNames = map[string]string{ProfileEntra: "Entra", ProfileCognito: "Cognito", ProfileOkta: "Okta",
 	ProfileAuth0: "Auth0", ProfileGoogle: "Google", ProfileFirebase: "Firebase", ProfileKeycloak: "Keycloak",
-	ProfileApple: "Apple", ProfileB2C: "Azure AD B2C"}
+	ProfileApple: "Apple", ProfileB2C: "Azure AD B2C", ProfileADFS: "AD FS"}
 
 // FaultHS256Secret is the client fault that signs with HS256 keyed with
 // the client's secret.
@@ -1404,7 +1408,7 @@ func CheckClientSecretAlgs(public bool, authMethod, secret, idAlg, fault string)
 // only.
 func (c *Config) rs256Profile() bool {
 	p := c.Profile()
-	return p == ProfileGoogle || p == ProfileFirebase || p == ProfileApple || p == ProfileB2C
+	return p == ProfileGoogle || p == ProfileFirebase || p == ProfileApple || p == ProfileB2C || p == ProfileADFS
 }
 
 // AuthClientSecretJWT is the client authentication method with an

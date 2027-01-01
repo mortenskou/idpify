@@ -9,11 +9,12 @@ import (
 	"github.com/mortenskou/idpify/internal/saml"
 )
 
-// keycloakSAML is the realm's one SAML endpoint: a SOAP envelope goes to
+// samlByMessage is a provider's one SAML endpoint (Keycloak's realm
+// endpoint, AD FS's /adfs/ls/): a SOAP envelope goes to
 // the SOAP logout, a SAMLResponse to Single Logout, and a SAMLRequest to
 // Single Logout or SSO by its root element. The handlers read the message
 // again and do every check, signatures included, as at IdPify's own paths.
-func (s *Server) keycloakSAML(w http.ResponseWriter, r *http.Request) {
+func (s *Server) samlByMessage(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct == "text/xml" {
 			s.handleSAMLSLOSOAP(w, r)

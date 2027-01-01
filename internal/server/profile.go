@@ -30,6 +30,13 @@ type profile struct {
 	loopbackAtAuthorize bool
 	// issuer returns the OIDC issuer; nil or "" means cfg.Issuer.
 	issuer func(cfg *config.Config) string
+	// logoutToRedirectURIs makes sign-out also accept a client's
+	// registered redirect URIs as the post_logout_redirect_uri (AD FS
+	// checks the client's RedirectUris); exact match only.
+	logoutToRedirectURIs bool
+	// accessIssuer is the access tokens' iss when it is not the OIDC
+	// issuer (AD FS's access_token_issuer); nil keeps the OIDC issuer.
+	accessIssuer func(s *Server) string
 	// routes are the profile's endpoints: literal ServeMux patterns,
 	// registered after the root routes. They must not use a wildcard,
 	// lie under IdPify's own paths or repeat a root route
@@ -104,9 +111,16 @@ type profile struct {
 	// accept it, JWT access tokens are refused, and with sessions.persist
 	// the records are saved with the sessions.
 	opaqueAccess bool
-	// userinfoAudience makes userinfo accept a JWT access token only when
-	// its aud has {issuer}userinfo (Auth0's rule).
-	userinfoAudience bool
+	// userinfoAudience refuses, at userinfo, a JWT access token whose aud
+	// is not the profile's userinfo audience (Auth0's {issuer}userinfo, AD
+	// FS's urn:microsoft:userinfo); nil accepts any.
+	userinfoAudience func(s *Server, aud any) error
+	// resource makes the provider's paths read the resource parameter
+	// (AD FS): at authorization and the grants that take a scope, as at
+	// IdPify's own paths, and at refresh it names the API the new access
+	// token is for (multi-resource refresh tokens). A plain client ID
+	// names an API there too.
+	resource bool
 	// organization reads an authorization request's organization
 	// parameter: the organization's ID, or why the request is refused. nil
 	// ignores the parameter.
@@ -388,6 +402,7 @@ var profiles = map[string]*profile{
 	config.ProfileKeycloak: &keycloakProfile,
 	config.ProfileApple:    &appleProfile,
 	config.ProfileB2C:      &b2cProfile,
+	config.ProfileADFS:     &adfsProfile,
 }
 
 // profileFor returns the profile the configuration chooses. Loading has
@@ -491,6 +506,14 @@ func (s *Server) profileIntrospect(out map[string]any) {
 	if f := s.prof.introspect; f != nil {
 		f(s, out)
 	}
+}
+
+// accessIssuer is the iss of this server's access tokens.
+func (s *Server) accessIssuer() string {
+	if f := s.prof.accessIssuer; f != nil {
+		return f(s)
+	}
+	return s.oidcIssuer
 }
 
 // profileAudience is a token's aud under the profile, and whether it has one.
@@ -638,6 +661,8 @@ func (s *Server) surfacePaths() map[string]bool {
 		if _, p, ok := strings.Cut(rt.pattern, " "); ok {
 			path = p
 		}
+		// A trailing {$} makes a pattern ending in a slash exact.
+		path = strings.TrimSuffix(path, "{$}")
 		paths[path] = true
 	}
 	if f := s.prof.providerRoot; f != nil {

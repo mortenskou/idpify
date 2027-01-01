@@ -3115,3 +3115,140 @@ With `emulate.entra.external_id` true the Entra profile SHALL behave as an Exter
 - **GIVEN** the Entra profile without `external_id`
 - **WHEN** an app fetches `/common/v2.0/.well-known/openid-configuration` and sends the password grant to the tenant token path
 - **THEN** both answer 200
+
+### Requirement: AD FS profile setting
+The `emulate.profile` value `adfs` SHALL choose the AD FS profile. `emulate.adfs.domain`, the UPN suffix, MUST be optional, defaulting to the issuer's host name, and MUST be a DNS name when set; the `emulate.adfs` settings MUST be checked even under another profile. The AD FS faults MUST be accepted in the config file only with the profile.
+
+#### Scenario: AD FS domain defaults to the issuer host
+- **GIVEN** the issuer `https://idp.test:8443` and `"emulate": {"profile": "adfs"}`
+- **WHEN** the configuration is loaded
+- **THEN** the AD FS domain is `idp.test`
+
+#### Scenario: AD FS domain refused
+- **GIVEN** `"emulate": {"profile": "adfs", "adfs": {"domain": "not a domain"}}`, or the fault `adfs_no_upn` on a client under the profile `none`
+- **WHEN** the configuration is loaded
+- **THEN** loading fails naming `emulate.adfs.domain`, or the fault and the profile it needs
+
+### Requirement: AD FS paths and discovery
+Under the AD FS profile, the server SHALL serve AD FS's discovery, authorization, token (both also with a trailing slash), device authorization, sign-out, userinfo and key paths under `/adfs/`. The discovery document MUST have `issuer` `{issuer}/adfs`, endpoints with AD FS's trailing slashes, `access_token_issuer`, `microsoft_multi_refresh_token` true, pairwise subjects and RS256 only, and no introspection, revocation, registration, PAR, DPoP or mTLS.
+
+#### Scenario: AD FS discovery
+- **GIVEN** the AD FS profile and the issuer `http://127.0.0.1:{port}`
+- **WHEN** `/adfs/.well-known/openid-configuration` is fetched
+- **THEN** `issuer` is `{issuer}/adfs`, `token_endpoint` is `{issuer}/adfs/oauth2/token/`, `access_token_issuer` is `http://127.0.0.1/adfs/services/trust`, `microsoft_multi_refresh_token` is true, and there is no `introspection_endpoint` or `revocation_endpoint`
+
+#### Scenario: AD FS paths absent without the profile
+- **GIVEN** the profile `none`
+- **WHEN** `/adfs/.well-known/openid-configuration` is fetched
+- **THEN** the answer is 404
+
+### Requirement: AD FS tokens and claims
+Under the AD FS profile, ID tokens SHALL have `iss` `{issuer}/adfs` and access tokens `iss` `http://{host}/adfs/services/trust`. `sub` MUST be pairwise per client. ID tokens MUST carry `upn` (`{username}@{domain}`), `unique_name` (`{DOMAIN}\{username}`) and `sid`, and user claims only with the `allatclaims` scope. User access tokens MUST carry `upn`, `appid`, `apptype`, `ver` `1.0`, `scp`, `email` and `group`.
+
+#### Scenario: AD FS ID and access tokens
+- **GIVEN** the AD FS profile and `alice` in the group `staff`
+- **WHEN** `web` redeems a code for `openid`
+- **THEN** the ID token has `iss` `{issuer}/adfs`, `upn` `alice@{domain}`, `unique_name` with a backslash and no `email`; the access token has `iss` `http://{host}/adfs/services/trust`, `apptype` `Confidential`, `ver` `1.0` and `group` `staff`
+
+#### Scenario: AD FS pairwise subject
+- **GIVEN** the AD FS profile and two clients `web` and `other`
+- **WHEN** `alice` signs in to each
+- **THEN** each ID token's `sub` differs from the other's, and signing in to `web` again gives the same `sub` as before
+
+#### Scenario: AD FS allatclaims
+- **GIVEN** the AD FS profile
+- **WHEN** `web` redeems a code for `openid allatclaims`
+- **THEN** the ID token carries `email` and `group`
+
+### Requirement: AD FS resource and userinfo
+Under the AD FS profile, the `resource` parameter at AD FS's paths SHALL name an API by its client ID or `api://{client ID}`, and the access token MUST be addressed to it; without a resource or API scope its `aud` MUST be `urn:microsoft:userinfo`. `/adfs/userinfo` MUST answer `sub` only and refuse another audience with 401 `MSIS9921`. A refresh MAY name another API in `resource`; the refresh token used MUST keep working, and responses MUST carry `resource`.
+
+#### Scenario: AD FS resource parameter
+- **GIVEN** the AD FS profile and the API client `api`
+- **WHEN** `web` signs in with `resource=api` and redeems the code
+- **THEN** the access token's `aud` is `api` and the token response's `resource` is `api`
+
+#### Scenario: AD FS userinfo audience
+- **GIVEN** an access token for `urn:microsoft:userinfo` and one for `api`
+- **WHEN** each is sent to `/adfs/userinfo`
+- **THEN** the first gets 200 with `sub` only, the second 401 `invalid_token` with `MSIS9921: `
+
+#### Scenario: AD FS multi-resource refresh
+- **GIVEN** a refresh token from a sign-in for `urn:microsoft:userinfo` with `offline_access`
+- **WHEN** `web` refreshes with `resource=api`, then refreshes again with the same refresh token
+- **THEN** the first access token's `aud` is `api`, and the second refresh also answers 200
+
+### Requirement: AD FS grants and errors
+An AD FS token path SHALL accept the code, refresh, client credentials, password, device code (also sent as `code`) and on-behalf-of grants, and refuse others with 400 `unsupported_grant_type`. A failed client authentication there MUST answer `invalid_client` starting `MSIS9622: Client authentication failed.`. Without `tokens.refresh_token_ttl`, refresh tokens MUST expire after 8 hours.
+
+#### Scenario: AD FS password grant
+- **GIVEN** the AD FS profile and the test-mode password grant turned on
+- **WHEN** `web` sends the password grant to `/adfs/oauth2/token`
+- **THEN** the answer is 200 with an ID token whose `iss` is `{issuer}/adfs`
+
+#### Scenario: AD FS grant refused
+- **GIVEN** a client allowed RFC 8693 token exchange
+- **WHEN** it sends `urn:ietf:params:oauth:grant-type:token-exchange` to `/adfs/oauth2/token`
+- **THEN** the answer is 400 `unsupported_grant_type`, and `/token` still accepts it
+
+#### Scenario: AD FS client authentication refused
+- **GIVEN** the AD FS profile
+- **WHEN** `web` sends a wrong secret to `/adfs/oauth2/token/`
+- **THEN** the answer is 401 `invalid_client` with a description starting `MSIS9622: Client authentication failed.`
+
+#### Scenario: AD FS device code as code
+- **GIVEN** a device authorization from `/adfs/oauth2/devicecode`, approved by `alice`
+- **WHEN** the client polls `/adfs/oauth2/token` with the device code in `code`
+- **THEN** the answer is 200 with tokens
+
+### Requirement: AD FS sign-out
+`/adfs/oauth2/logout` SHALL end the session as `/logout` does, and MUST accept as `post_logout_redirect_uri` a registered post-logout redirect URI or a registered redirect URI of the client, exact match only.
+
+#### Scenario: AD FS sign-out to a redirect URI
+- **GIVEN** `alice` signed in to `web`, whose redirect URI is `http://localhost:3000/callback`
+- **WHEN** the browser gets `/adfs/oauth2/logout` with that URI as `post_logout_redirect_uri` and the ID token as `id_token_hint`
+- **THEN** the session ends and the browser is redirected to `http://localhost:3000/callback`
+
+#### Scenario: AD FS sign-out to an unregistered URI
+- **GIVEN** `alice` signed in to `web`
+- **WHEN** the browser gets `/adfs/oauth2/logout` with `post_logout_redirect_uri=https://evil.test/`
+- **THEN** the answer is not a redirect to `https://evil.test/`
+
+### Requirement: AD FS SAML
+Under the AD FS profile, `/adfs/ls/` SHALL take SAML AuthnRequests, LogoutRequests and LogoutResponses in the Redirect and POST bindings, with the same checks as IdPify's SAML endpoints; every SAML message and the metadata, also served at `/FederationMetadata/2007-06/FederationMetadata.xml`, MUST use the entity ID `http://{host}/adfs/services/trust`. Assertions MUST also carry AD FS's claim types for the UPN, name, email address, given name, surname, groups and roles.
+
+#### Scenario: AD FS SAML sign-in
+- **GIVEN** the AD FS profile and a service provider
+- **WHEN** it sends an AuthnRequest to `/adfs/ls/` and `alice` signs in
+- **THEN** the Response's Issuer is `http://{host}/adfs/services/trust` and the assertion has the attribute `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn` with `alice@{domain}`
+
+#### Scenario: AD FS SAML tampered request
+- **GIVEN** a service provider with "Require signed requests"
+- **WHEN** it sends a Redirect AuthnRequest to `/adfs/ls/` with a tampered signature
+- **THEN** the request is refused, as at `/saml/sso`
+
+### Requirement: AD FS profile faults
+The faults `adfs_access_issuer` and `adfs_no_upn` SHALL be offered only under the AD FS profile: `adfs_access_issuer` MUST give access tokens the ID token issuer as `iss`, and `adfs_no_upn` MUST leave `upn` out of ID and access tokens.
+
+#### Scenario: AD FS access issuer fault
+- **GIVEN** `web` with the fault `adfs_access_issuer`
+- **WHEN** it redeems a code
+- **THEN** the access token's `iss` is `{issuer}/adfs`
+
+#### Scenario: AD FS no UPN fault
+- **GIVEN** `web` with the fault `adfs_no_upn`
+- **WHEN** it redeems a code for `openid allatclaims`
+- **THEN** neither token carries `upn`
+
+### Requirement: AD FS overview
+The admin overview SHALL show the AD FS profile as "AD FS" with the ID token issuer, the access token issuer, the discovery URL and the federation metadata URL.
+
+#### Scenario: AD FS overview rows
+- **GIVEN** the AD FS profile
+- **WHEN** the admin opens the overview
+- **THEN** the Instance card shows "AD FS", and the page lists `http://{host}/adfs/services/trust` and the federation metadata URL
+
+#### Scenario: AD FS overview without the profile
+- **GIVEN** the profile `none`
+- **WHEN** the admin opens the overview
+- **THEN** the page lists no AD FS issuer

@@ -579,7 +579,7 @@ func (s *Server) validateAuthorization(ctx context.Context, q url.Values, src au
 		p.DPoPJKT = v
 	}
 	// A resource indicator (RFC 8707) becomes the API's scopes.
-	if res := q["resource"]; len(res) > 0 && !src.provider {
+	if res := q["resource"]; len(res) > 0 && (!src.provider || s.prof.resource) {
 		sc, oerr := s.resourceScope(res, p.Scope)
 		if oerr != nil {
 			return fail(oerr.code, oerr.desc)
@@ -948,7 +948,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	f := r.PostForm
 	// A resource indicator becomes API scopes for the grants that take a
 	// scope (resource.go); the provider surface does not read it.
-	if g := f.Get("grant_type"); !prov && f.Has("resource") && (g == "client_credentials" || g == "password" || g == tokenExchangeGrantType) {
+	if g := f.Get("grant_type"); (!prov || s.prof.resource) && f.Has("resource") && (g == "client_credentials" || g == "password" || g == tokenExchangeGrantType) {
 		sc, oerr := s.resourceScope(f["resource"], f.Get("scope"))
 		if oerr != nil {
 			tokenError(w, *oerr)
@@ -1121,7 +1121,18 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			}
 			scope = req
 		}
-		if !prov {
+		switch {
+		case prov && s.prof.resource && f.Has("resource"):
+			// A multi-resource refresh token (AD FS): the resource names
+			// the API of the new access token; the refresh token keeps
+			// the grant's scope.
+			sc, oerr := s.resourceScope(f["resource"], oidcScopesOf(scope))
+			if oerr != nil {
+				tokenError(w, *oerr)
+				return
+			}
+			scope, keep = sc, g.Scope
+		case !prov:
 			if oerr := s.checkResource(f["resource"], apiRequest{audience: g.Audience, scope: scope, grant: "refresh_token", client: client, user: u}); oerr != nil {
 				tokenError(w, *oerr)
 				return
@@ -1360,12 +1371,16 @@ func (s *Server) buildTokens(ctx context.Context, c *store.Client, u *store.User
 	case faultWrongIssuer:
 		iss += "/wrong-issuer"
 	}
+	atIss := s.accessIssuer()
+	if c.Fault == faultWrongIssuer {
+		atIss += "/wrong-issuer"
+	}
 	sub := c.ID
 	if u != nil {
 		sub = s.subjectOf(u.ID)
 	}
 	at := map[string]any{
-		"iss": iss, "sub": sub, "client_id": c.ID, "iat": iat.Unix(), "nbf": iat.Unix(),
+		"iss": atIss, "sub": sub, "client_id": c.ID, "iat": iat.Unix(), "nbf": iat.Unix(),
 		"exp": atExp.Unix(), "jti": store.RandomToken(16),
 	}
 	if atHasAud {
@@ -1663,7 +1678,7 @@ func (s *Server) verifyAccessToken(tok string) (map[string]any, error) {
 	if jti, _ := claims["jti"].(string); h.Typ != "at+jwt" && (h.Typ != "JWT" || s.prof.accessTokenTyp == nil || jti == "") {
 		return nil, fmt.Errorf("not an access token")
 	}
-	if claims["iss"] != s.oidcIssuer {
+	if claims["iss"] != s.accessIssuer() {
 		return nil, fmt.Errorf("wrong issuer")
 	}
 	if err := jose.CheckTimes(claims, s.now(), 30*time.Second); err != nil {
@@ -1680,8 +1695,8 @@ func (s *Server) userinfoToken(tok string) (map[string]any, error) {
 		return claims, err
 	}
 	claims, err := s.verifyAccessToken(tok)
-	if err == nil && s.prof.userinfoAudience && !audienceHas(claims["aud"], []string{s.oidcIssuer + "userinfo"}) {
-		err = fmt.Errorf("this access token is not for userinfo: its aud lacks %suserinfo; ask for the openid scope", s.oidcIssuer)
+	if f := s.prof.userinfoAudience; err == nil && f != nil {
+		err = f(s, claims["aud"])
 	}
 	return claims, err
 }

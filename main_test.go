@@ -457,6 +457,7 @@ func TestProfileInStartupLog(t *testing.T) {
 		// Spec: emulation-profiles / Keycloak in the startup log
 		{"keycloak", `, "emulate": {"profile": "keycloak"}`, " profile=keycloak"},
 		{"apple", `, "emulate": {"profile": "apple", "apple": {"team_id": "TEAM123456"}}`, " profile=apple"},
+		{"adfs", `, "emulate": {"profile": "adfs"}`, " profile=adfs"},
 		{"b2c", `, "emulate": {"profile": "b2c", "b2c": {"tenant": "contosob2c", "tenant_id": "8a7f1c2e-4a0b-4d9c-8e3a-1234567890ab"}}`, " profile=b2c"},
 	} {
 		addr := freeAddr(t)
