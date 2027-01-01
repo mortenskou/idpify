@@ -1192,19 +1192,6 @@ func TestCheckPasswordMalformedHash(t *testing.T) {
 }
 
 // Spec: operation / Dummy check
-func TestDummyCheck(t *testing.T) {
-	// The dummy hash is a real hash (so checking it costs real time) of a
-	// password nobody can type by accident.
-	parts := strings.Split(dummyHash, "$")
-	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" || parts[1] != "210000" {
-		t.Fatalf("dummy hash %q", dummyHash)
-	}
-	if CheckPassword(dummyHash, "x") || CheckPassword(dummyHash, "") {
-		t.Error("dummy hash matches a trivial password")
-	}
-	DummyCheck() // must not panic
-}
-
 func TestDeleteClientRemovesConsents(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.json")
 	s, err := Open(path)

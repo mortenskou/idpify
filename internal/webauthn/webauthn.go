@@ -6,7 +6,6 @@ package webauthn
 import (
 	"bytes"
 	"crypto"
-	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -301,11 +300,11 @@ func ParseCOSEKey(b []byte) (crypto.PublicKey, int64, error) {
 		if alg != AlgES256 || crv != 1 || len(x) != 32 || len(y) != 32 {
 			return nil, 0, errors.New("webauthn: unsupported EC2 key (need ES256/P-256)")
 		}
-		raw := append(append([]byte{0x04}, x...), y...)
-		if _, err := ecdh.P256().NewPublicKey(raw); err != nil {
+		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{0x04}, x...), y...))
+		if err != nil {
 			return nil, 0, errors.New("webauthn: invalid P-256 point")
 		}
-		return &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(x), Y: new(big.Int).SetBytes(y)}, alg, nil
+		return pub, alg, nil
 	case 3: // RSA
 		n, _ := m[int64(-1)].([]byte)
 		e, _ := m[int64(-2)].([]byte)

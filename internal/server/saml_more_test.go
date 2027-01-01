@@ -350,6 +350,9 @@ func TestSAMLPassiveForceAndStepUp(t *testing.T) {
 		t.Fatalf("expected the second-factor page: %d", res.StatusCode)
 	}
 	res, body = b.follow(b.post("/login/totp", url.Values{"flow": {match(t, reFlow, body)}, "code": {bobCode()}}))
+	if res.StatusCode != 200 {
+		t.Fatalf("after the second factor: %d", res.StatusCode)
+	}
 	_, xml, _ = samlResponse(t, body)
 	// Spec: saml / MFA context requested
 	// Spec: saml / Two factors

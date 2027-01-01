@@ -143,10 +143,11 @@ func TestSnapshotRestoreState(t *testing.T) {
 	if _, body := e.snap("GET", "/test/snapshots", ""); !strings.Contains(body, `"consented"`) {
 		t.Error("the snapshot is gone after restoring it")
 	}
-	if _, body := e.snap("POST", "/test/reset", ""); true {
-		if _, body = e.snap("GET", "/test/snapshots", ""); !strings.Contains(body, `"consented"`) {
-			t.Error("reset removed the snapshot")
-		}
+	if st, _ := e.snap("POST", "/test/reset", ""); st != 204 {
+		t.Fatalf("reset: %d", st)
+	}
+	if _, body := e.snap("GET", "/test/snapshots", ""); !strings.Contains(body, `"consented"`) {
+		t.Error("reset removed the snapshot")
 	}
 }
 

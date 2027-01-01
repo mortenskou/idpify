@@ -1260,3 +1260,18 @@ func TestParseSPMetadataErrors(t *testing.T) {
 		})
 	}
 }
+
+// The shorter forms of IdPMetadataFull the tests use.
+
+// IdPMetadata returns the IdP EntityDescriptor XML, with one signing
+// KeyDescriptor per certificate, in the order given (current key first).
+func IdPMetadata(entityID, ssoURL, sloURL string, certDERs ...[]byte) string {
+	return IdPMetadataWithEncryption(entityID, ssoURL, sloURL, nil, certDERs...)
+}
+
+// IdPMetadataWithEncryption is IdPMetadata with, when encCertDER is set, a
+// KeyDescriptor use="encryption" for that certificate after the signing
+// ones, listing the algorithms the IdP decrypts (DecryptNameID).
+func IdPMetadataWithEncryption(entityID, ssoURL, sloURL string, encCertDER []byte, certDERs ...[]byte) string {
+	return IdPMetadataFull(entityID, ssoURL, sloURL, "", encCertDER, certDERs...)
+}

@@ -49,7 +49,7 @@ func (e *env) advance(d string) {
 func TestTestClockAPI(t *testing.T) {
 	t.Parallel()
 	e := newEnvCfg(t, withAPI)
-	if a := e.apiClock(); a.OffsetSeconds != 0 || a.Now.Sub(time.Now()).Abs() > time.Minute {
+	if a := e.apiClock(); a.OffsetSeconds != 0 || time.Until(a.Now).Abs() > time.Minute {
 		t.Fatalf("initial clock %+v", a)
 	}
 	e.advance("1h")

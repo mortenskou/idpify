@@ -65,19 +65,6 @@ func (ks *keySnapshot) depth() int {
 	return n
 }
 
-// hasPrevious reports whether any algorithm publishes a previous key.
-func (ks *keySnapshot) hasPrevious() bool {
-	if len(ks.previous) > 0 {
-		return true
-	}
-	for _, p := range ks.others {
-		if len(p.Previous) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
 func newSigningKey(key *rsa.PrivateKey, certDER []byte) (*signingKey, error) {
 	signer, err := jose.NewSigner(key)
 	if err != nil {

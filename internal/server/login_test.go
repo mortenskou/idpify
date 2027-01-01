@@ -120,14 +120,14 @@ func TestLoginWithoutFlow(t *testing.T) {
 	}
 
 	// A flow with no user yet can't skip to the second step.
-	b, flow = e.startLogin("/login")
+	b, _ = e.startLogin("/login")
 	res, body = b.get("/login/mfa")
 	// Spec: sign-in / Second-factor page before the first factor
 	wantStatus(t, "MFA page before first factor", res, body, 400, expiredMsg)
 	b, flow = e.startLogin("/login")
 	res, body = b.post("/login/totp", url.Values{"flow": {flow}, "code": {bobCode()}})
 	wantStatus(t, "TOTP before first factor", res, body, 400, expiredMsg)
-	b, flow = e.startLogin("/login")
+	b, _ = e.startLogin("/login")
 	res, body = b.get("/login/enroll")
 	// Spec: sign-in / Enrollment page before the first factor
 	wantStatus(t, "enroll before first factor", res, body, 400, expiredMsg)

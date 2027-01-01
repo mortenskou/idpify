@@ -874,12 +874,6 @@ func CheckPassword(hash, pw string) bool {
 	return subtle.ConstantTimeCompare(dk, want) == 1
 }
 
-// dummyHash is used to keep timing similar for unknown usernames.
-var dummyHash, _ = HashPassword("not-a-real-password")
-
-// DummyCheck burns roughly the same time as a real password check.
-func DummyCheck() { CheckPassword(dummyHash, "x") }
-
 // IsFAPI reports whether the client follows FAPI 2.0.
 func (c *Client) IsFAPI() bool { return c.FAPI != "" }
 

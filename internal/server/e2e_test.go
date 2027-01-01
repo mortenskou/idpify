@@ -538,7 +538,9 @@ func TestPasskeyRegisterAndPasswordlessLogin(t *testing.T) {
 	if st, out := b.postJSON("/account/passkeys/begin", nil, "bad"); st != 403 {
 		t.Fatalf("CSRF not enforced: %d %v", st, out)
 	}
-	st, opts = b.postJSON("/account/passkeys/begin", nil, csrf)
+	if st, opts = b.postJSON("/account/passkeys/begin", nil, csrf); st != 200 {
+		t.Fatalf("begin again %d %v", st, opts)
+	}
 	st, out := b.postJSON("/account/passkeys/finish", map[string]any{"credential": k.create(opts)}, csrf)
 	if st != 200 {
 		t.Fatalf("finish %d %v", st, out)
