@@ -33,24 +33,47 @@ func (s *Server) loadSessions(path string) error {
 	case err != nil:
 		return fmt.Errorf("sessions file %s: %w", path, err)
 	default:
-		var f sessionsFile
-		err := json.Unmarshal(b, &f)
-		if err == nil && f.Version != sessionsFileVersion {
-			err = fmt.Errorf("version %d, want %d", f.Version, sessionsFileVersion)
-		}
-		if err == nil && f.Sessions != nil {
-			err = s.sessions.load(f.Sessions)
-		}
-		if err == nil && f.Refresh != nil {
-			err = s.refresh.load(f.Refresh)
-		}
-		if err == nil && f.Access != nil && s.persistsOpaque() {
-			err = s.opaque.load(f.Access)
-		}
-		if err != nil {
+		if err := s.loadSessionsData(b, s.persistsOpaque()); err != nil {
 			return fmt.Errorf("sessions file %s: %v; delete it to start without sessions", path, err)
 		}
 	}
+	s.endAtStart(true)
+	s.sessionsPath = path
+	s.sessions.onChange = s.saveSessions
+	s.refresh.onChange = s.saveSessions
+	if s.persistsOpaque() {
+		s.opaque.onChange = s.saveSessions
+	}
+	// Writing now drops what expired while the server was stopped.
+	s.saveSessions()
+	return nil
+}
+
+// loadSessionsData puts a sessions file's sessions and refresh tokens into
+// their caches, and its opaque access tokens when opaque is set.
+func (s *Server) loadSessionsData(b []byte, opaque bool) error {
+	var f sessionsFile
+	err := json.Unmarshal(b, &f)
+	if err == nil && f.Version != sessionsFileVersion {
+		err = fmt.Errorf("version %d, want %d", f.Version, sessionsFileVersion)
+	}
+	if err == nil && f.Sessions != nil {
+		err = s.sessions.load(f.Sessions)
+	}
+	if err == nil && f.Refresh != nil {
+		err = s.refresh.load(f.Refresh)
+	}
+	if err == nil && f.Access != nil && opaque {
+		err = s.opaque.load(f.Access)
+	}
+	return err
+}
+
+// endAtStart applies the start rules to loaded sessions and tokens. With
+// earlierRule, what was issued before its user was created goes too; a
+// snapshot's sessions are loaded without it, as they belong with the
+// snapshot's own records.
+func (s *Server) endAtStart(earlierRule bool) {
 	// A missing or disabled user's sessions end, as when an administrator
 	// disables or deletes the user, but without notifying anyone: the
 	// apps may not be running yet (the final save below writes it). So
@@ -59,7 +82,7 @@ func (s *Server) loadSessions(path string) error {
 	gone := func(id string) bool { u, err := s.store.User(id); return err != nil || u.Disabled }
 	earlier := func(id string, t time.Time) bool {
 		u, err := s.store.User(id)
-		return err == nil && !t.IsZero() && t.Before(u.CreatedAt)
+		return earlierRule && err == nil && !t.IsZero() && t.Before(u.CreatedAt)
 	}
 	var ended, refresh, opaque []string
 	s.sessions.each(func(k string, x *Session) {
@@ -86,12 +109,6 @@ func (s *Server) loadSessions(path string) error {
 	for _, k := range opaque {
 		s.opaque.del(k)
 	}
-	s.sessionsPath = path
-	s.sessions.onChange = s.saveSessions
-	s.refresh.onChange = s.saveSessions
-	if s.persistsOpaque() {
-		s.opaque.onChange = s.saveSessions
-	}
 	// A user removed while the server was stopped keeps no tokens, nor
 	// does a disabled one, also once enabled again, unless the profile
 	// keeps a disabled user's refresh tokens.
@@ -99,9 +116,6 @@ func (s *Server) loadSessions(path string) error {
 		u, err := s.store.User(id)
 		return err != nil || (u.Disabled && !s.prof.reenableKeepsRefresh)
 	})
-	// Writing now drops what expired while the server was stopped.
-	s.saveSessions()
-	return nil
 }
 
 // saveSessions writes the sessions file, when sessions are persisted. A

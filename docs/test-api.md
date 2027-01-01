@@ -39,6 +39,12 @@ It follows the sign-in rules: a disabled user, and any sign-in that would ask fo
 | `DELETE /test/rate-limits/{id}` | Removes a rate limit. Answers 204; an unknown `id`: 404. |
 | `DELETE /test/rate-limits` | Removes every rate limit. Answers 204. |
 | `GET /test/config` | The running server as a `config.json` (see [Exporting the configuration](configuration.md#exporting-the-configuration)): secrets as `${NAME}` variables, or with `?credentials=true` the stored password hashes, TOTP seeds, passkeys and secrets. Answers 200 with the document. |
+| `POST /test/snapshots` | Saves the current state as a [snapshot](#snapshots). JSON body: `name` and optional `sessions` (`true` includes sessions and tokens). Answers 201 `{"name", "created_at", "size", "sessions"}`; 400 for a bad name, 409 when 20 are kept. |
+| `GET /test/snapshots` | The snapshots: `{"snapshots": [{"name", "created_at", "size", "sessions"}]}`, by name. |
+| `GET /test/snapshots/{name}` | The snapshot's document, a configuration file. 404 for an unknown name. |
+| `PUT /test/snapshots/{name}` | Uploads a snapshot document (at most 8 MiB) under the name, replacing one of that name. Answers 201 as saving does, or 400 naming the problem. |
+| `POST /test/snapshots/{name}/restore` | Makes the snapshot the current state. Answers 204, or 404. |
+| `DELETE /test/snapshots/{name}` | Deletes the snapshot. Answers 204, or 404. |
 | `POST /test/token` | Tokens for a configured client and user without signing in. JSON body: `client_id` and `username` (required), `scope` (default `openid`), `amr` (default `["pwd"]`; any of `pwd`, `otp`, `hwk`, `user`), `nonce`, `dpop_jkt` (a [DPoP](oidc.md#dpop) key's thumbprint: the access token is bound to that key, with `token_type` `DPoP`), `x5t_s256` (a TLS client certificate's SHA-256 thumbprint: the access token is bound to that certificate, `cnf.x5t#S256`; see [Mutual TLS](oidc.md#mutual-tls)), `audience` (only with the [Auth0 profile](profiles.md#replacing-auth0): the API, as Auth0's `audience` parameter). The response is the token endpoint's, with a refresh token when `scope` includes `offline_access` (the default `openid` gives none); two factors in `amr` give `acr: "mfa"`. The client's `fault` applies. Unknown client or user: 404; disabled user, unknown `amr`, a `dpop_jkt` or `x5t_s256` that is not 43 base64url characters, `audience` without the Auth0 profile or bad JSON: 400. |
 | `POST /test/saml/response` | The SAML Response IdPify would send a configured service provider for a user, without a browser: see [SAML responses](#saml-responses). |
 | `GET /test/events` | What IdPify did, for tests to wait on instead of sleeping; with `wait`, a long poll. See [Waiting for events](#waiting-for-events). |
@@ -140,6 +146,24 @@ await page.goto("http://localhost:3000/"); // the app's sign-in goes through IdP
 - **The link** works once, within 60 seconds of IdPify's clock (the [test clock](#test-clock) moves it), without the API key: the random token in it is the credential. A used, unknown or expired link, or one whose user was disabled or deleted meanwhile, gets a 400 page and no session. `/test/reset` forgets unused links.
 - **The session** is like one from the sign-in pages: `amr` as asked (`mfa` added for two factors, so MFA policies are met without a second-factor page), `auth_time` now, a `sid` in the app's tokens, sign-out with back- and front-channel logout, revocation, and [`sessions.persist`](configuration.md#sessions-across-restarts). A browser that was signed in as another user is signed in as this one (under the Entra and Google profiles the earlier account stays on the account picker). Consent pages, a client's own MFA step-up rules and everything after sign-in stay as they are.
 - **Mind the key:** whoever holds the API key can sign any browser in to any test account. Keep the key and the test API out of shared environments.
+
+## Snapshots
+
+A snapshot saves the current state under a name, and restoring it brings that state back, so each test can start from a prepared state in one call instead of rebuilding it:
+
+```sh
+# once: prepare the state (users, consents, a passkey, an outage...), then save it
+curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: application/json" \
+  -d '{"name": "prepared"}' http://localhost:8080/test/snapshots
+# before each test
+curl -s -X POST -H "Authorization: Bearer $IDP_TEST_API_KEY" http://localhost:8080/test/snapshots/prepared/restore
+```
+
+- **What a snapshot holds:** the users with their password hashes, TOTP seeds, passkeys and consents; the clients, SAML providers and provisioning targets; the outages (with the requests they have left), rate limits and lockout settings in force. With `"sessions": true` also the sessions, refresh tokens and opaque access tokens, so a restore signs the same browsers in again and keeps the apps' refresh tokens working.
+- **Restoring** replaces all of that, all or nothing, and ends every other session and token without notifying anyone, as `/test/reset` does. Sign-ins in progress, codes, pending requests, lockout counts, events and the provisioning log are cleared. The signing keys, the settings, the [test clock](#test-clock) and the snapshots stay. The admin is the configuration file's: its password and settings are kept.
+- **Kept in memory,** at most 20, each at most 8 MiB. `/test/reset` keeps them; a restart loses them. To keep one, download it: it is a [configuration file](configuration.md#exporting-the-configuration) with a `snapshot` block, which can be uploaded again or used to start a server (with its sessions, unless a persisted sessions file exists).
+- **Uploads are checked** as a configuration before they are kept, against this server's settings (enabled algorithms, the profile's faults). Only the records and state are used, never the settings in the file, and `${NAME}` in it is never read from the server's environment.
+- **Mind the contents:** a snapshot holds password hashes, TOTP seeds and secrets, and with sessions live session and refresh tokens. The admin UI's Snapshots page does the same for admins.
 
 ## Test clock
 

@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -176,6 +177,8 @@ type Server struct {
 	rates rateLimitList
 	// lockout is the accounts' failed-password counts (lockout.go).
 	lockout lockoutState
+	// snapshots are the saved state snapshots (snapshot.go); reset keeps them.
+	snapshots snapshotList
 	// stopping is closed when the server begins to stop (Stopping), so
 	// requests an outage holds back end.
 	stopping     chan struct{}
@@ -347,10 +350,17 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	if err := s.checkStoredClientAlgs(); err != nil {
 		return nil, err
 	}
+	persisted := false
 	if cfg.Sessions.Persist {
-		if err := s.loadSessions(filepath.Join(cfg.DataDir, "sessions.json")); err != nil {
+		path := filepath.Join(cfg.DataDir, "sessions.json")
+		_, err := os.Stat(path)
+		persisted = err == nil
+		if err := s.loadSessions(path); err != nil {
 			return nil, err
 		}
+	}
+	if err := s.loadSnapshotSessions(persisted); err != nil {
+		return nil, err
 	}
 	s.applySeedChanges()
 	if s.handler, err = s.routes(); err != nil {
@@ -561,6 +571,14 @@ func (s *Server) rootMux() *http.ServeMux {
 	mux.HandleFunc("GET /admin/sps/{key}", a(s.handleAdminSPForm))
 	mux.HandleFunc("POST /admin/sps/{key}", a(s.handleAdminSPSave))
 	mux.HandleFunc("POST /admin/sps/{key}/delete", a(s.handleAdminSPDelete))
+	mux.HandleFunc("GET /admin/snapshots", a(s.handleAdminSnapshots))
+	mux.HandleFunc("GET /admin/snapshots/new", a(s.handleAdminSnapshotForm))
+	mux.HandleFunc("POST /admin/snapshots/new", a(s.handleAdminSnapshotSave))
+	mux.HandleFunc("GET /admin/snapshots/upload", a(s.handleAdminSnapshotUploadForm))
+	mux.HandleFunc("POST /admin/snapshots/upload", a(s.handleAdminSnapshotUpload))
+	mux.HandleFunc("GET /admin/snapshots/{name}/download", a(s.handleAdminSnapshotDownload))
+	mux.HandleFunc("POST /admin/snapshots/{name}/restore", a(s.handleAdminSnapshotRestore))
+	mux.HandleFunc("POST /admin/snapshots/{name}/delete", a(s.handleAdminSnapshotDelete))
 	mux.HandleFunc("GET /admin/outages", a(s.handleAdminOutages))
 	mux.HandleFunc("GET /admin/outages/new", a(s.handleAdminOutageForm))
 	mux.HandleFunc("POST /admin/outages/new", a(s.handleAdminOutageAdd))
@@ -636,7 +654,11 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", basePolicy)
 		h.Set("X-Frame-Options", "DENY")
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		limit := int64(1 << 20)
+		if snapshotUpload(r) {
+			limit = maxSnapshotSize + 1<<20
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		rl := &reqLog{ID: newRequestID(r), Trace: parseTraceContext(r.Header)}
 		h.Set(requestIDHeader, rl.ID)
 		r = r.WithContext(context.WithValue(r.Context(), reqLogKey{}, rl))

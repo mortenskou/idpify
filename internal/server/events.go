@@ -89,7 +89,12 @@ func (s *Server) username(userID string) string {
 }
 
 // clear empties the buffer; IDs go on.
+// clear empties the buffer; a nil log (no test API key) has nothing to
+// clear, as a snapshot's restore can run without one.
 func (l *eventLog) clear() {
+	if l == nil {
+		return
+	}
 	l.mu.Lock()
 	l.events = nil
 	l.mu.Unlock()

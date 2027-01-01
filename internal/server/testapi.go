@@ -23,6 +23,12 @@ func (s *Server) testAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /test/reset", s.requireAPIKey(s.handleTestReset))
 	mux.HandleFunc("POST /test/token", s.requireAPIKey(s.handleTestToken))
 	mux.HandleFunc("GET /test/config", s.requireAPIKey(s.handleTestConfig))
+	mux.HandleFunc("POST /test/snapshots", s.requireAPIKey(s.handleTestSnapshotSave))
+	mux.HandleFunc("GET /test/snapshots", s.requireAPIKey(s.handleTestSnapshots))
+	mux.HandleFunc("GET /test/snapshots/{name}", s.requireAPIKey(s.handleTestSnapshotGet))
+	mux.HandleFunc("PUT /test/snapshots/{name}", s.requireAPIKey(s.handleTestSnapshotPut))
+	mux.HandleFunc("DELETE /test/snapshots/{name}", s.requireAPIKey(s.handleTestSnapshotDelete))
+	mux.HandleFunc("POST /test/snapshots/{name}/restore", s.requireAPIKey(s.handleTestSnapshotRestore))
 	mux.HandleFunc("GET /test/events", s.requireAPIKey(s.handleTestEvents))
 	mux.HandleFunc("GET /test/events/stream", s.requireAPIKey(s.handleTestEventStream))
 	mux.HandleFunc("POST /test/saml/response", s.requireAPIKey(s.handleTestSAMLResponse))
@@ -82,6 +88,20 @@ func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error", "error_description": "reset failed, nothing was changed: " + err.Error()})
 		return
 	}
+	s.clearState()
+	s.resetOutages()
+	s.resetRateLimits()
+	s.lockout.set(s.cfg.Lockout)
+	s.resetClock()
+	s.log.InfoContext(r.Context(), "test API reset")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// clearState empties every in-memory cache, the events and the provisioning
+// log, clears the lockout counts and restarts the provisioning cycles:
+// what /test/reset and a snapshot's restore share. A new cache is cleared
+// here, so both clear it.
+func (s *Server) clearState() {
 	s.sessions.clear()
 	s.flows.clear()
 	s.pending.clear()
@@ -105,13 +125,7 @@ func (s *Server) handleTestReset(w http.ResponseWriter, r *http.Request) {
 	s.jwks.clear()
 	s.scimLog.clear()
 	s.startCycles()
-	s.resetOutages()
-	s.resetRateLimits()
 	s.lockout.clear()
-	s.lockout.set(s.cfg.Lockout)
-	s.resetClock()
-	s.log.InfoContext(r.Context(), "test API reset")
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleTestToken issues the token response the token endpoint gives after

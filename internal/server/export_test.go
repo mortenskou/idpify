@@ -136,7 +136,7 @@ func TestExportRoundTrip(t *testing.T) {
 	e := exportRich(t)
 	b, csrf := e.signIn("alice", "alice-pass")
 	b.addPasskey(csrf, "alice-key")
-	doc, _, err := e.srv.exportConfig(true)
+	doc, _, err := e.srv.exportConfig(exportOptions{credentials: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestExportCredentialsWork(t *testing.T) {
 	e := exportRich(t)
 	b, csrf := e.signIn("alice", "alice-pass")
 	k := b.registerKey(csrf, "alice-key")
-	doc, _, _ := e.srv.exportConfig(true)
+	doc, _, _ := e.srv.exportConfig(exportOptions{credentials: true})
 	// The new server answers at the same address, so the passkey's origin
 	// and the issuer stay.
 	srv := exportStart(t, doc)
@@ -225,7 +225,7 @@ func TestExportNoSecrets(t *testing.T) {
 	e.srv.cfg.Emulate.Firebase.APIKey = "canary-firebase-key" // read only by the export here
 	b, csrf := e.signIn("alice", "alice-pass")
 	b.addPasskey(csrf, "alice-key")
-	doc, vars, err := e.srv.exportConfig(false)
+	doc, vars, err := e.srv.exportConfig(exportOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestExportSecretFieldsKnown(t *testing.T) {
 // Spec: operation / Literal text that looks like a variable
 func TestExportLiteralDollar(t *testing.T) {
 	t.Parallel()
-	doc, _, err := exportRich(t).srv.exportConfig(true)
+	doc, _, err := exportRich(t).srv.exportConfig(exportOptions{credentials: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestExportExamples(t *testing.T) {
 				t.Skipf("no server here: %v", err)
 			}
 			t.Cleanup(srv.Close)
-			doc, _, err := srv.exportConfig(true)
+			doc, _, err := srv.exportConfig(exportOptions{credentials: true})
 			if err != nil {
 				t.Fatal(err)
 			}

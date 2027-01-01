@@ -92,6 +92,9 @@ type Config struct {
 	} `json:"tls"`
 
 	Admin Admin `json:"admin"`
+	// Snapshot marks a state snapshot (written by the snapshot export):
+	// its format version, name, time and, when included, its sessions.
+	Snapshot *Snapshot `json:"snapshot"`
 
 	// Emulate chooses an emulation profile: the protocol surface of a
 	// hosted identity provider (issuer, endpoint paths, claims, SAML
@@ -400,6 +403,11 @@ type UserSeed struct {
 	PasswordHash     string        `json:"password_hash"`
 	CIBAUserCodeHash string        `json:"ciba_user_code_hash"`
 	Passkeys         []PasskeySeed `json:"passkeys"`
+	// Consents are the scopes the user granted each client (by client
+	// ID); CreatedAt, when set, is the user's creation time. Snapshots
+	// write both.
+	Consents  map[string][]string `json:"consents"`
+	CreatedAt time.Time           `json:"created_at"`
 }
 
 // ClientSeed creates an OIDC/OAuth client on first start.
@@ -682,6 +690,27 @@ func Load(path string) (*Config, error) {
 // error. Errors name settings and quote at most a fragment, never the
 // document.
 func Parse(source string, b []byte) (*Config, error) {
+	return parse(source, b, os.LookupEnv)
+}
+
+// noEnv is the environment of a snapshot: no variable is set.
+func noEnv(string) (string, bool) { return "", false }
+
+// ParseSnapshot parses a snapshot (a configuration with a snapshot block)
+// like Parse, but never reads the environment: a snapshot can be uploaded,
+// and its ${NAME} references must not reveal the server's variables.
+func ParseSnapshot(source string, b []byte) (*Config, error) {
+	c, err := parse(source, b, noEnv)
+	if err != nil {
+		return nil, err
+	}
+	if c.Snapshot == nil {
+		return nil, fmt.Errorf("%s: not a snapshot: no snapshot block", source)
+	}
+	return c, nil
+}
+
+func parse(source string, b []byte, lookup func(string) (string, bool)) (*Config, error) {
 	// The document is decoded twice: first as a plain tree, so environment
 	// variables can be substituted in its string values without being able
 	// to change its structure, then into Config.
@@ -696,7 +725,7 @@ func Parse(source string, b []byte) (*Config, error) {
 	if _, err := raw.Token(); err != io.EOF {
 		return nil, fmt.Errorf("%s: unexpected content after the configuration object", source)
 	}
-	tree, err := substituteEnv(tree, "")
+	tree, err := substituteEnv(tree, "", lookup)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", source, err)
 	}
@@ -977,6 +1006,9 @@ func (c *Config) applyDefaults() error {
 		return err
 	}
 	if err := c.checkProvisioning(); err != nil {
+		return err
+	}
+	if err := c.checkSnapshot(); err != nil {
 		return err
 	}
 	return c.checkUnique()

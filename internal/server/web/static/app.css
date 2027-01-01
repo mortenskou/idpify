@@ -58,6 +58,8 @@ details[open] > summary { margin-bottom: var(--space-3); }
 .app-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
 .app-inline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .app-inline--fill { flex-wrap: nowrap; }
+/* Several buttons in one table cell (a form each), at the row's end. */
+.app-row-actions { display: flex; justify-content: flex-end; align-items: center; gap: var(--space-2); }
 .app-inline--fill > .ma-input { flex: 1; min-width: 0; }
 .app-list { margin: 0; padding: 0; list-style: none; }
 .app-list > li { padding: var(--space-3) 0; border-top: 1px solid var(--line); }

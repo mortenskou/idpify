@@ -51,6 +51,17 @@ func (m marshaler) value(b *bytes.Buffer, v reflect.Value, path string) error {
 			return m.value(b, v.Elem(), path)
 		}
 	}
+	if raw, ok := v.Interface().(json.RawMessage); ok && len(raw) > 0 {
+		// JSON inside the document (a snapshot's sessions) is substituted
+		// on loading like the rest, so its strings are escaped as well.
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.UseNumber()
+		var tree any
+		if err := d.Decode(&tree); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		return m.value(b, reflect.ValueOf(&tree).Elem(), path)
+	}
 	if v.Type().Implements(jsonMarshaler) && v.Kind() != reflect.String {
 		// Durations and times; their text has no "${".
 		raw, err := json.Marshal(v.Interface())

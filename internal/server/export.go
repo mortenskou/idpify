@@ -76,7 +76,17 @@ func (x *exportBuilder) ref(what string, parts ...string) string {
 // TOTP seeds are left out; with credentials the stored hashes, seeds,
 // passkeys and secrets are written, so a server started from the document
 // holds the same records.
-func (s *Server) exportConfig(credentials bool) ([]byte, []exportVar, error) {
+// exportOptions say what an export holds: credentials instead of
+// variables, and for a snapshot (state) the users' consents and creation
+// times, the outages, rate limits and lockout in force, the snapshot block
+// and, with sessions, the sessions and tokens.
+type exportOptions struct {
+	credentials, state, sessions bool
+	name                         string
+}
+
+func (s *Server) exportConfig(o exportOptions) ([]byte, []exportVar, error) {
+	credentials := o.credentials
 	nonce := make([]byte, 16)
 	rand.Read(nonce)
 	x := &exportBuilder{nonce: hex.EncodeToString(nonce), refs: map[string]string{}, names: map[string]bool{}}
@@ -112,7 +122,17 @@ func (s *Server) exportConfig(credentials bool) ([]byte, []exportVar, error) {
 			}
 			continue
 		}
-		c.Users = append(c.Users, userSeed(u, credentials, x))
+		us := userSeed(u, credentials, x)
+		if o.state {
+			us.CreatedAt = u.CreatedAt
+			for id, cn := range u.Consents {
+				if us.Consents == nil {
+					us.Consents = map[string][]string{}
+				}
+				us.Consents[id] = slices.Clone(cn.Scopes)
+			}
+		}
+		c.Users = append(c.Users, us)
 	}
 	for _, cl := range s.store.Clients() {
 		c.Clients = append(c.Clients, clientSeed(cl, credentials, x))
@@ -122,6 +142,11 @@ func (s *Server) exportConfig(credentials bool) ([]byte, []exportVar, error) {
 	}
 	for _, t := range s.store.Targets() {
 		c.Provisioning = append(c.Provisioning, targetSeed(t, credentials, x))
+	}
+	if o.state {
+		if err := s.exportState(&c, o); err != nil {
+			return nil, nil, err
+		}
 	}
 	doc, err := config.Marshal(&c, x.refs)
 	if err != nil {
@@ -231,7 +256,7 @@ type exportPage struct {
 // handleAdminExport is the Export page: what the file holds, the
 // variables it needs, and the download form.
 func (s *Server) handleAdminExport(w http.ResponseWriter, r *http.Request, sess *Session, u *store.User) {
-	_, vars, err := s.exportConfig(false)
+	_, vars, err := s.exportConfig(exportOptions{})
 	if err != nil {
 		s.renderError(w, r, http.StatusInternalServerError, "Could not export the configuration", err.Error())
 		return
@@ -254,7 +279,7 @@ func (s *Server) handleTestConfig(w http.ResponseWriter, r *http.Request) {
 // writeExport answers the configuration document as a config.json
 // attachment that is never cached.
 func (s *Server) writeExport(w http.ResponseWriter, r *http.Request, credentials bool) {
-	doc, _, err := s.exportConfig(credentials)
+	doc, _, err := s.exportConfig(exportOptions{credentials: credentials})
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "configuration export failed", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error", "error_description": "the configuration could not be exported"})
@@ -264,4 +289,37 @@ func (s *Server) writeExport(w http.ResponseWriter, r *http.Request, credentials
 	w.Header().Set("Content-Disposition", `attachment; filename="config.json"`)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(doc)
+}
+
+// exportState adds a snapshot's state to c: the outages (with what is left
+// of their counts), rate limits and lockout settings in force, and the
+// snapshot block.
+func (s *Server) exportState(c *config.Config, o exportOptions) error {
+	c.Outages = nil
+	for _, a := range s.listOutages() {
+		out := a.Outage
+		out.Endpoints = slices.Clone(a.Endpoints)
+		if a.Remaining >= 0 {
+			if a.Remaining == 0 {
+				continue
+			}
+			n := a.Remaining
+			out.Count = &n
+		}
+		c.Outages = append(c.Outages, out)
+	}
+	c.RateLimits = nil
+	for _, r := range s.listRateLimits() {
+		c.RateLimits = append(c.RateLimits, r.RateLimit)
+	}
+	c.Lockout = s.lockout.current()
+	c.Snapshot = &config.Snapshot{Version: config.SnapshotVersion, Name: o.name, CreatedAt: s.now().UTC()}
+	if o.sessions {
+		raw, err := s.snapshotSessions()
+		if err != nil {
+			return err
+		}
+		c.Snapshot.Sessions = raw
+	}
+	return nil
 }

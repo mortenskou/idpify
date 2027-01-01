@@ -20,10 +20,16 @@ import (
 //     changes made in the admin UI survive restarts; with seed_mode
 //     "overwrite" existing ones are set to the configured values instead.
 func (s *Server) seed(st *store.Store) error {
-	if err := s.checkSeedIDs(st); err != nil {
+	return s.seedFrom(st, s.cfg)
+}
+
+// seedFrom seeds st from cfg's admin block and seeds: the configuration's,
+// or a snapshot's (restoreSnapshot).
+func (s *Server) seedFrom(st *store.Store, cfg *config.Config) error {
+	if err := checkSeedIDs(st, cfg); err != nil {
 		return err
 	}
-	a := s.cfg.Admin
+	a := cfg.Admin
 	existing, err := st.UserByUsername(a.Username)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -69,23 +75,23 @@ func (s *Server) seed(st *store.Store) error {
 		s.notePasswordChange(existing, updated)
 	}
 
-	overwrite := s.cfg.SeedMode == config.SeedOverwrite
-	for _, us := range s.cfg.Users {
+	overwrite := cfg.SeedMode == config.SeedOverwrite
+	for _, us := range cfg.Users {
 		if err := s.seedUser(st, us, overwrite); err != nil {
 			return fmt.Errorf("user %s: %w", us.Username, err)
 		}
 	}
-	for _, cs := range s.cfg.Clients {
+	for _, cs := range cfg.Clients {
 		if err := s.seedClient(st, cs, overwrite); err != nil {
 			return fmt.Errorf("client %s: %w", cs.ClientID, err)
 		}
 	}
-	for _, ss := range s.cfg.ServiceProviders {
+	for _, ss := range cfg.ServiceProviders {
 		if err := s.seedSP(st, ss, overwrite); err != nil {
 			return err
 		}
 	}
-	for _, ps := range s.cfg.Provisioning {
+	for _, ps := range cfg.Provisioning {
 		if err := seedTarget(st, ps, overwrite); err != nil {
 			return fmt.Errorf("provisioning target %s: %w", ps.ID, err)
 		}
@@ -122,7 +128,7 @@ func (s *Server) seedUser(st *store.Store, us config.UserSeed, overwrite bool) e
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		u := &store.User{ID: us.ID, Username: us.Username}
-		if err := applyUserSeed(u, us); err != nil {
+		if err := applyUserSeed(u, us, s.now()); err != nil {
 			return err
 		}
 		_, err = st.CreateUser(u)
@@ -134,7 +140,7 @@ func (s *Server) seedUser(st *store.Store, us config.UserSeed, overwrite bool) e
 	}
 	updated, err := st.UpdateUser(existing.ID, func(u *store.User) error {
 		u.Username = us.Username
-		return applyUserSeed(u, us)
+		return applyUserSeed(u, us, s.now())
 	})
 	if err != nil {
 		return err
@@ -165,8 +171,9 @@ func (s *Server) notePasswordChange(before, after *store.User) {
 	}
 }
 
-// applyUserSeed sets every field of u that the configuration describes.
-func applyUserSeed(u *store.User, us config.UserSeed) error {
+// applyUserSeed sets every field of u that the configuration describes;
+// now is when seeded consents are granted.
+func applyUserSeed(u *store.User, us config.UserSeed, now time.Time) error {
 	u.Email, u.Name, u.Groups, u.Claims = us.Email, us.Name, us.Groups, us.Claims
 	u.Admin, u.Disabled, u.MFA, u.Managed = us.Admin, us.Disabled, normalizeUserMFA(us.MFA), false
 	switch {
@@ -202,6 +209,15 @@ func applyUserSeed(u *store.User, us config.UserSeed) error {
 	u.TOTPSecret, u.TOTPEnabled = us.TOTPSecret, us.TOTPSecret != ""
 	if us.Passkeys != nil {
 		u.Passkeys = passkeysFromSeed(us.Passkeys)
+	}
+	if us.Consents != nil {
+		u.Consents = map[string]store.Consent{}
+		for id, scopes := range us.Consents {
+			u.Consents[id] = store.Consent{Scopes: slices.Clone(scopes), GrantedAt: now.UTC()}
+		}
+	}
+	if !us.CreatedAt.IsZero() {
+		u.CreatedAt = us.CreatedAt.UTC()
 	}
 	return nil
 }
@@ -293,10 +309,10 @@ func (s *Server) seedSP(st *store.Store, ss config.SPSeed, overwrite bool) error
 // anything is written: a configured ID must be the stored ID of the user
 // with that username, or belong to no stored user. Renaming would orphan
 // the sessions and passkeys bound to the old ID, so it is never done.
-func (s *Server) checkSeedIDs(st *store.Store) error {
+func checkSeedIDs(st *store.Store, cfg *config.Config) error {
 	type seed struct{ entry, username, id string }
-	seeds := []seed{{"admin", s.cfg.Admin.Username, s.cfg.Admin.ID}}
-	for _, u := range s.cfg.Users {
+	seeds := []seed{{"admin", cfg.Admin.Username, cfg.Admin.ID}}
+	for _, u := range cfg.Users {
 		seeds = append(seeds, seed{fmt.Sprintf("user %q", u.Username), u.Username, u.ID})
 	}
 	for _, sd := range seeds {
