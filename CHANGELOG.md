@@ -35,6 +35,7 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 ### Fixed
 
 - **Security review:** the source code was reviewed for security defects before this release; the entries marked *(security review)* are the fixes it led to.
+- **Provisioning a bulk import:** an import or generation is provisioned in one run per target, with each group sent once. 3,000 users in a group took about 18 s and now take about 1 s, and an unreachable app costs one timeout for the whole import rather than one per user.
 - **Start-up work for the OpenAPI description:** the test API's OpenAPI description is built on its first request rather than at every start.
 - **Lookups with many users:** finding a user by email, provider subject or login hint, and counting users on the admin dashboard, no longer copy every user. With 10,000 users a userinfo call under the Cognito profile took 35 ms; it now takes a fraction of that.
 - **Store file on a power loss:** `store.json` is flushed to the disk before it replaces the old file, so a power loss can no longer leave it empty or partial.

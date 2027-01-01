@@ -1568,3 +1568,24 @@ The test API's OpenAPI description MUST be built (parsed, given the issuer as it
 - **GIVEN** a server with a test API key
 - **WHEN** the handler of `GET /test/openapi.json` is set up, and the description is then asked for
 - **THEN** setting up allocates almost nothing, and the answer is 200 with the whole description
+
+### Requirement: An import is provisioned in one run per target
+The users of one import or generation MUST be provisioned in one run per target: each new user in turn, then each group they have once with all its new members, so a group is not patched once per user. A transport error MUST stop the run for that target, so an unreachable app costs one timeout for the whole import.
+
+#### Scenario: An import is provisioned in one run per target
+- **GIVEN** a target that provisions groups, and an app that answers
+- **WHEN** 30 users in the group `load` are generated
+- **THEN** the app gets 30 user creations and two group requests (the group's creation, then one change that adds the 30 members)
+
+#### Scenario: An unreachable app costs one timeout per import
+- **GIVEN** a target whose app does not answer in time
+- **WHEN** 5 users are generated
+- **THEN** one creation is sent, the answer reports failed provisioning, and the users are created in IdPify
+
+### Requirement: A provisioning record is changed on its own
+Changing what the store records for one user or group of a target MUST copy only that record, so its cost does not grow with the number of records the target has. A change whose save fails SHALL leave the records as they were.
+
+#### Scenario: A provisioning record is changed on its own
+- **GIVEN** a target with 2000 recorded users
+- **WHEN** one more record is set, then forgotten, and a group record is set
+- **THEN** setting it allocates about as much as copying one record, reading gives back what was set with the others kept, and the stored record is a copy of the caller's

@@ -200,6 +200,14 @@ func (s *Server) runTarget(ctx context.Context, t *store.ProvisioningTarget, tri
 // provisionUser tells every enabled target about a change of one user
 // (created, changed or deleted), target by target in ID order.
 func (s *Server) provisionUser(ctx context.Context, trigger, userID string) []scimOutcome {
+	return s.provisionUsers(ctx, trigger, []string{userID})
+}
+
+// provisionUsers is provisionUser for several users at once (a bulk
+// import): one run per target reconciles every user in turn and then each
+// of their groups once, so a group gets its new members together and an
+// unreachable app costs one timeout, not one per user.
+func (s *Server) provisionUsers(ctx context.Context, trigger string, userIDs []string) []scimOutcome {
 	var out []scimOutcome
 	for _, t := range s.store.Targets() {
 		if t.Disabled {
@@ -210,7 +218,7 @@ func (s *Server) provisionUser(ctx context.Context, trigger, userID string) []sc
 			out = append(out, scimOutcome{Target: t.ID, Held: true})
 			continue
 		}
-		out = append(out, s.runTarget(ctx, t, trigger, func(r *scimRun) { r.reconcileUserAndGroups(userID) }))
+		out = append(out, s.runTarget(ctx, t, trigger, func(r *scimRun) { r.reconcileUsersAndGroups(userIDs) }))
 	}
 	return out
 }
@@ -259,7 +267,7 @@ func (s *Server) provisionOnDemand(ctx context.Context, target, username string)
 	if err != nil {
 		return scimOutcome{}, errNoUser
 	}
-	return s.runTarget(ctx, t, trigOnDemand, func(r *scimRun) { r.reconcileUserAndGroups(u.ID) }), nil
+	return s.runTarget(ctx, t, trigOnDemand, func(r *scimRun) { r.reconcileUsersAndGroups([]string{u.ID}) }), nil
 }
 
 // deprovisionOnDemand deprovisions one user at the app as the target's
@@ -638,21 +646,28 @@ func (r *scimRun) setUserRecord(userID string, rec *store.ProvisionedUser) {
 	}
 }
 
-// reconcileUserAndGroups reconciles one user, then the groups the user has
-// or is recorded in.
-func (r *scimRun) reconcileUserAndGroups(userID string) {
+// reconcileUsersAndGroups reconciles the users in turn, then once each
+// group one of them has or is recorded in.
+func (r *scimRun) reconcileUsersAndGroups(userIDs []string) {
 	groups := map[string]bool{}
-	if u, err := r.s.store.User(userID); err == nil {
-		for _, g := range u.Groups {
-			groups[g] = true
+	for _, userID := range userIDs {
+		if u, err := r.s.store.User(userID); err == nil {
+			for _, g := range u.Groups {
+				groups[g] = true
+			}
+		}
+		for name, g := range r.rec.Groups {
+			if _, ok := g.Members[userID]; ok {
+				groups[name] = true
+			}
 		}
 	}
-	for name, g := range r.rec.Groups {
-		if _, ok := g.Members[userID]; ok {
-			groups[name] = true
-		}
+	for _, userID := range userIDs {
+		r.reconcileUser(userID)
 	}
-	r.reconcileUser(userID)
+	if len(groups) == 0 || !r.t.ProvisionGroups {
+		return
+	}
 	users := r.s.store.Users()
 	for _, name := range slices.Sorted(maps.Keys(groups)) {
 		r.reconcileGroup(name, users)
@@ -686,10 +701,11 @@ func (r *scimRun) updateReports(userID string, before *store.ProvisionedUser) {
 	if name == "" {
 		return
 	}
-	for _, v := range r.s.store.Users() {
-		if m, _ := v.Claims["manager"].(string); m != name || v.ID == userID {
-			continue
-		}
+	reports := r.s.store.MatchUsers(func(v *store.User) bool {
+		m, _ := v.Claims["manager"].(string)
+		return m == name && v.ID != userID
+	})
+	for _, v := range reports {
 		if rec := r.rec.Users[v.ID]; rec != nil && r.inScope(v) {
 			r.updateUser(v, rec)
 		}
