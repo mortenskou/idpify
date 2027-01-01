@@ -84,10 +84,6 @@ func validSignUpEmail(email string) bool {
 
 // emailTaken says whether any user has this email, ignoring case.
 func (s *Server) emailTaken(email string) bool {
-	for _, u := range s.store.Users() {
-		if strings.EqualFold(u.Email, email) {
-			return true
-		}
-	}
-	return false
+	_, err := s.store.FindUser(func(u *store.User) bool { return strings.EqualFold(u.Email, email) })
+	return err == nil
 }

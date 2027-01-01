@@ -43,13 +43,7 @@ var b2cProfile = profile{
 	// Object IDs, as Entra's, from the tenant ID.
 	subject: func(s *Server, id string) string { return objectID(s.cfg.B2C().TenantID, id) },
 	userBySubject: func(s *Server, sub string) (*store.User, error) {
-		// A test IdP has few users, so a scan is fine.
-		for _, u := range s.store.Users() {
-			if objectID(s.cfg.B2C().TenantID, u.ID) == sub {
-				return u, nil
-			}
-		}
-		return nil, store.ErrNotFound
+		return s.store.FindUser(func(u *store.User) bool { return objectID(s.cfg.B2C().TenantID, u.ID) == sub })
 	},
 	externalID: func(s *Server, u *store.User) string { return objectID(s.cfg.B2C().TenantID, u.ID) },
 	// B2C has the code, refresh and client credentials grants (ROPC only

@@ -142,13 +142,7 @@ var keycloakProfile = profile{
 	},
 	subject: func(s *Server, id string) string { return keycloakSubject(s.oidcIssuer, id) },
 	userBySubject: func(s *Server, sub string) (*store.User, error) {
-		// A test IdP has few users, so a scan is fine.
-		for _, u := range s.store.Users() {
-			if keycloakSubject(s.oidcIssuer, u.ID) == sub {
-				return u, nil
-			}
-		}
-		return nil, store.ErrNotFound
+		return s.store.FindUser(func(u *store.User) bool { return keycloakSubject(s.oidcIssuer, u.ID) == sub })
 	},
 }
 

@@ -1552,3 +1552,11 @@ Every write of the JSON store MUST flush the new file to the disk before renamin
 - **GIVEN** a store kept in a file
 - **WHEN** a user is created, and then another while flushing the file fails
 - **THEN** the first write flushes the new file once, before it is in place; the second change fails, is not kept in memory, leaves the file as it was and leaves no temporary file
+
+### Requirement: Finding a user copies only the match
+Looking a user up by anything other than its ID or username (an email address, a provider's subject, a login hint) MUST scan the stored users without copying each of them, copy only the users it returns, and return the same user a scan in username order would (the first by username, ignoring case, when several match). Counting users SHALL copy none.
+
+#### Scenario: Finding a user copies only the match
+- **GIVEN** a store with 1002 users, two of which share the email `shared@x.test`: `Bob` and `alice`
+- **WHEN** the first user with that email, every such user, and the number of users are asked for
+- **THEN** the answers are `alice`, then `alice` and `Bob`, and 1002; changing the returned user changes nothing stored, the lookup allocates about as much as one copy, and the count allocates nothing

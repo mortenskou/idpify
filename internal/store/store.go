@@ -471,12 +471,53 @@ func (s *Store) UserByEmail(email string) (*User, error) {
 	if email == "" {
 		return nil, ErrNotFound
 	}
-	for _, u := range s.Users() {
-		if strings.EqualFold(u.Email, email) {
-			return u, nil
+	return s.FindUser(func(u *User) bool { return strings.EqualFold(u.Email, email) })
+}
+
+// usernameBefore orders users as Users does: by username, ignoring case.
+func usernameBefore(a, b *User) bool {
+	return strings.ToLower(a.Username) < strings.ToLower(b.Username)
+}
+
+// FindUser returns a copy of the user for which match holds, the first by
+// username (ignoring case) when several do, as a scan of Users would; it
+// copies only that user. match sees the stored users under the read lock:
+// it must not change them, keep them or call the store.
+func (s *Store) FindUser(match func(*User) bool) (*User, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var found *User
+	for _, u := range s.d.Users {
+		if match(u) && (found == nil || usernameBefore(u, found)) {
+			found = u
 		}
 	}
-	return nil, ErrNotFound
+	if found == nil {
+		return nil, ErrNotFound
+	}
+	return clone(found), nil
+}
+
+// MatchUsers returns copies of the users for which match holds, in
+// username order; only those are copied. match is as for FindUser.
+func (s *Store) MatchUsers(match func(*User) bool) []*User {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*User
+	for _, u := range s.d.Users {
+		if match(u) {
+			out = append(out, clone(u))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return usernameBefore(out[i], out[j]) })
+	return out
+}
+
+// UserCount is the number of users.
+func (s *Store) UserCount() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.d.Users)
 }
 
 // UserByPasskey finds the user owning a credential ID (base64url).
@@ -500,7 +541,7 @@ func (s *Store) Users() []*User {
 	for _, u := range s.d.Users {
 		out = append(out, clone(u))
 	}
-	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Username) < strings.ToLower(out[j].Username) })
+	sort.Slice(out, func(i, j int) bool { return usernameBefore(out[i], out[j]) })
 	return out
 }
 

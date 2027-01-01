@@ -33,12 +33,7 @@ var adfsProfile = profile{
 	tokenUser: func(s *Server, claims map[string]any) (*store.User, error) {
 		client, _ := claims["client_id"].(string)
 		sub, _ := claims["sub"].(string)
-		for _, u := range s.store.Users() {
-			if adfsPairwise(client, u.ID) == sub {
-				return u, nil
-			}
-		}
-		return nil, store.ErrNotFound
+		return s.store.FindUser(func(u *store.User) bool { return adfsPairwise(client, u.ID) == sub })
 	},
 	// A token without an API is for userinfo.
 	audience: func(s *Server, kind claimKind, c *store.Client, u *store.User, api *apiTarget, def string) (string, bool) {
