@@ -1420,3 +1420,11 @@ At an emulation profile's provider paths, the authorization endpoint, `/par` and
 - **GIVEN** the Keycloak profile and FAPI client `bank`
 - **WHEN** `bank` pushes to `/par`, signs in and redeems the code at `/token` with a DPoP proof
 - **THEN** it receives DPoP-bound tokens
+
+### Requirement: Deleting a registration ends what the client holds
+When a dynamically registered client is deleted through its registration client URI, the system MUST end what it holds for every user as an administrator's deletion does.
+
+#### Scenario: A deleted registration's tokens end
+- **GIVEN** a registered client with a refresh token for `alice`
+- **WHEN** it is deleted through its registration client URI, and a client with the same ID and settings is created again
+- **THEN** the refresh token gets 400 `invalid_grant`

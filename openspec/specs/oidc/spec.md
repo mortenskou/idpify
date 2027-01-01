@@ -1825,3 +1825,11 @@ An authorization response SHALL be made under the same ordering as token request
 - **GIVEN** a client that asks for consent, to which `alice` agreed, and her consent withdrawn after her next authorization request was checked but before its code is made
 - **WHEN** the response is sent
 - **THEN** it carries `error` `access_denied` and no `code`
+
+### Requirement: Withdrawing consent ends the app's opaque access tokens
+When a user withdraws consent to an app, the system MUST also remove the opaque access tokens that app holds for the user, so userinfo, introspection, tokeninfo and the GitHub API refuse them. Other users' tokens of the app MUST keep working.
+
+#### Scenario: Opaque access token after withdrawal
+- **GIVEN** the Google profile, a client `web` that asks for consent, and opaque access tokens of `web` for `alice` and for `bob`
+- **WHEN** `alice` withdraws her consent to `web` on the account page
+- **THEN** userinfo refuses `alice`'s token as `invalid_token`, and answers `bob`'s with 200

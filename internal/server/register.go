@@ -636,6 +636,7 @@ func (s *Server) handleRegistrationDelete(w http.ResponseWriter, r *http.Request
 		registrationError(w, http.StatusInternalServerError, "server_error", "the client could not be deleted")
 		return
 	}
+	s.revokeClientGrants(c.ID)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
 }
