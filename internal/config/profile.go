@@ -17,7 +17,7 @@ const (
 )
 
 // Profiles lists the accepted values of emulate.profile.
-var Profiles = []string{ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak, ProfileApple}
+var Profiles = []string{ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak, ProfileApple, ProfileB2C}
 
 // ProfileFaults are the client faults that only one profile has, by
 // profile. A client in the file may name one only with that profile.
@@ -30,6 +30,7 @@ var ProfileFaults = map[string][]string{
 	ProfileFirebase: {"firebase_wrong_project"},
 	ProfileKeycloak: {"keycloak_no_audience", "keycloak_missing_roles"},
 	ProfileApple:    {"apple_string_booleans", "apple_no_user"},
+	ProfileB2C:      {"b2c_wrong_policy", "b2c_acr_policy"},
 }
 
 // FaultProfile names the profile a fault belongs to, or "" for a fault
@@ -56,6 +57,7 @@ type Emulate struct {
 	Firebase FirebaseSettings `json:"firebase"`
 	Keycloak KeycloakSettings `json:"keycloak"`
 	Apple    AppleSettings    `json:"apple"`
+	B2C      B2CSettings      `json:"b2c"`
 }
 
 // CognitoSettings are the Cognito profile's settings.
@@ -72,6 +74,8 @@ var cognitoPoolPattern = regexp.MustCompile(`^[a-z]{2}-(gov-)?[a-z]+-[0-9]_[A-Za
 // EntraSettings are the Entra profile's settings.
 type EntraSettings struct {
 	TenantID string `json:"tenant_id"`
+	// ExternalID makes the tenant an Entra External ID (external) tenant.
+	ExternalID bool `json:"external_id"`
 }
 
 // checkEmulate validates the emulate block and its conflict with the
@@ -79,7 +83,7 @@ type EntraSettings struct {
 func (c *Config) checkEmulate() error {
 	e := &c.Emulate
 	switch e.Profile {
-	case "", ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak, ProfileApple:
+	case "", ProfileNone, ProfileEntra, ProfileCognito, ProfileOkta, ProfileAuth0, ProfileGoogle, ProfileFirebase, ProfileKeycloak, ProfileApple, ProfileB2C:
 	default:
 		return fmt.Errorf("emulate.profile %q is not one of: %s", e.Profile, strings.Join(Profiles, ", "))
 	}
@@ -109,6 +113,9 @@ func (c *Config) checkEmulate() error {
 		return err
 	}
 	if err := c.checkGoogle(); err != nil {
+		return err
+	}
+	if err := c.checkB2C(); err != nil {
 		return err
 	}
 	if err := c.checkApple(); err != nil {

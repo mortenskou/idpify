@@ -100,6 +100,9 @@ type Pending struct {
 	// the user's answer on its email page ("share" or "hide").
 	AppleFirst  bool
 	EmailChoice string
+	// UserFlow is the B2C policy (user flow) the request came in at, ""
+	// for none.
+	UserFlow string
 
 	// SAML
 	SPEntityID, ACSURL, RequestID, RelayState, NameIDFormat string
@@ -848,8 +851,8 @@ func (s *Server) denyPending(w http.ResponseWriter, r *http.Request, p *Pending)
 		return
 	}
 	if p.Kind == "oidc" {
-		if e := s.prof.cancelError; e != "" && p.Provider {
-			s.oidcRespond(w, r, p, map[string]string{"error": e})
+		if f := s.prof.cancelParams; f != nil && p.Provider {
+			s.oidcRespond(w, r, p, f(s))
 			return
 		}
 		s.oidcErrorRedirect(w, r, p, "access_denied", "The user cancelled the sign-in.")

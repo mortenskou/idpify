@@ -1369,7 +1369,7 @@ func (c *Config) hs256Profile() bool {
 // profileNames are the providers' names for messages.
 var profileNames = map[string]string{ProfileEntra: "Entra", ProfileCognito: "Cognito", ProfileOkta: "Okta",
 	ProfileAuth0: "Auth0", ProfileGoogle: "Google", ProfileFirebase: "Firebase", ProfileKeycloak: "Keycloak",
-	ProfileApple: "Apple"}
+	ProfileApple: "Apple", ProfileB2C: "Azure AD B2C"}
 
 // FaultHS256Secret is the client fault that signs with HS256 keyed with
 // the client's secret.
@@ -1404,7 +1404,7 @@ func CheckClientSecretAlgs(public bool, authMethod, secret, idAlg, fault string)
 // only.
 func (c *Config) rs256Profile() bool {
 	p := c.Profile()
-	return p == ProfileGoogle || p == ProfileFirebase || p == ProfileApple
+	return p == ProfileGoogle || p == ProfileFirebase || p == ProfileApple || p == ProfileB2C
 }
 
 // AuthClientSecretJWT is the client authentication method with an

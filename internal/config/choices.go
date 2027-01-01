@@ -28,7 +28,7 @@ var (
 		"frontchannel_wrong_iss", "frontchannel_wrong_sid", "ciba_ping_wrong_token", "ciba_ping_missing", "cognito_wrong_token_use", "okta_scp_string", "okta_missing_groups",
 		"auth0_missing_audience", "auth0_missing_permission", "auth0_wrong_org", "google_wrong_hd", "google_email_unverified", "google_issuer_without_scheme",
 		"google_no_refresh_token", "firebase_wrong_project", "entra_groups_overage", "keycloak_no_audience", "keycloak_missing_roles",
-		"apple_string_booleans", "apple_no_user"}}
+		"apple_string_booleans", "apple_no_user", "b2c_wrong_policy", "b2c_acr_policy"}}
 	samlFaults = choice{field: "fault", accepted: []string{"expired", "wrong_audience", "wrong_issuer", "bad_signature", "unsigned"}}
 	nameIDs    = choice{field: "nameid_format", accepted: []string{"email", "persistent", "transient", "unspecified"},
 		aliases: []string{saml.NameIDEmail, saml.NameIDPersistent, saml.NameIDTransient, saml.NameIDUnspecified}}

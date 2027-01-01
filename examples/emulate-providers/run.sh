@@ -224,7 +224,23 @@ check_apple() {
   expect "ID token nonce_supported" "$(printf '%s' "$idt" | jq -r .nonce_supported)" true
 }
 
-[ "$#" -gt 0 ] || set -- entra cognito okta auth0 google firebase keycloak apple
+check_b2c() {
+  authority=$IDP/contosob2c.onmicrosoft.com/B2C_1_signupsignin1
+  discovery "$authority/v2.0/.well-known/openid-configuration" "$IDP/8a7f1c2e-4a0b-4d9c-8e3a-1234567890ab/v2.0/"
+  expect "key URL" "$jwks" "$authority/discovery/v2.0/keys"
+  # B2C has the password grant only through ROPC user flows: the tokens
+  # come from the test API, without a policy.
+  err=$(curl -s -u "app:$IDP_CLIENT_SECRET" -d grant_type=password -d username=alice -d password=alice-pass "$authority/oauth2/v2.0/token")
+  expect "password grant at the policy" "$(printf '%s' "$err" | jq -r .error)" unsupported_grant_type
+  expect "its code" "$(printf '%s' "$err" | jq -r .error_description | head -n 1 | cut -c1-11)" AADB2C90086
+  tokens=$(test_token "openid")
+  idt=$(claims "$(printf '%s' "$tokens" | jq -r .id_token)")
+  expect "ID token ver" "$(printf '%s' "$idt" | jq -r .ver)" "1.0"
+  expect "ID token emails" "$(printf '%s' "$idt" | jq -c .emails)" '["alice@example.test"]'
+  expect "ID token sub is the oid" "$(printf '%s' "$idt" | jq -r '.sub == .oid')" true
+}
+
+[ "$#" -gt 0 ] || set -- entra cognito okta auth0 google firebase keycloak apple b2c
 for profile in "$@"; do
   echo "$profile:"
   start "$profile"

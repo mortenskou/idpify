@@ -441,6 +441,11 @@ func TestProfileGrantMatrix(t *testing.T) {
 		// Apple: the code and refresh grants; its discovery document is
 		// its own list of members (appleDiscovery), not a filtered copy.
 		config.ProfileApple: {grants: []string{"authorization_code", "refresh_token"}},
+		// B2C: the code, refresh and client credentials grants (ROPC only
+		// through a ROPC user flow, not emulated).
+		config.ProfileB2C: {grants: []string{"authorization_code", "refresh_token", "client_credentials"},
+			noDiscovery: []string{"grant_types_supported", "introspection_endpoint", "revocation_endpoint", "registration_endpoint",
+				"pushed_authorization_request_endpoint", "require_pushed_authorization_requests", "userinfo_endpoint"}},
 		// Keycloak has every grant IdPify has but the on-behalf-of form.
 		config.ProfileKeycloak: {
 			grants: []string{"authorization_code", "refresh_token", "client_credentials", "password", deviceGrantType, cibaGrantType, tokenExchangeGrantType},

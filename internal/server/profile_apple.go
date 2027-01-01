@@ -1,10 +1,7 @@
 package server
 
 import (
-	"bytes"
-	"encoding/json"
 	"net/http"
-	"slices"
 	"strconv"
 
 	"github.com/mortenskou/idpify/internal/config"
@@ -47,7 +44,6 @@ var appleProfile = profile{
 	// Apple's authorization rules, its cancel error, and the first
 	// authorization's email choice and user field.
 	authzRules:         appleAuthzRules,
-	cancelError:        "user_cancelled_authorize",
 	firstAuthorization: appleFirst,
 	authzResponse:      appleUserField,
 	overview: func(s *Server) []option {
@@ -68,7 +64,10 @@ var appleProfile = profile{
 	// The client secret is a JWT the app signs (appleClientSecret).
 	clientSecretJWT: true,
 	// Errors at the token and revocation paths are {"error": code} only.
-	bareErrors: true,
+	errorForm: func(*Server, int, string, string) (int, any) {
+		return http.StatusBadRequest, nil
+	},
+	cancelParams: func(*Server) map[string]string { return map[string]string{"error": "user_cancelled_authorize"} },
 	// Access tokens are opaque; Apple has no endpoint that reads them.
 	opaqueAccess: true,
 	// Every code grant gets a refresh token, which a refresh does not
@@ -89,7 +88,7 @@ const appleSecretMaxLife = 15777000
 
 // appleRoutes are Apple's paths, all literal and none of them IdPify's.
 // The token endpoint and revocation answer errors as Apple does
-// (bareErrors).
+// (errorForm).
 func appleRoutes(s *Server) []route {
 	return []route{
 		{"/auth/authorize", s.handleAuthorize, ""},
@@ -127,7 +126,7 @@ func appleDiscovery(s *Server, doc map[string]any) {
 // Apple's issuer, iat not in the future and exp in the future, at most six
 // months after iat. The times are the app's clock (real time). Every
 // refusal is invalid_client; the reason goes to the description, which
-// bareErrors leaves out of the answer.
+// errorForm leaves out of the answer.
 func (s *Server) appleClientSecret(r *http.Request, basic bool) (*store.Client, *oauthError) {
 	refuse := func(desc string) (*store.Client, *oauthError) {
 		return nil, &oauthError{400, "invalid_client", desc}
@@ -172,61 +171,4 @@ func (s *Server) appleClientSecret(r *http.Request, basic bool) (*store.Client, 
 		return refuse("client_secret: exp must be at most " + strconv.Itoa(appleSecretMaxLife) + " seconds after iat")
 	}
 	return c, nil
-}
-
-// bareErrors gives the token endpoint and revocation a writer that
-// answers errors as the profile's provider does at its paths (bareErrors:
-// Apple's 400 with {"error": code} and nothing else), or nil. The handler
-// writes to it and calls flush last; the description still reaches the
-// request's log line (Unwrap).
-func (s *Server) bareErrors(w http.ResponseWriter, r *http.Request) *bufferedWriter {
-	if !s.prof.bareErrors || !s.onProviderSurface(r) {
-		return nil
-	}
-	return &bufferedWriter{out: w, header: http.Header{}}
-}
-
-// bufferedWriter holds an answer so that flush can rewrite an error.
-type bufferedWriter struct {
-	out    http.ResponseWriter
-	header http.Header
-	status int
-	body   bytes.Buffer
-}
-
-func (b *bufferedWriter) Header() http.Header         { return b.header }
-func (b *bufferedWriter) Unwrap() http.ResponseWriter { return b.out }
-func (b *bufferedWriter) WriteHeader(status int) {
-	if b.status == 0 {
-		b.status = status
-	}
-}
-func (b *bufferedWriter) Write(p []byte) (int, error) {
-	if b.status == 0 {
-		b.status = http.StatusOK
-	}
-	return b.body.Write(p)
-}
-
-// flush sends the answer: an error as 400 {"error": code}, anything else
-// as written.
-func (b *bufferedWriter) flush() {
-	w := b.out
-	var e struct {
-		Error string `json:"error"`
-	}
-	if b.status >= 400 && json.Unmarshal(b.body.Bytes(), &e) == nil && e.Error != "" {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": e.Error})
-		return
-	}
-	for k, v := range b.header {
-		w.Header()[k] = slices.Clone(v)
-	}
-	if b.status != 0 {
-		w.WriteHeader(b.status)
-	}
-	_, _ = w.Write(b.body.Bytes())
 }
