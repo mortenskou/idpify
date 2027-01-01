@@ -306,8 +306,8 @@ func TestNoWallClock(t *testing.T) {
 		"server.go: return time.Now()":    true,
 		// A response built without ResponseParams.Now (the server always
 		// sets it), and a service provider's own NotOnOrAfter.
-		"../saml/idp.go: now = time.Now()": true,
-		"../saml/logout.go: if t, err := time.Parse(time.RFC3339, r.NotOnOrAfter); err == nil && time.Now().After(t.Add(time.Minute)) {": true,
+		"../saml/idp.go: now = time.Now()":                             true,
+		"../saml/logout.go: if time.Now().After(t.Add(time.Minute)) {": true,
 	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {

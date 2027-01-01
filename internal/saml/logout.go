@@ -111,7 +111,11 @@ func logoutRequestFromNode(n *xnode) (*LogoutRequest, error) {
 		r.NameID.Value = strings.TrimSpace(ids[0].textContent())
 	}
 	if r.NotOnOrAfter != "" {
-		if t, err := time.Parse(time.RFC3339, r.NotOnOrAfter); err == nil && time.Now().After(t.Add(time.Minute)) {
+		t, err := parseDateTime(r.NotOnOrAfter)
+		if err != nil {
+			return nil, errors.New("saml: LogoutRequest's NotOnOrAfter is not an xs:dateTime")
+		}
+		if time.Now().After(t.Add(time.Minute)) {
 			return nil, errors.New("saml: LogoutRequest has expired")
 		}
 	}
@@ -232,4 +236,15 @@ func RedirectURL(endpoint, param, message, relayState string, key *rsa.PrivateKe
 		sep = "&"
 	}
 	return endpoint + sep + q, nil
+}
+
+// parseDateTime reads an xs:dateTime: RFC 3339, or without a zone, which
+// SAML's times are meant to be in UTC (SAML Core 1.3.3). Fractional
+// seconds are allowed in both.
+func parseDateTime(v string) (time.Time, error) {
+	v = strings.TrimSpace(v)
+	if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
+		return t, nil
+	}
+	return time.Parse("2006-01-02T15:04:05.999999999", v)
 }
