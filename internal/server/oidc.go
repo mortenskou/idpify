@@ -1485,6 +1485,23 @@ func (s *Server) buildTokens(ctx context.Context, c *store.Client, u *store.User
 	if f := s.prof.tokenResponse; f != nil {
 		f(s, resp, sid, s.cfg.Tokens.RefreshTokenTTL.Duration)
 	}
+	if s.events != nil {
+		grant, user := o.grant, ""
+		if o.front {
+			grant = "authorization_endpoint"
+		}
+		if u != nil {
+			user = u.Username
+		}
+		detail := map[string]any{}
+		if grant != "" {
+			detail["grant"] = grant
+		}
+		if sc, ok := resp["scope"].(string); ok {
+			detail["scope"] = sc
+		}
+		s.event(ctx, evTokenIssued, user, c.ID, detail)
+	}
 	return resp, nil
 }
 

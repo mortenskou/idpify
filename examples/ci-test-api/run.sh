@@ -101,6 +101,11 @@ code=$(curl -s -o /dev/null -w '%{http_code}' "$link")
 [ "$code" = 400 ] || fail "the used link answered $code, want 400"
 echo "browser sign-in link: alice signed in, the link works once"
 
+# Wait for what IdPify did instead of sleeping: the link's sign-in is an event.
+user=$(curl -sf -H "$auth" "$IDP/test/events?type=sign_in&wait=5s" | jq -r '.events[-1].user')
+[ "$user" = alice ] || fail "the last sign_in event is for $user, want alice"
+echo "events: sign_in for $user"
+
 # A SAML service provider's test gets the Response IdPify would post to
 # its ACS URL, ready to send there as the SAMLResponse form field.
 resp=$(curl -sf -H "$auth" -H "Content-Type: application/json" \

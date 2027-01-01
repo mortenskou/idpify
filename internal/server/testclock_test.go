@@ -298,7 +298,9 @@ func TestNoWallClock(t *testing.T) {
 		// Request durations and the UI's "ago" are about the machine's time.
 		"server.go: start := time.Now()":                                            true,
 		`server.go: s.logRequest(r, sw, time.Since(start).Round(time.Millisecond))`: true,
-		"server.go: d := time.Since(t).Round(time.Second)":                          true,
+		// A connection deadline is the network's time, which the test clock does not move.
+		"events.go: _ = rc.SetWriteDeadline(time.Now().Add(q.wait + 10*time.Second))": true,
+		"server.go: d := time.Since(t).Round(time.Second)":                            true,
 		// The base clock, and the default of a cache made outside New.
 		"testclock.go: return time.Now()": true,
 		"server.go: return time.Now()":    true,

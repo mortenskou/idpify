@@ -10,6 +10,7 @@ API tests need tokens, not sign-in pages. With `test_mode.api_key` set, the [tes
 - `POST /test/token` for a configured client and user, also with two factors (`"amr": ["pwd", "otp"]` gives `acr` `mfa`);
 - `POST /test/saml/response` for SAML service providers: the signed Response IdPify would post to the SP's ACS URL, for a user, without a browser;
 - `POST /test/users/{username}/sign-in` for browser tests: a one-time link that signs a browser in, so the app's own flow runs without the sign-in form;
+- `GET /test/events` to wait for what IdPify did (here the link's sign-in) instead of sleeping;
 - the password grant (`test_mode.password_grant`), which most OAuth libraries support, and which refuses a user who would need a second factor, as Entra ID does.
 
 The test API key comes from a variable. Keep both switches out of any shared environment.

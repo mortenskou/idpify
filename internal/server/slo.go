@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"crypto/rsa"
 	"crypto/x509"
 	"errors"
@@ -395,6 +396,7 @@ func (s *Server) continueLogout(w http.ResponseWriter, r *http.Request, st *logo
 		}
 		st.Pending, st.PendingSP = msg.Attr("ID"), sp.EntityID
 		s.logouts.put(st.ID, st, 10*time.Minute)
+		s.event(r.Context(), evSAMLLogout, "", sp.EntityID, map[string]any{"binding": cmp.Or(sp.SLOBinding, "redirect")})
 		if err := s.sendSAMLMessage(w, r, sp, "SAMLRequest", msg, st.ID); err != nil {
 			s.renderError(w, r, 500, "Logout failed", err.Error())
 		}

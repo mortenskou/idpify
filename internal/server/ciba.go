@@ -152,6 +152,7 @@ func (s *Server) handleBCAuthorize(w http.ResponseWriter, r *http.Request) {
 	// still hears expired_token rather than invalid_grant.
 	ttl := lifetime + time.Minute
 	s.ciba.put(authReqID, req, ttl)
+	s.event(r.Context(), evCIBARequest, u.Username, client.ID, nil)
 	s.cibaIDs.put(req.ID, authReqID, ttl)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"auth_req_id": authReqID,

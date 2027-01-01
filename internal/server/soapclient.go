@@ -50,6 +50,7 @@ func (s *Server) logoutRequestTo(sp *store.ServiceProvider, p SAMLParticipant, s
 // reports whether the provider confirmed it. Failures are logged.
 func (s *Server) soapLogout(ctx context.Context, sp *store.ServiceProvider, p SAMLParticipant, sessionIndex string) bool {
 	err := s.soapLogoutCall(ctx, sp, p, sessionIndex)
+	s.event(ctx, evSAMLLogout, "", sp.EntityID, map[string]any{"binding": "soap", "confirmed": err == nil})
 	if err != nil {
 		s.log.WarnContext(ctx, "SOAP logout not confirmed", "sp", sp.EntityID, "url", sp.SLOSOAPURL, "err", err)
 		return false
