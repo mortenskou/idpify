@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -10,14 +9,15 @@ import (
 
 // substituteEnv replaces environment-variable references in every string
 // value of a decoded JSON tree. Object keys, numbers and booleans are left
-// alone. where is the path of v in the file, for error messages.
-func substituteEnv(v any, where string) (any, error) {
+// alone. where is the path of v in the file, for error messages; lookup
+// gives a variable's value (os.LookupEnv, or none for a snapshot).
+func substituteEnv(v any, where string, lookup func(string) (string, bool)) (any, error) {
 	switch v := v.(type) {
 	case string:
-		return expandEnv(v, where)
+		return expandEnv(v, where, lookup)
 	case []any:
 		for i, e := range v {
-			out, err := substituteEnv(e, where+"["+strconv.Itoa(i)+"]")
+			out, err := substituteEnv(e, where+"["+strconv.Itoa(i)+"]", lookup)
 			if err != nil {
 				return nil, err
 			}
@@ -35,7 +35,7 @@ func substituteEnv(v any, where string) (any, error) {
 			if where != "" {
 				path = where + "." + k
 			}
-			out, err := substituteEnv(v[k], path)
+			out, err := substituteEnv(v[k], path, lookup)
 			if err != nil {
 				return nil, err
 			}
@@ -49,7 +49,7 @@ func substituteEnv(v any, where string) (any, error) {
 // with NAME or, when NAME is unset or empty, default. $${ is a literal ${.
 // A $ that does not start one of these is kept as it is, so a password
 // such as "pa$word" needs no escaping. Defaults are literal text.
-func expandEnv(s, where string) (string, error) {
+func expandEnv(s, where string, lookup func(string) (string, bool)) (string, error) {
 	if !strings.Contains(s, "${") {
 		return s, nil
 	}
@@ -70,7 +70,7 @@ func expandEnv(s, where string) (string, error) {
 			if !validEnvName(name) {
 				return "", fmt.Errorf("%s: %q is not a valid environment variable reference; write $${ for a literal ${", where, ref)
 			}
-			val, set := os.LookupEnv(name)
+			val, set := lookup(name)
 			switch {
 			case hasDef && val == "":
 				val = def

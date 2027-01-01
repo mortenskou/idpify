@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -296,7 +297,8 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 		"admin_user_managed":                      "/admin/users/" + e.user("admin").ID,
 		"admin_outages_empty":                     "/admin/outages", "admin_outage_new": "/admin/outages/new",
 		"admin_rate_limits_empty": "/admin/rate-limits", "admin_rate_limit_new": "/admin/rate-limits/new",
-		"admin_export": "/admin/export",
+		"admin_export":          "/admin/export",
+		"admin_snapshots_empty": "/admin/snapshots", "admin_snapshot_new": "/admin/snapshots/new", "admin_snapshot_upload": "/admin/snapshots/upload",
 	} {
 		res, body = a.get(path)
 		if res.StatusCode != 200 {
@@ -326,12 +328,20 @@ func collectPages(t *testing.T) (*env, *uiPages) {
 	}
 	res, body = a.get("/admin/rate-limits")
 	add("admin_rate_limits", body, res.StatusCode, true)
+	// A snapshot with sessions, and one without.
+	for _, sessions := range []bool{true, false} {
+		if _, err := e.srv.saveSnapshot("snapshot-"+strconv.FormatBool(sessions), sessions); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, body = a.get("/admin/snapshots")
+	add("admin_snapshots", body, res.StatusCode, true)
 	// A locked account.
 	e.srv.lockout.m = map[string]*lockEntry{alice.ID: {failures: 5, until: e.srv.now().Add(time.Minute)}}
 	res, body = a.get("/admin/users/" + alice.ID)
 	add("admin_user_locked", body, res.StatusCode, true)
 	p.admin = map[string]string{"/admin/outages": "admin_outages", "/admin/rate-limits": "admin_rate_limits", "/account": "admin_account", "/admin": "admin_dashboard", "/admin/users": "admin_users",
-		"/admin/clients": "admin_clients", "/admin/sps": "admin_sps", "/admin/provisioning": "admin_provisioning", "/admin/sessions": "admin_sessions", "/admin/export": "admin_export"}
+		"/admin/clients": "admin_clients", "/admin/sps": "admin_sps", "/admin/provisioning": "admin_provisioning", "/admin/sessions": "admin_sessions", "/admin/export": "admin_export", "/admin/snapshots": "admin_snapshots"}
 	return e, p
 }
 
@@ -480,7 +490,7 @@ func TestWebUI(t *testing.T) {
 					active = append(active, m[2])
 				}
 			}
-			if strings.Join(listed, " ") != "/account /admin /admin/users /admin/clients /admin/sps /admin/provisioning /admin/outages /admin/rate-limits /admin/sessions /admin/export" {
+			if strings.Join(listed, " ") != "/account /admin /admin/users /admin/clients /admin/sps /admin/provisioning /admin/outages /admin/rate-limits /admin/sessions /admin/export /admin/snapshots" {
 				t.Errorf("%s: sidebar lists %v", name, listed)
 			}
 			if len(active) != 1 || active[0] != path {

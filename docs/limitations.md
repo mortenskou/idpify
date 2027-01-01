@@ -2,6 +2,7 @@
 
 What IdPify does not do, by area.
 
+- Snapshots are kept in memory (a restart loses them; download them to keep them), and restoring one sends no back-channel, front-channel or SOAP logout for the sessions it ends. The admin's own passkeys and TOTP are not in a snapshot.
 - Configuration export: consents, sessions, tokens, the admin's own passkeys and TOTP, and a registered client's registration are not exported; settings come out with their loaded values, not their `${NAME}` text (except secrets).
 - Authorization codes, sign-ins in progress and Single Logout state are always in memory. Sessions and refresh tokens are too, unless `sessions.persist` is on.
 - SAML: Canonical XML 1.1 and detached or non-root signature references are not supported. Real SPs use C14N 1.0 or exclusive C14N with an enveloped signature on the message. IdPify signs with RSA-SHA256 only.

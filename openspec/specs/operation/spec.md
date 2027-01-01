@@ -1353,3 +1353,80 @@ A user seed SHALL accept `password_hash` (the store's PBKDF2 form) instead of `p
 - **GIVEN** a user seed with both `password` and `password_hash`, then one with `password_hash` `plain`
 - **WHEN** each configuration is loaded
 - **THEN** loading fails naming the user and the field
+
+### Requirement: Save a snapshot
+The test API and the admin UI SHALL save the current state under a name: the users (with credentials and consents), clients, SAML providers, provisioning targets, the outages, rate limits and lockout settings in force, and, when asked, the sessions, refresh tokens and opaque access tokens. Saving under an existing name MUST replace that snapshot. At most 20 snapshots MUST be kept.
+
+#### Scenario: Save through the test API
+- **GIVEN** a server with the test API where `alice` consented to `web` and an outage is in force
+- **WHEN** `POST /test/snapshots` is sent with `{"name": "consented"}`
+- **THEN** the answer is 201 with the name, and `GET /test/snapshots` lists `consented`
+
+#### Scenario: Too many snapshots
+- **GIVEN** 20 saved snapshots
+- **WHEN** a 21st name is saved
+- **THEN** the answer is 409 and nothing is saved
+
+#### Scenario: Snapshot name checked
+- **WHEN** a snapshot is saved with the name `../x` or an empty name
+- **THEN** the answer is 400 naming the rule
+
+### Requirement: Restore a snapshot
+Restoring a snapshot SHALL replace the store's users, clients, SAML providers and provisioning targets with the snapshot's, clear every cache as reset does, put the snapshot's outages, rate limits and lockout settings in force, and load its sessions, refresh tokens and opaque access tokens when it has them. It MUST be all or nothing, MUST keep the signing keys, the settings and the test clock, and MUST keep the snapshots.
+
+#### Scenario: State comes back
+- **GIVEN** a snapshot saved after `alice` consented to `web` and an outage started, and then `/test/reset`
+- **WHEN** the snapshot is restored
+- **THEN** `alice` is not asked for consent by `web`, the outage is in force again, and the snapshot is still listed
+
+#### Scenario: Sessions come back
+- **GIVEN** a snapshot saved with sessions while a browser was signed in, and then `/test/reset`
+- **WHEN** the snapshot is restored
+- **THEN** the browser is signed in again, and a refresh token issued before the snapshot works
+
+#### Scenario: Changes after the snapshot are gone
+- **GIVEN** a snapshot, and then a user added through the test API and a client's fault changed
+- **WHEN** the snapshot is restored
+- **THEN** the user is gone and the client has its old fault
+
+#### Scenario: Unknown snapshot
+- **WHEN** `POST /test/snapshots/missing/restore` is sent
+- **THEN** the answer is 404 and nothing changes
+
+### Requirement: Snapshot files
+A snapshot SHALL be a configuration document: the export with credentials, with a `snapshot` block (`version` 1, `name`, `created_at`, and `sessions` when included) and users' `consents`. It MUST be downloadable and uploadable through the test API and the admin UI, an upload MUST be checked as a configuration (and its `snapshot` version) before it is kept, and a server started from a snapshot file MUST load its sessions when it has no persisted sessions file.
+
+#### Scenario: Download and upload
+- **GIVEN** a saved snapshot `base` downloaded from `GET /test/snapshots/base`
+- **WHEN** it is uploaded as `copy` with `PUT /test/snapshots/copy` and `copy` is restored
+- **THEN** the state is that of `base`
+
+#### Scenario: Upload refused
+- **WHEN** a document that is not a valid configuration, or one with `snapshot.version` 2, is uploaded
+- **THEN** the answer is 400 naming the problem and nothing is kept
+
+#### Scenario: Start from a snapshot file
+- **GIVEN** a snapshot file saved with sessions
+- **WHEN** a server starts with it as its configuration
+- **THEN** the users, consents and sessions of the snapshot are there
+
+### Requirement: Snapshots in the admin UI
+The admin UI SHALL have a Snapshots page that lists the snapshots and saves, downloads, uploads, restores and deletes them; restoring and deleting MUST ask for confirmation. The page MUST be for admins only.
+
+#### Scenario: Save and restore from the admin UI
+- **GIVEN** a signed-in admin
+- **WHEN** they save a snapshot `before`, add a user, and restore `before` from the Snapshots page
+- **THEN** the user is gone, and the admin's browser is sent to the sign-in page, as its session ended
+
+#### Scenario: Snapshots page for admins only
+- **GIVEN** a signed-in user who is not an admin
+- **WHEN** they open the Snapshots page or post to its actions
+- **THEN** each is refused as other admin pages are
+
+### Requirement: Consents in seeds
+A user seed SHALL accept `consents`, a map from client ID to the granted scopes; seeding MUST store them, and a client ID that is not a configured client MUST stop loading naming the user.
+
+#### Scenario: Seeded consent
+- **GIVEN** a user seed with `"consents": {"web": ["openid", "profile"]}` and `web` asking for consent
+- **WHEN** the user signs in to `web` for `openid profile`
+- **THEN** no consent page is shown

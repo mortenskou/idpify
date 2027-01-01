@@ -1,0 +1,19 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <nav class="ma-crumbs" aria-label="Breadcrumb"><a href="/admin/snapshots">Snapshots</a>{{icon "chevronRight" 14}}<span aria-current="page">{{.Title}}</span></nav>
+  <h1 class="ma-page-title">{{.Title}}</h1>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="app-grid app-grid--form">
+<form method="post" class="ma-card" action="/admin/snapshots/new">
+  <div class="ma-card-body app-stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="ma-field"><label class="ma-label" for="name">Name</label><input class="ma-input" id="name" name="name" value="{{.D.Name}}" required maxlength="64" pattern="[A-Za-z0-9_\-][A-Za-z0-9._\-]*" placeholder="before-checkout-tests"><span class="ma-hint">Letters, digits, ".", "_" and "-". Saving under a name that exists replaces that snapshot.</span></div>
+    {{template "check" dict "Name" "sessions" "Value" "1" "Checked" .D.Sessions "Label" "Include sessions and tokens"}}
+    <span class="ma-hint">Restoring then signs the same browsers in again and keeps refresh tokens working. The snapshot holds them as they are: keep its download as secret as the passwords.</span>
+  </div>
+  <div class="ma-card-footer"><a class="ma-btn ma-btn--ghost" href="/admin/snapshots">Cancel</a><button class="ma-btn ma-btn--primary">Save snapshot</button></div>
+</form>
+</div>
+{{end}}

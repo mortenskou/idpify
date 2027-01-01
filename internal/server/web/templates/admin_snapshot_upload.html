@@ -1,0 +1,18 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <nav class="ma-crumbs" aria-label="Breadcrumb"><a href="/admin/snapshots">Snapshots</a>{{icon "chevronRight" 14}}<span aria-current="page">{{.Title}}</span></nav>
+  <h1 class="ma-page-title">{{.Title}}</h1>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="app-grid app-grid--form">
+<form method="post" class="ma-card" action="/admin/snapshots/upload" enctype="multipart/form-data">
+  <div class="ma-card-body app-stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="ma-field"><label class="ma-label" for="file">Snapshot file</label><input class="ma-input" type="file" id="file" name="file" accept=".json,application/json" required><span class="ma-hint">A snapshot downloaded from this page or from the test API, at most 8 MiB. It is checked before it is kept; settings in it are not used.</span></div>
+    <div class="ma-field"><label class="ma-label" for="name">Name</label><input class="ma-input" id="name" name="name" value="{{.D.Name}}" required maxlength="64" pattern="[A-Za-z0-9_\-][A-Za-z0-9._\-]*"><span class="ma-hint">Letters, digits, ".", "_" and "-". Uploading under a name that exists replaces that snapshot.</span></div>
+  </div>
+  <div class="ma-card-footer"><a class="ma-btn ma-btn--ghost" href="/admin/snapshots">Cancel</a><button class="ma-btn ma-btn--primary">Upload snapshot</button></div>
+</form>
+</div>
+{{end}}

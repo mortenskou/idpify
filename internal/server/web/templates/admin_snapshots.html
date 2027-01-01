@@ -1,0 +1,34 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <h1 class="ma-page-title">Snapshots</h1>
+  <p class="ma-page-desc">Save the current users, clients, SAML providers, provisioning targets, consents, outages and rate limits, and optionally the sessions, then restore them later. Kept in memory, at most {{.D.Max}}: a restart loses them, so download the ones to keep. A test API reset keeps them.</p>
+</div><div class="ma-page-actions">
+  <a class="ma-btn ma-btn--secondary" href="/admin/snapshots/upload">Upload snapshot</a>
+  <a class="ma-btn ma-btn--primary" href="/admin/snapshots/new">{{icon "plus" 18}}Save snapshot</a>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="ma-table-wrap">
+{{if .D.Snapshots}}
+<div class="ma-table-scroll"><table class="ma-table">
+<thead><tr><th scope="col">Name</th><th scope="col">Saved</th><th scope="col">Sessions</th><th scope="col" class="ma-num">Size</th><th scope="col"><span class="ma-sr">Actions</span></th></tr></thead>
+<tbody>
+{{range .D.Snapshots}}
+<tr>
+  <td><div class="ma-cell-primary">{{.Name}}</div></td>
+  <td><span class="ma-cell-secondary">{{.CreatedAt.Format "2006-01-02 15:04:05 UTC"}}</span></td>
+  <td>{{if .Sessions}}<span class="ma-badge ma-badge--info">Included</span>{{else}}<span class="app-muted">Not included</span>{{end}}</td>
+  <td class="ma-num">{{.Size}} bytes</td>
+  <td class="ma-td-actions"><div class="app-row-actions">
+    <a class="ma-btn ma-btn--ghost ma-btn--sm" href="/admin/snapshots/{{.Name}}/download">{{icon "download" 16}}Download</a>
+    <form method="post" action="/admin/snapshots/{{.Name}}/restore" data-confirm="Restore snapshot {{.Name}}?" data-confirm-text="Users, clients, SAML providers, provisioning targets, consents, outages and rate limits become the snapshot's, and every session and token ends{{if .Sessions}} except the snapshot's own{{end}}, yours too: you sign in again." data-confirm-action="Restore"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="ma-btn ma-btn--secondary ma-btn--sm">Restore</button></form>
+    <form method="post" action="/admin/snapshots/{{.Name}}/delete" data-confirm="Delete snapshot {{.Name}}?" data-confirm-text="The snapshot is removed from memory. A downloaded copy can be uploaded again." data-confirm-action="Delete"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="ma-btn ma-btn--ghost ma-btn--sm">Delete</button></form>
+  </div></td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{else}}
+<div class="ma-empty"><span class="ma-empty-icon">{{icon "sync" 24}}</span><h2 class="ma-empty-title">No snapshots</h2><p class="ma-empty-desc">Save the current state to come back to it later, or upload a snapshot you downloaded before.</p><div class="ma-empty-action"><a class="ma-btn ma-btn--secondary" href="/admin/snapshots/new">Save snapshot</a></div></div>
+{{end}}
+</div>
+{{end}}

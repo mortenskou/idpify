@@ -495,7 +495,11 @@ func (s *Store) CreateUser(u *User) (*User, error) {
 	if u.ID == "" {
 		u.ID = NewID()
 	}
-	u.CreatedAt = time.Now().UTC()
+	// A given creation time is kept (a seed from a snapshot); otherwise
+	// the user is created now.
+	if u.CreatedAt.IsZero() {
+		u.CreatedAt = time.Now().UTC()
+	}
 	undo := restore(s.d.Users, u.ID)
 	s.d.Users[u.ID] = u
 	if err := s.commitLocked(undo); err != nil {

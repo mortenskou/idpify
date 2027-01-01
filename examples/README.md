@@ -27,6 +27,7 @@ Small, complete examples of running IdPify by hand and in pipelines. Each folder
 | [`ci-azure-pipelines`](ci-azure-pipelines/) | Azure Pipelines with the Entra ID profile: IdPify as a service container, secrets from a variable group | static |
 | [`ci-seeding`](ci-seeding/) | The same users, `sub` and signing key on every run | run |
 | [`ci-test-api`](ci-test-api/) | `/test/reset`, `/test/token` and the password grant: tokens without a browser | run |
+| [`ci-snapshots`](ci-snapshots/) | Prepare a state once through the test API, save it as a snapshot, and restore it before each test; download and upload | run |
 | [`ci-security-faults`](ci-security-faults/) | One client per token fault, and a script that checks an API refuses each one | run |
 | [`ci-playwright`](ci-playwright/) | A browser test: password, TOTP from a fixed seed, and a passkey with a virtual authenticator | syntax |
 
