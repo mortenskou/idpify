@@ -4,6 +4,7 @@
 The SAML 2.0 identity provider: single sign-on and the assertion, signed requests, encryption of assertions, NameIDs and attributes, metadata, and Single Logout over the front channel and SOAP.
 
 ## Requirements
+
 ### Requirement: AuthnRequests arrive by Redirect or POST
 The system SHALL accept an AuthnRequest at `/saml/sso` with the HTTP-Redirect binding (GET, deflated and base64-encoded) and the HTTP-POST binding (POST, base64-encoded), together with an optional `RelayState`. Other methods MUST get 405. A valid request SHALL be stored and the browser redirected to `/saml/resume`, so that the session cookie is present on a same-site request.
 
@@ -1037,3 +1038,25 @@ SOAP LogoutRequests signed by an independent XML signature implementation SHALL 
 #### Scenario: Sent messages verified independently
 - **WHEN** a SOAP LogoutRequest and a SOAP LogoutResponse produced by the system are checked with an independent XML signature implementation
 - **THEN** both signatures verify, and verification fails once the NameID or status is changed
+
+### Requirement: A LogoutRequest's expiry is always checked
+
+A LogoutRequest from a service provider with a `NotOnOrAfter` attribute SHALL be refused when that time has passed by more than one minute, on every binding. The attribute SHALL be read as an `xs:dateTime`: with or without fractional seconds, and without a time zone as UTC. A value that is not an `xs:dateTime` SHALL be refused, never treated as no expiry.
+
+#### Scenario: LogoutRequest with an unreadable expiry
+
+- **GIVEN** alice with a session that signed her in to the service provider
+- **WHEN** the provider sends a LogoutRequest for that session with `NotOnOrAfter` `tomorrow`
+- **THEN** the answer is 400 naming `NotOnOrAfter`, and alice's session still exists
+
+#### Scenario: Expired LogoutRequest without a time zone
+
+- **GIVEN** alice with a session that signed her in to the service provider
+- **WHEN** the provider sends a LogoutRequest for that session whose `NotOnOrAfter` is an hour ago in UTC, written without a time zone
+- **THEN** the answer is 400 saying the request has expired, and alice's session still exists
+
+#### Scenario: Valid LogoutRequest without a time zone
+
+- **GIVEN** alice with a session that signed her in to the service provider
+- **WHEN** the provider sends a LogoutRequest for that session whose `NotOnOrAfter` is an hour ahead in UTC, written without a time zone
+- **THEN** the provider gets its LogoutResponse and alice's session has ended
