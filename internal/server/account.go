@@ -52,7 +52,12 @@ var warningMessages = map[string]string{
 	"no-user":                   "There is no user with that username, so nothing was sent. Check the spelling on the Users page.",
 }
 
-func flash(r *http.Request) string { return flashMessages[r.URL.Query().Get("msg")] }
+func flash(r *http.Request) string {
+	if m := createdMessage(r.URL.Query()); m != "" {
+		return m
+	}
+	return flashMessages[r.URL.Query().Get("msg")]
+}
 
 func warning(r *http.Request) string { return warningMessages[r.URL.Query().Get("msg")] }
 
@@ -193,7 +198,7 @@ func (s *Server) handleAccountPassword(w http.ResponseWriter, r *http.Request, s
 		s.renderAccount(w, 400, sess, u, "", "The new passwords don't match.")
 		return
 	}
-	hash, err := store.HashPassword(nw)
+	hash, err := s.hashPassword(nw)
 	if err == nil {
 		_, err = s.store.UpdateUser(u.ID, func(x *store.User) error { x.PasswordHash = hash; return nil })
 	}

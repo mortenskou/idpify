@@ -1,0 +1,28 @@
+{{define "header"}}
+<div class="ma-page-header"><div class="ma-page-header-main">
+  <nav class="ma-crumbs" aria-label="Breadcrumb"><a href="/admin/users">Users</a>{{icon "chevronRight" 14}}<span aria-current="page">{{.Title}}</span></nav>
+  <h1 class="ma-page-title">{{.Title}}</h1>
+  <p class="ma-page-desc">Create numbered users for load and paging tests. <code>{n}</code> is the number, with leading zeros to the width of the largest: 100 users from 1 are <code>user001</code> to <code>user100</code>.</p>
+</div></div>
+{{end}}
+{{define "content"}}
+<div class="app-grid app-grid--form">
+<form method="post" class="ma-card" action="/admin/users/generate">
+  <div class="ma-card-body app-stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="app-two">
+      <div class="ma-field"><label class="ma-label" for="count">Count</label><input class="ma-input" type="number" id="count" name="count" min="1" max="{{.D.Max}}" value="{{.D.Count}}" required><span class="ma-hint">From 1 to {{.D.Max}}.</span></div>
+      <div class="ma-field"><label class="ma-label" for="start">First number</label><input class="ma-input" type="number" id="start" name="start" min="0" value="{{.D.Start}}" placeholder="1"><span class="ma-hint">Optional; 1 when empty.</span></div>
+    </div>
+    <div class="ma-field"><label class="ma-label" for="username">Username</label><input class="ma-input" id="username" name="username" value="{{.D.Username}}" required><span class="ma-hint">Must contain <code>{n}</code>. A username that exists stops the whole run.</span></div>
+    <div class="ma-field"><label class="ma-label" for="password">Password</label><input class="ma-input" id="password" name="password" value="{{.D.Password}}" autocomplete="off" placeholder="load-test-{n}"><span class="ma-hint">Optional; may contain <code>{n}</code>. Without one, the users can only be signed in through the test API.</span></div>
+    <div class="app-two">
+      <div class="ma-field"><label class="ma-label" for="email">Email</label><input class="ma-input" id="email" name="email" value="{{.D.Email}}" placeholder="user{n}@example.com"><span class="ma-hint">Optional; may contain <code>{n}</code>.</span></div>
+      <div class="ma-field"><label class="ma-label" for="name">Name</label><input class="ma-input" id="name" name="name" value="{{.D.Name}}" placeholder="Load user {n}"><span class="ma-hint">Optional; may contain <code>{n}</code>.</span></div>
+    </div>
+    <div class="ma-field"><label class="ma-label" for="groups">Groups</label><input class="ma-input" id="groups" name="groups" value="{{.D.Groups}}" placeholder="load, staff"><span class="ma-hint">Separated by commas. Claims can be set through the test API's <code>POST /test/users/generate</code>.</span></div>
+  </div>
+  <div class="ma-card-footer"><a class="ma-btn ma-btn--ghost" href="/admin/users">Cancel</a><button class="ma-btn ma-btn--primary">Generate users</button></div>
+</form>
+</div>
+{{end}}

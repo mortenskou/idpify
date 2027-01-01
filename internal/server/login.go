@@ -218,7 +218,7 @@ func (s *Server) handleLoginPassword(w http.ResponseWriter, r *http.Request) {
 	username, password := r.PostFormValue("username"), r.PostFormValue("password")
 	u, err := s.store.UserByUsername(username)
 	if err != nil {
-		store.DummyCheck()
+		s.dummyCheck()
 	}
 	ok, locked := false, time.Duration(0)
 	if err == nil {

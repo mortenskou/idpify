@@ -95,6 +95,8 @@ type Config struct {
 	// Snapshot marks a state snapshot (written by the snapshot export):
 	// its format version, name, time and, when included, its sessions.
 	Snapshot *Snapshot `json:"snapshot"`
+	// PasswordHashing sets the PBKDF2 cost of the hashes IdPify makes.
+	PasswordHashing *PasswordHashing `json:"password_hashing"`
 
 	// Emulate chooses an emulation profile: the protocol surface of a
 	// hosted identity provider (issuer, endpoint paths, claims, SAML
@@ -1009,6 +1011,9 @@ func (c *Config) applyDefaults() error {
 		return err
 	}
 	if err := c.checkSnapshot(); err != nil {
+		return err
+	}
+	if err := c.checkPasswordHashing(); err != nil {
 		return err
 	}
 	return c.checkUnique()

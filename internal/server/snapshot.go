@@ -420,11 +420,14 @@ func (s *Server) handleTestSnapshotDelete(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// snapshotUpload reports whether r is a snapshot upload, whose body may
-// be up to maxSnapshotSize (plus a form's overhead).
-func snapshotUpload(r *http.Request) bool {
-	return (r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/test/snapshots/")) ||
-		(r.Method == http.MethodPost && r.URL.Path == "/admin/snapshots/upload")
+// largeUpload reports whether r is a snapshot upload or a user import,
+// whose body may be up to maxSnapshotSize (maxImportSize, the same) plus a
+// form's overhead.
+func largeUpload(r *http.Request) bool {
+	if r.Method == http.MethodPut {
+		return strings.HasPrefix(r.URL.Path, "/test/snapshots/")
+	}
+	return r.Method == http.MethodPost && slices.Contains([]string{"/admin/snapshots/upload", "/test/users/import", "/admin/users/import"}, r.URL.Path)
 }
 
 // The admin section: the list, the save and upload forms, and per snapshot

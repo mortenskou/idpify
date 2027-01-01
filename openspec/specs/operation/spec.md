@@ -688,11 +688,15 @@ The system SHALL serve its embedded scripts and styles under `/static/` with the
 - **THEN** it is not served
 
 ### Requirement: Request size limit
-Request bodies MUST be limited to 1 MiB. A larger body MUST be refused with the endpoint's normal error.
+Request bodies MUST be limited to 1 MiB, except snapshot uploads and user imports, which MUST be limited to 8 MiB. A larger body MUST be refused with the endpoint's normal error.
 
 #### Scenario: Oversized body
 - **WHEN** a token request with a body over 1 MiB is sent
 - **THEN** the response is 400 `invalid_request`
+
+#### Scenario: Larger uploads
+- **WHEN** a user import of 3 MiB is sent to `POST /test/users/import`
+- **THEN** it is read, and one over 8 MiB is refused with 400
 
 ### Requirement: Failures do not leak or crash
 A panic while handling a request MUST produce a 500 response that does not include the panic text, with the security headers, and the server MUST keep running. A missing template MUST produce a 500.
@@ -1430,3 +1434,74 @@ A user seed SHALL accept `consents`, a map from client ID to the granted scopes;
 - **GIVEN** a user seed with `"consents": {"web": ["openid", "profile"]}` and `web` asking for consent
 - **WHEN** the user signs in to `web` for `openid profile`
 - **THEN** no consent page is shown
+
+### Requirement: Import users
+The test API and the admin UI SHALL import users from JSON (a list of user seeds, or an object with `users`) or CSV. Each user MUST pass the checks of a user seed in the configuration file. An import MUST be all or nothing: an invalid row, a duplicate, or a username or ID already stored refuses the whole import naming the row. At most 10,000 users MUST be imported at once, and each MUST be provisioned as a user created alone is.
+
+#### Scenario: Import JSON through the test API
+- **WHEN** `POST /test/users/import` is sent with a JSON list of two user seeds with passwords
+- **THEN** the answer is 201 with `created` 2, and both users sign in with their passwords
+
+#### Scenario: Import CSV
+- **WHEN** a CSV with the header `username,password,email,groups,claim:department` and two rows is imported
+- **THEN** both users exist with their email, the groups split at `;` and the claim `department`
+
+#### Scenario: Import refused as a whole
+- **GIVEN** a stored user `alice`
+- **WHEN** an import holds `zed` and `alice`, or `zed` with an invalid `mfa`
+- **THEN** the answer is 400 or 409 naming the row, and `zed` is not created
+
+#### Scenario: Imported users are provisioned
+- **GIVEN** a provisioning target
+- **WHEN** two users are imported
+- **THEN** both are created on the target
+
+#### Scenario: Import from the admin UI
+- **GIVEN** a signed-in admin
+- **WHEN** they upload a CSV file on the import page
+- **THEN** the users are created and the Users page says how many
+
+### Requirement: CSV columns
+A CSV import SHALL have a header row naming its columns: `username`, `password`, `password_hash`, `email`, `name`, `groups` (separated by `;`), `admin`, `mfa`, `disabled`, `id`, `totp_secret`, and `claim:<name>` for a string claim. An unknown column MUST refuse the import, and an empty cell leaves the value unset.
+
+#### Scenario: Unknown CSV column
+- **WHEN** a CSV with the header `username,nickname` is imported
+- **THEN** the answer is 400 naming `nickname`
+
+### Requirement: Generate users
+The test API and the admin UI SHALL create `count` users (1 to 10,000) from a username pattern containing `{n}`, numbered from `start` (default 1) and zero-padded to the width of the largest number, with an optional password, email and name that may contain `{n}`, groups and claims. It MUST be all or nothing like an import, and the users MUST be provisioned.
+
+#### Scenario: Generate through the test API
+- **WHEN** `POST /test/users/generate` is sent with `{"count": 120, "username": "load{n}", "password": "pw-{n}", "email": "load{n}@example.test", "groups": ["load"]}`
+- **THEN** 120 users `load001` to `load120` exist in group `load`, and `load007` signs in with `pw-007`
+
+#### Scenario: Generation refused
+- **WHEN** the pattern has no `{n}`, or `count` is 0 or 10,001, or a generated username exists
+- **THEN** the answer is 400 or 409 naming the problem and no user is created
+
+#### Scenario: Generate from the admin UI
+- **GIVEN** a signed-in admin
+- **WHEN** they generate 5 users on the generate page
+- **THEN** the 5 users exist
+
+#### Scenario: Bulk pages for admins only
+- **GIVEN** a signed-in user who is not an admin
+- **WHEN** they open or post to the import or generate page
+- **THEN** each is refused as other admin pages are
+
+### Requirement: Password hashing cost
+The configuration SHALL accept `password_hashing.iterations`, from 1,000 to 10,000,000 (default 210,000), as the PBKDF2 cost of every password hash IdPify makes. A value below the default MUST log a warning at start and show a warning on the admin overview. Stored hashes MUST keep verifying with their own cost, and the check for an unknown username MUST use the configured cost.
+
+#### Scenario: Lower cost
+- **GIVEN** `password_hashing.iterations` 1000
+- **WHEN** the admin and a seeded user are created and a user is imported
+- **THEN** their hashes record 1000 iterations, a warning is logged at start and the overview shows it
+
+#### Scenario: Cost out of range
+- **WHEN** `password_hashing.iterations` is 999 or 10000001
+- **THEN** loading stops with an error naming the setting
+
+#### Scenario: Unknown user check follows the cost
+- **GIVEN** `password_hashing.iterations` 1000
+- **WHEN** a password is checked for a username that does not exist
+- **THEN** the check computes a hash with 1000 iterations

@@ -178,6 +178,9 @@ type Server struct {
 	// lockout is the accounts' failed-password counts (lockout.go).
 	lockout lockoutState
 	// snapshots are the saved state snapshots (snapshot.go); reset keeps them.
+	// dummyHash is what an unknown username's password is checked against
+	// (dummyCheck), made with the configured cost.
+	dummyHash string
 	snapshots snapshotList
 	// stopping is closed when the server begins to stop (Stopping), so
 	// requests an outage holds back end.
@@ -343,6 +346,12 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 	}
 	if err := s.loadTemplates(); err != nil {
 		return nil, err
+	}
+	if s.dummyHash, err = s.hashPassword("not-a-real-password"); err != nil {
+		return nil, err
+	}
+	if cfg.HashCostLowered() {
+		log.Warn("password_hashing.iterations is below the default: stored password hashes are cheaper to crack; use it only for test servers", "iterations", cfg.HashIterations(), "default", config.DefaultHashIterations)
 	}
 	if err := s.seed(s.store); err != nil {
 		return nil, fmt.Errorf("seeding from config: %w", err)
@@ -548,6 +557,10 @@ func (s *Server) rootMux() *http.ServeMux {
 	mux.HandleFunc("GET /admin", a(s.handleAdminDashboard))
 	mux.HandleFunc("GET /admin/users", a(s.handleAdminUsers))
 	mux.HandleFunc("GET /admin/users/new", a(s.handleAdminUserForm))
+	mux.HandleFunc("GET /admin/users/import", a(s.handleAdminUsersImportForm))
+	mux.HandleFunc("POST /admin/users/import", a(s.handleAdminUsersImport))
+	mux.HandleFunc("GET /admin/users/generate", a(s.handleAdminUsersGenerateForm))
+	mux.HandleFunc("POST /admin/users/generate", a(s.handleAdminUsersGenerate))
 	mux.HandleFunc("POST /admin/users/new", a(s.handleAdminUserSave))
 	mux.HandleFunc("GET /admin/users/{id}", a(s.handleAdminUserForm))
 	mux.HandleFunc("POST /admin/users/{id}", a(s.handleAdminUserSave))
@@ -655,7 +668,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", basePolicy)
 		h.Set("X-Frame-Options", "DENY")
 		limit := int64(1 << 20)
-		if snapshotUpload(r) {
+		if largeUpload(r) {
 			limit = maxSnapshotSize + 1<<20
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)

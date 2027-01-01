@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -508,6 +509,56 @@ func (s *Store) CreateUser(u *User) (*User, error) {
 	return clone(u), nil
 }
 
+// CreateUsers creates every user in one commit, or none: an empty
+// username, a username or ID that is stored or repeated in the batch
+// refuses the whole batch, naming the user.
+func (s *Store) CreateUsers(batch []*User) ([]*User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	names, ids := map[string]bool{}, map[string]bool{}
+	for _, e := range s.d.Users {
+		names[strings.ToLower(e.Username)] = true
+		ids[e.ID] = true
+	}
+	in := make([]*User, 0, len(batch))
+	now := time.Now().UTC()
+	for _, u := range batch {
+		if strings.TrimSpace(u.Username) == "" {
+			return nil, errors.New("username is required")
+		}
+		if names[strings.ToLower(u.Username)] {
+			return nil, fmt.Errorf("user %q: %w", u.Username, ErrExists)
+		}
+		if u.ID != "" && ids[u.ID] {
+			return nil, fmt.Errorf("user %q: id %q %w", u.Username, u.ID, ErrExists)
+		}
+		c, err := copyIn(u)
+		if err != nil {
+			return nil, fmt.Errorf("user %q: %w", u.Username, err)
+		}
+		if c.ID == "" {
+			c.ID = NewID()
+		}
+		if c.CreatedAt.IsZero() {
+			c.CreatedAt = now
+		}
+		names[strings.ToLower(c.Username)], ids[c.ID] = true, true
+		in = append(in, c)
+	}
+	old := maps.Clone(s.d.Users)
+	for _, u := range in {
+		s.d.Users[u.ID] = u
+	}
+	if err := s.commitLocked(func() { s.d.Users = old }); err != nil {
+		return nil, err
+	}
+	out := make([]*User, len(in))
+	for i, u := range in {
+		out[i] = clone(u)
+	}
+	return out, nil
+}
+
 // UpdateUser applies fn to the stored user atomically.
 func (s *Store) UpdateUser(id string, fn func(*User) error) (*User, error) {
 	s.mu.Lock()
@@ -758,15 +809,22 @@ func FastHashesForTests() (restore func()) {
 	return func() { testIter.Store(0) }
 }
 
-// HashPassword returns "pbkdf2-sha256$iter$salt$hash".
-func HashPassword(pw string) (string, error) {
+// HashPassword returns "pbkdf2-sha256$iter$salt$hash" with the default
+// cost.
+func HashPassword(pw string) (string, error) { return HashPasswordCost(pw, 0) }
+
+// HashPasswordCost is HashPassword with iter iterations; 0 is the default
+// (210,000, or what FastHashesForTests set).
+func HashPasswordCost(pw string, iter int) (string, error) {
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	iter := pbkdf2Iter
-	if n := testIter.Load(); n != 0 {
-		iter = int(n)
+	if iter == 0 {
+		iter = pbkdf2Iter
+		if n := testIter.Load(); n != 0 {
+			iter = int(n)
+		}
 	}
 	dk, err := pbkdf2.Key(sha256.New, pw, salt, iter, 32)
 	if err != nil {

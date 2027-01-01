@@ -1196,7 +1196,7 @@ func (s *Server) grantTypes() []string {
 func (s *Server) passwordGrant(w http.ResponseWriter, r *http.Request, client *store.Client, f url.Values, jkt, x5t string) {
 	u, err := s.store.UserByUsername(f.Get("username"))
 	if err != nil {
-		store.DummyCheck()
+		s.dummyCheck()
 	}
 	ok, locked := false, time.Duration(0)
 	if err == nil {
