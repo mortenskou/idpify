@@ -1068,3 +1068,11 @@ The system MUST NOT send an answer of a stored SAML request (a Response or an er
 - **GIVEN** an AuthnRequest of `http://sp.test/metadata` for the ACS URL `http://sp.test/old-acs`, waiting for sign-in
 - **WHEN** `http://sp.test/old-acs` is removed from the service provider and `alice` then signs in
 - **THEN** the response is 400 and no SAML Response is posted
+
+### Requirement: A refused sign-out still logs out at the service providers
+When a sign-out ends the session but refuses its return address (an unregistered `post_logout_redirect_uri`, or a profile's refused logout parameters), the system MUST tell the session's SAML service providers as in any other sign-out: SOAP providers directly, front-channel providers through the browser. The page explaining the refusal SHALL be the last step.
+
+#### Scenario: Refused sign-out still logs out at the service providers
+- **GIVEN** `alice` signed in at a SOAP service provider and at `http://sp.test/metadata` with a front-channel SLO URL
+- **WHEN** her browser signs out at `/logout` with `client_id=web` and the unregistered `post_logout_redirect_uri` `http://evil.test/`
+- **THEN** the SOAP provider gets a LogoutRequest, the browser is sent to `http://sp.test/slo` with a LogoutRequest, and after its answer the last page is a 400 saying why the browser was not sent back
