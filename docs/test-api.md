@@ -39,6 +39,7 @@ It follows the sign-in rules: a disabled user, and any sign-in that would ask fo
 | `DELETE /test/rate-limits/{id}` | Removes a rate limit. Answers 204; an unknown `id`: 404. |
 | `DELETE /test/rate-limits` | Removes every rate limit. Answers 204. |
 | `POST /test/token` | Tokens for a configured client and user without signing in. JSON body: `client_id` and `username` (required), `scope` (default `openid`), `amr` (default `["pwd"]`; any of `pwd`, `otp`, `hwk`, `user`), `nonce`, `dpop_jkt` (a [DPoP](oidc.md#dpop) key's thumbprint: the access token is bound to that key, with `token_type` `DPoP`), `x5t_s256` (a TLS client certificate's SHA-256 thumbprint: the access token is bound to that certificate, `cnf.x5t#S256`; see [Mutual TLS](oidc.md#mutual-tls)), `audience` (only with the [Auth0 profile](profiles.md#replacing-auth0): the API, as Auth0's `audience` parameter). The response is the token endpoint's, with a refresh token when `scope` includes `offline_access` (the default `openid` gives none); two factors in `amr` give `acr: "mfa"`. The client's `fault` applies. Unknown client or user: 404; disabled user, unknown `amr`, a `dpop_jkt` or `x5t_s256` that is not 43 base64url characters, `audience` without the Auth0 profile or bad JSON: 400. |
+| `POST /test/saml/response` | The SAML Response IdPify would send a configured service provider for a user, without a browser: see [SAML responses](#saml-responses). |
 | `POST /test/users/{username}/sign-in` | A one-time link that signs a browser in as the user, for [browser tests that skip the sign-in pages](#browser-sign-in). JSON body (optional): `amr` (as for `/test/token`, default `["pwd"]`) and `return_to` (a local path, default `/account`). Answers 200 with `{"url": "<issuer>/test/sign-in/<token>", "expires_in": 60}`. Unknown user: 404; disabled user, unknown `amr`, a `return_to` that is not a local path starting with one `/`, or bad JSON: 400. |
 | `GET /test/clock` | IdPify's time and how far the [test clock](#test-clock) is moved: `{"now": "<RFC 3339>", "offset": "1h30m0s", "offset_seconds": 5400}`. |
 | `POST /test/clock` | Moves the [test clock](#test-clock) forward. JSON body: `advance`, a duration such as `"1h"`, `"90m"` or `"25h"` (more than zero; at most 87600 hours in all). Moves add up. Answers 200 like `GET`; a missing, zero, negative or unreadable `advance`, too much in all, or another member: 400 naming the problem, and the clock does not move. |
@@ -63,6 +64,28 @@ curl -s -X PATCH -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: 
 curl -s -X PUT -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: application/json" \
   -d '{"attempts": 3, "duration": "1m"}' http://localhost:8080/test/lockout
 curl -s -X POST -H "Authorization: Bearer $IDP_TEST_API_KEY" http://localhost:8080/test/users/alice/lock
+```
+
+## SAML responses
+
+`POST /test/saml/response` is the SAML counterpart of `/test/token`: it answers with the Response IdPify would post to a service provider after a sign-in, so SP code (signature checks, decryption, attribute mapping, InResponseTo and RelayState handling) can be tested with an HTTP client alone. JSON body:
+
+| Member | |
+|---|---|
+| `entity_id` | The service provider (required). |
+| `username` | The user (required). |
+| `acs_url` | One of the SP's ACS URLs (default the first). |
+| `in_response_to` | The ID of the AuthnRequest being answered (at most 256 bytes); left out, the Response is IdP-initiated. |
+| `relay_state` | Returned as `relay_state`, to post with the Response (at most 8192 bytes). |
+| `amr` | As for `/test/token` (default `["pwd"]`); two factors give the REFEDS MFA authentication context. |
+| `session_index` | The assertion's SessionIndex (1 to 256 characters); default a new one. |
+
+The answer is 200 with `saml_response` (the Response, base64 as the HTTP-POST binding carries it: post it to `acs_url` as the `SAMLResponse` form field), `acs_url`, `relay_state` when given, `session_index` and `name_id`. The Response is built by the same code as a real sign-in, so the SP's NameID format, signing, encryption and [fault](faults.md) apply. No session is created, so a logout request for that SessionIndex finds none. Unknown SP or user: 404; a disabled user, an ACS URL the SP has not registered, an unknown `amr`, a value over its limit or bad JSON: 400.
+
+```sh
+curl -s -H "Authorization: Bearer $IDP_TEST_API_KEY" -H "Content-Type: application/json" \
+  -d '{"entity_id": "http://localhost:4000/saml/metadata", "username": "alice", "in_response_to": "_req1"}' \
+  http://localhost:8080/test/saml/response | jq -r .saml_response | base64 -d
 ```
 
 ## Browser sign-in

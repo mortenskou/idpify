@@ -1,6 +1,7 @@
 #!/bin/sh
 # Tokens without a browser: /test/reset, /test/token with one and two
-# factors, and the password grant, which refuses a user who needs MFA.
+# factors, a SAML Response from /test/saml/response, and the password
+# grant, which refuses a user who needs MFA.
 # requires: curl jq
 # ci: run
 set -eu
@@ -99,6 +100,20 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -b "$work/jar" "$IDP/account")
 code=$(curl -s -o /dev/null -w '%{http_code}' "$link")
 [ "$code" = 400 ] || fail "the used link answered $code, want 400"
 echo "browser sign-in link: alice signed in, the link works once"
+
+# A SAML service provider's test gets the Response IdPify would post to
+# its ACS URL, ready to send there as the SAMLResponse form field.
+resp=$(curl -sf -H "$auth" -H "Content-Type: application/json" \
+  -d '{"entity_id": "http://localhost:4000/saml/metadata", "username": "alice", "in_response_to": "_req1", "relay_state": "/home"}' \
+  "$IDP/test/saml/response")
+acs=$(printf '%s' "$resp" | jq -r .acs_url)
+xml=$(printf '%s' "$resp" | jq -r .saml_response | base64 -d)
+[ "$acs" = http://localhost:4000/saml/acs ] || fail "acs_url is $acs"
+case $xml in
+  *'InResponseTo="_req1"'*'>alice@example.test</saml:NameID>'*) ;;
+  *) fail "the SAML Response does not answer _req1 for alice" ;;
+esac
+echo "SAML Response via /test/saml/response: for alice, to $acs"
 
 # The password grant: alice gets tokens, bob would need a second factor.
 token=$(curl -sf -u "app:$IDP_CLIENT_SECRET" -d grant_type=password \

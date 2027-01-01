@@ -7,6 +7,8 @@ IdPify as a SAML 2.0 identity provider: encrypted NameIDs and attributes, and SO
 
 SSO, signing, signature checks and Single Logout are listed under [Features](reference.md#features), and setup is under [Connect your app](../README.md#connect-your-app). These sections cover the optional parts.
 
+To test an SP without a browser, the [test API](test-api.md#saml-responses) returns the Response IdPify would post to it for a user.
+
 ## Encrypted NameIDs and attributes
 
 Some service providers expect the subject or the attributes encrypted on their own, and have separate code for it (OpenSAML/Shibboleth, Spring Security SAML, SimpleSAMLphp, ITfoxtec). Two settings per service provider, in the config file or the admin form, turn this on:
