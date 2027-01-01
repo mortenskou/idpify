@@ -201,6 +201,31 @@ func TestJWKSURIUnusable(t *testing.T) {
 	}
 }
 
+// Spec: oauth-clients / Stale keys after a failed refetch
+func TestJWKSURIStaleAfterFailure(t *testing.T) {
+	t.Parallel()
+	k := rsaKey("k1")
+	for name, f := range map[string]func(*keyServer){
+		"500":       func(s *keyServer) { s.status = 500 },
+		"empty set": func(s *keyServer) { s.body = []byte(`{"keys":[]}`) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ks := newKeyServer(t, jwksOf(k))
+			e := newEnvCfg(t, uriClient("api", ks.url()))
+			clk := e.clock()
+			if st, out := e.token(withAssertion(clientCredentials(), e.assertion(k, "api")), "", ""); st != 200 {
+				t.Fatalf("first assertion: %d %v", st, out)
+			}
+			ks.set(f)
+			clk.add(6 * time.Minute)
+			now := clk.now()
+			st, out := e.token(withAssertion(clientCredentials(), e.assertion(k, "api", "iat", now.Unix(), "exp", now.Add(time.Minute).Unix())), "", "")
+			wantOAuthError(t, name+": the key the app no longer publishes", st, out, 401, "invalid_client")
+		})
+	}
+}
+
 // Spec: oauth-clients / One message for every cause
 func TestJWKSURIOneMessage(t *testing.T) {
 	t.Parallel()

@@ -1446,3 +1446,11 @@ Unless `registration.allow_local_urls` is set, registration MUST refuse with `in
 - **GIVEN** a stored registered `private_key_jwt` client whose `jwks_uri` is on a server at a loopback address
 - **WHEN** it authenticates at `/token` with an assertion
 - **THEN** the answer is 401, the server gets no request, and a client from the configuration file with the same `jwks_uri` has its keys fetched
+
+### Requirement: A failed refetch ends the fetched keys
+When a client's key set at its `jwks_uri` is fetched again and the fetch fails or the set is refused (an empty set included), the system MUST NOT keep using the earlier set: JWTs of that client SHALL be refused with `invalid_client` until a fetch succeeds.
+
+#### Scenario: Stale keys after a failed refetch
+- **GIVEN** a `private_key_jwt` client whose `jwks_uri` served key `k1`, used for an assertion
+- **WHEN** six minutes later the URL answers 500, or an empty set, and the client sends an assertion signed with `k1`
+- **THEN** the answer is 401 `invalid_client`
