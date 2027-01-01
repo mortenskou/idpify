@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -399,8 +400,7 @@ func (r *scimRun) send(method, path string, q url.Values, body any, accept func(
 	res, err := client.Do(req)
 	if err != nil {
 		r.dead = true
-		// The error names the URL, which never holds the token.
-		return fail(err.Error())
+		return fail(scimTransportError(err, client.Timeout))
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, scimMaxBody))
 	res.Body.Close()
@@ -1043,4 +1043,16 @@ func (r *scimRun) createGroup(name string) *store.ProvisionedGroup {
 	g := &store.ProvisionedGroup{ID: id, Members: map[string]string{}}
 	r.setGroupRecord(name, g)
 	return g
+}
+
+// scimTransportError is the log text of a request that got no answer: a
+// timeout in the same words whichever way Go's client reported it (as
+// "Client.Timeout exceeded" or as a bare deadline), else the error, which
+// names the URL and never the token.
+func scimTransportError(err error, timeout time.Duration) string {
+	var ne net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
+		return fmt.Sprintf("Timeout: no answer within %s", timeout)
+	}
+	return err.Error()
 }
