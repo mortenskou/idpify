@@ -114,7 +114,7 @@ func TestTraceOutboundLogout(t *testing.T) {
 	e.addSOAPSP(p, nil)
 	b, _ := e.samlSignIn(p.entity)
 	b.code(webQuery)
-	b.traced(traceHeaders(traceParent, "vendor=abc")).get("/logout")
+	b.traced(traceHeaders(traceParent, "vendor=abc")).signOut("/logout")
 	web.token(t)
 	wantTrace(t, "logout token", web.received()[0].Header, "vendor=abc")
 	p.request(e)
@@ -235,7 +235,7 @@ func TestTraceNoIncoming(t *testing.T) {
 		if h != nil {
 			b.traced(h)
 		}
-		b.get("/logout")
+		b.signOut("/logout")
 		web.token(t)
 		got := web.received()[0].Header
 		if got.Get("traceparent") != "" || got.Get("tracestate") != "" {
@@ -258,7 +258,7 @@ func TestTraceFailedDeliveryLogged(t *testing.T) {
 	})
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
-	res, _ := b.traced(traceHeaders(traceParent, "")).get("/logout")
+	res, _ := b.traced(traceHeaders(traceParent, "")).signOut("/logout")
 	id := res.Header.Get("X-Request-Id")
 	if l := logLines(buf, `msg="back-channel logout not confirmed"`, "request_id="+id, "trace_id="+traceID); len(l) != 1 {
 		t.Errorf("delivery lines: %q\nlog:\n%s", l, buf)

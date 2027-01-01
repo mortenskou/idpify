@@ -39,7 +39,7 @@
     {{end}}
   </nav>
   <div class="ma-sidebar-footer">
-    <form method="post" action="/logout" class="app-user">
+    <form method="post" action="/logout" class="app-user"><input type="hidden" name="csrf" value="{{.CSRF}}">
       {{if .User}}<span class="ma-avatar" aria-hidden="true">{{initial .User.Username}}</span><span class="app-user-name">{{.User.Username}}</span>{{end}}
       <button class="ma-btn ma-btn--ghost ma-btn--sm" title="Sign out">{{icon "logout" 16}}<span class="app-collapse-hide">Sign out</span><span class="ma-sr app-collapse-show">Sign out</span></button>
     </form>

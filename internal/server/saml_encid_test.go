@@ -290,7 +290,7 @@ func logoutRequestFor(t *testing.T, binding string, encryptNameID bool) (lr, ass
 	} else {
 		assertionNameID = reNameID.FindString(resp)
 	}
-	res, body := b.post("/logout", nil)
+	res, body := b.signOutPost(nil)
 	if binding == "post" {
 		action, f := samlPost(t, body)
 		if action != "http://sp.test/slo" {
@@ -354,7 +354,7 @@ func TestSAMLLogoutRequestEncryptionFails(t *testing.T) {
 	b, _ := e.signIn("alice", "alice-pass")
 	b.follow(b.get(ssoURL(authnRequest("_slo2", "", ""), "")))
 	e.updateSP(spEntity, func(sp *store.ServiceProvider) { sp.EncryptionCertificate = "" })
-	res, body := b.post("/logout", nil)
+	res, body := b.signOutPost(nil)
 	if res.StatusCode != 200 || !strings.Contains(body, "Not confirmed") || !strings.Contains(body, spEntity) {
 		t.Fatalf("logout: %d %s", res.StatusCode, body)
 	}

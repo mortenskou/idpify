@@ -10,7 +10,7 @@ An app that keeps its own session must hear when the user's session at the IdP e
 
 `run.sh` signs alice in to the app with `curl` and ends her session in two ways:
 
-1. alice signs out at `/logout`;
+1. the app signs alice out at `/logout`, with her ID token as `id_token_hint`;
 2. an administrator revokes her session on the admin sessions page (the form with its CSRF token, as a browser posts it).
 
 ## Run it
@@ -21,7 +21,7 @@ idpify -config config.json &
 go run receiver/main.go -issuer http://localhost:8080 -client app -listen 127.0.0.1:3000 &
 ```
 
-Then sign in at <http://localhost:8080/authorize?response_type=code&client_id=app&redirect_uri=http://localhost:3000/callback&scope=openid> as `alice` / `alice-pass`, and sign out at <http://localhost:8080/logout>. The receiver logs `logout: sid=... sub=alice-1`.
+Then sign in at <http://localhost:8080/authorize?response_type=code&client_id=app&redirect_uri=http://localhost:3000/callback&scope=openid> as `alice` / `alice-pass`, and sign out at <http://localhost:8080/logout> (IdPify asks first, as the request carries no ID token). The receiver logs `logout: sid=... sub=alice-1`.
 
 `sh run.sh` does both cases and checks them. `APP_PORT` changes the receiver's port (default 3000).
 

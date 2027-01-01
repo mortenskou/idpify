@@ -29,6 +29,7 @@ What changed in each IdPify release, newest first. IdPify follows semantic versi
 
 ### Changed
 
+- **`/logout` asks before signing out** *(security review)*: IdPify's own sign-out ends the session at once only for an `id_token_hint` of the browser's session or a POST with the session's CSRF token (the **Sign out** button); otherwise it shows a "Sign out?" page, so another site cannot sign a user out of IdPify and every app of the session. A test script that signs out with a bare `GET /logout` should send `id_token_hint` or post the page's form. `/logout` now answers GET and POST only. Emulation profiles' sign-out paths are unchanged.
 - **Gone groups are deleted at the app:** with `provision_groups`, a group that no IdPify user has any more, or that leaves the target's scope, is now deleted with `DELETE /Groups/{id}`, as Entra ID deletes groups that are deleted or leave the scope. Before, it was kept without members.
 
 ### Fixed

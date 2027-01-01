@@ -305,7 +305,7 @@ func TestSOAPLogoutAtIdP(t *testing.T) {
 	p := newSOAPSP(t, "http://soap-a.test/metadata")
 	e.addSOAPSP(p, nil)
 	b, idx := e.samlSignIn(p.entity)
-	res, body := b.get("/logout")
+	res, body := b.signOut("/logout")
 	if res.StatusCode != 200 || !listed(body, "Signed out", p.entity) {
 		t.Fatalf("final page %d (%s):\n%s", res.StatusCode, res.Header.Get("Location"), body)
 	}
@@ -368,7 +368,7 @@ func TestSOAPProviderUnreachable(t *testing.T) {
 	const entity = "http://soap-down.test/metadata"
 	e.addSAMLSP(entity, func(sp *store.ServiceProvider) { sp.SLOSOAPURL = closed.URL + "/slo/soap" })
 	b, _ := e.samlSignIn(entity)
-	res, body := b.get("/logout")
+	res, body := b.signOut("/logout")
 	if res.StatusCode != 200 || !listed(body, "Not confirmed", entity) {
 		t.Fatalf("final page %d:\n%s", res.StatusCode, body)
 	}
@@ -387,7 +387,7 @@ func soapOutcome(t *testing.T, change func(sp *store.ServiceProvider), reply fun
 	p.set(func(p *soapSP) { p.reply = reply })
 	e.addSOAPSP(p, change)
 	b, _ := e.samlSignIn(p.entity)
-	res, body := b.get("/logout")
+	res, body := b.signOut("/logout")
 	ok, failed := listed(body, "Signed out", p.entity), listed(body, "Not confirmed", p.entity)
 	if res.StatusCode != 200 || ok == failed {
 		t.Fatalf("final page %d:\n%s", res.StatusCode, body)
@@ -421,7 +421,7 @@ func TestSOAPAnswersAccepted(t *testing.T) {
 	e.addSOAPSP(p1, nil)
 	e.addSOAPSP(p2, nil)
 	b, _ := e.samlSignIn(p1.entity, p2.entity)
-	_, body := b.get("/logout")
+	_, body := b.signOut("/logout")
 	if !listed(body, "Signed out", p1.entity) || !listed(body, "Signed out", p2.entity) {
 		t.Fatalf("final page:\n%s", body)
 	}
@@ -530,7 +530,7 @@ func TestSOAPSlowOrOversizedAnswer(t *testing.T) {
 		e.addSOAPSP(p, nil)
 		b, _ := e.samlSignIn(p.entity)
 		start := time.Now()
-		res, body := b.get("/logout")
+		res, body := b.signOut("/logout")
 		if took := time.Since(start); took > 2*time.Second {
 			t.Fatalf("logout took %v with a 200ms timeout", took)
 		}
@@ -945,7 +945,7 @@ func TestSOAPLogoutRequestEncryptedNameID(t *testing.T) {
 	p := newSOAPSP(t, "http://soap-enc.test/metadata")
 	e.addSOAPSP(p, func(sp *store.ServiceProvider) { sp.EncryptNameID = true })
 	b, _ := e.samlSignIn(p.entity)
-	if _, body := b.get("/logout"); !listed(body, "Signed out", p.entity) {
+	if _, body := b.signOut("/logout"); !listed(body, "Signed out", p.entity) {
 		t.Fatalf("final page:\n%s", body)
 	}
 	p.request(e) // signed, and a valid LogoutRequest
@@ -1080,7 +1080,7 @@ func TestSOAPCrossCheckArtifacts(t *testing.T) {
 	p := newSOAPSP(t, "http://soap-cc.test/metadata")
 	e.addSOAPSP(p, nil)
 	b, _ := e.samlSignIn(p.entity)
-	b.get("/logout")
+	b.signOut("/logout")
 	p.request(e) // verified here too
 	request := p.received()[0].Body
 

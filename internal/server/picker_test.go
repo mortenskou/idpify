@@ -256,7 +256,7 @@ func TestAccountPickerSignOutHinted(t *testing.T) {
 		t.Fatalf("token: %d", st)
 	}
 	b.addAccount("carol")
-	b.get("/logout?id_token_hint=" + url.QueryEscape(tok["id_token"].(string)))
+	b.signOut("/logout?id_token_hint=" + url.QueryEscape(tok["id_token"].(string)))
 	if e.liveSessions("alice") != 0 || e.liveSessions("carol") != 1 {
 		t.Fatalf("sessions: alice %d carol %d", e.liveSessions("alice"), e.liveSessions("carol"))
 	}
@@ -270,7 +270,7 @@ func TestAccountPickerSignOutActive(t *testing.T) {
 	t.Parallel()
 	e := newPickerEnv(t, true)
 	b := e.twoAccounts()
-	b.get("/logout")
+	b.signOut("/logout")
 	if e.liveSessions("carol") != 0 || e.liveSessions("alice") != 1 {
 		t.Fatalf("sessions: alice %d carol %d", e.liveSessions("alice"), e.liveSessions("carol"))
 	}

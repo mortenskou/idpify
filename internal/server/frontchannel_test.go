@@ -181,7 +181,7 @@ func TestFrontchannelLogoutAtIdP(t *testing.T) {
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
 	b.code(app2Query)
-	res, body := b.get("/logout")
+	res, body := b.signOut("/logout")
 	fs := frames(body)
 	if res.StatusCode != 200 || len(fs) != 2 {
 		t.Fatalf("logout: %d, %d frames\n%s", res.StatusCode, len(fs), body)
@@ -209,7 +209,7 @@ func TestFrontchannelClientNotUsed(t *testing.T) {
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
 	b.code(app2Query) // used, but without a URI
-	_, body := b.get("/logout")
+	_, body := b.signOut("/logout")
 	if got := srcs(frames(body)); !slices.Equal(got, []string{"http://app.test/fcl"}) {
 		t.Fatalf("frame URLs %v\n%s", got, body)
 	}
@@ -240,7 +240,7 @@ func TestFrontchannelNoBrowser(t *testing.T) {
 // Spec: sessions-and-logout / Logout without a session (front-channel)
 func TestFrontchannelLogoutWithoutSession(t *testing.T) {
 	e := fclEnv(t, map[string]string{"web": "http://app.test/fcl"})
-	res, body := e.browser().get("/logout")
+	res, body := e.browser().signOut("/logout")
 	if res.StatusCode != 200 || len(frames(body)) != 0 || hasFrameSrc(res) {
 		t.Fatalf("logout without a session: %d %v\n%s", res.StatusCode, res.Header, body)
 	}
@@ -277,7 +277,7 @@ func TestFrontchannelSessionRequired(t *testing.T) {
 	e := fclEnv(t, map[string]string{"web": "http://app.test/fcl?x=1"}, withSession("web"))
 	b, tok := e.webTokens(webQuery)
 	id := payload(t, tok["id_token"].(string))
-	_, body := b.get("/logout")
+	_, body := b.signOut("/logout")
 	q := frameQuery(t, body)
 	if q.Get("x") != "1" || q.Get("iss") != e.srv.oidcIssuer || q.Get("iss") != id["iss"] || q.Get("sid") == "" || q.Get("sid") != id["sid"] {
 		t.Fatalf("frame query %v, ID token %v", q, id)
@@ -303,7 +303,7 @@ func TestFrontchannelSessionNotRequired(t *testing.T) {
 	e := fclEnv(t, map[string]string{"web": "http://app.test/fcl"})
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
-	_, body := b.get("/logout")
+	_, body := b.signOut("/logout")
 	if fs := frames(body); len(fs) != 1 || fs[0]["src"] != "http://app.test/fcl" {
 		t.Fatalf("frames %v", fs)
 	}
@@ -344,7 +344,7 @@ func TestFrontchannelPolicyWithFrames(t *testing.T) {
 	b.code(webQuery)
 	b.code(app2Query)
 	b.code(otherQuery) // the same origin as web, in other letter case
-	res, body := b.get("/logout")
+	res, body := b.signOut("/logout")
 	csp := res.Header.Get("Content-Security-Policy")
 	d := directives(csp)
 	if len(frames(body)) != 3 || d["frame-src"] != "http://app.test:8081 https://other.test" {
@@ -377,7 +377,7 @@ func TestFrontchannelOtherPagesUnchanged(t *testing.T) {
 	if res.StatusCode != 200 || hasFrameSrc(res) {
 		t.Fatalf("account page: %d %v", res.StatusCode, res.Header)
 	}
-	res, body := b.get("/logout")
+	res, body := b.signOut("/logout")
 	if res.StatusCode != 200 || len(frames(body)) != 0 || hasFrameSrc(res) {
 		t.Fatalf("signed-out page without frames: %d %v", res.StatusCode, res.Header)
 	}
@@ -399,7 +399,7 @@ func TestFrontchannelPolicyInjection(t *testing.T) {
 		}
 		b, _ := e.signIn("alice", "alice-pass")
 		b.code(webQuery)
-		res, body := b.get("/logout")
+		res, body := b.signOut("/logout")
 		if csp := res.Header.Get("Content-Security-Policy"); res.StatusCode != 200 || len(frames(body)) != 0 || hasFrameSrc(res) ||
 			strings.Contains(csp, "unsafe-inline") || strings.Contains(csp, "evil") {
 			t.Errorf("%s: %d, policy %q, frames %v", uri, res.StatusCode, csp, frames(body))
@@ -429,7 +429,7 @@ func TestFrontchannelPostLogoutRedirect(t *testing.T) {
 	e := fclEnv(t, map[string]string{"web": "http://app.test/fcl"})
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
-	res, body := b.get("/logout?" + url.Values{"client_id": {"web"}, "post_logout_redirect_uri": {"http://app.test/"}, "state": {"s1"}}.Encode())
+	res, body := b.signOut("/logout?" + url.Values{"client_id": {"web"}, "post_logout_redirect_uri": {"http://app.test/"}, "state": {"s1"}}.Encode())
 	if res.StatusCode != 200 || res.Header.Get("Location") != "" || len(frames(body)) != 1 || !hasFrameSrc(res) || !listed(body, "Notified", "web") {
 		t.Fatalf("logout: %d %v\n%s", res.StatusCode, res.Header, body)
 	}
@@ -476,7 +476,7 @@ func TestFrontchannelContinueTwiceOrInvented(t *testing.T) {
 	e := fclEnv(t, map[string]string{"web": "http://app.test/fcl"})
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
-	_, body := b.get("/logout?" + url.Values{"client_id": {"web"}, "post_logout_redirect_uri": {"http://app.test/"}}.Encode())
+	_, body := b.signOut("/logout?" + url.Values{"client_id": {"web"}, "post_logout_redirect_uri": {"http://app.test/"}}.Encode())
 	link := continueLink(t, body)
 	// A LogoutResponse naming the waiting state can't finish it either.
 	state := strings.TrimPrefix(link, "/logout/continue?state=")
@@ -499,7 +499,7 @@ func TestFrontchannelContinueTwiceOrInvented(t *testing.T) {
 	b, _ = e.signIn("alice", "alice-pass")
 	b.follow(b.get("/saml/idp-init?sp=" + url.QueryEscape(spEntity)))
 	b.code(webQuery)
-	res, _ = b.get("/logout")
+	res, _ = b.signOut("/logout")
 	loc, _ := url.Parse(res.Header.Get("Location"))
 	if res.StatusCode != http.StatusSeeOther || loc.Host != "sp.test" {
 		t.Fatalf("logout with a SAML provider: %d %s", res.StatusCode, loc)
@@ -518,7 +518,7 @@ func TestFrontchannelNoFramesNoExtraPage(t *testing.T) {
 	e := fclEnv(t, map[string]string{"app2": "http://app2.test/fcl"}) // not used below
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
-	res, _ := b.get("/logout?" + url.Values{"client_id": {"web"}, "post_logout_redirect_uri": {"http://app.test/"}}.Encode())
+	res, _ := b.signOut("/logout?" + url.Values{"client_id": {"web"}, "post_logout_redirect_uri": {"http://app.test/"}}.Encode())
 	wantRedirect(t, "logout", res, "http://app.test/")
 	if hasFrameSrc(res) {
 		t.Fatalf("redirect with frame-src: %v", res.Header)
@@ -533,7 +533,7 @@ func TestFrontchannelAndBackchannel(t *testing.T) {
 	e := fclEnv(t, map[string]string{"web": "http://app.test/fcl"}, func(c *config.Config) { c.Clients[0].BackchannelLogoutURI = bcl.uri() })
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
-	res, body := b.get("/logout")
+	res, body := b.signOut("/logout")
 	bcl.token(t) // received before the answer arrived
 	if res.StatusCode != 200 || srcs(frames(body))[0] != "http://app.test/fcl" || len(frames(body)) != 1 ||
 		!listed(body, "Signed out", "web") || !listed(body, "Notified", "web") {
@@ -552,7 +552,7 @@ func TestFrontchannelNextToBackchannelFailure(t *testing.T) {
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
 	b.code(apiQuery)
-	res, body := b.get("/logout")
+	res, body := b.signOut("/logout")
 	api.token(t)
 	if res.StatusCode != 200 || !listed(body, "Not confirmed", "api") || !listed(body, "Notified", "web") || listed(body, "Notified", "api") ||
 		!slices.Equal(srcs(frames(body)), []string{"http://app.test/fcl"}) {
@@ -576,7 +576,7 @@ func TestFrontchannelFaults(t *testing.T) {
 	})
 	b, handle := e.aliceAtWeb()
 	b.code(app2Query)
-	_, body := b.get("/logout")
+	_, body := b.signOut("/logout")
 	got := map[string]url.Values{}
 	for _, f := range frames(body) {
 		u, _ := url.Parse(f["src"])
@@ -613,7 +613,7 @@ func TestFrontchannelFaultLeavesSignIn(t *testing.T) {
 		t.Fatalf("sid %v, session %s", id["sid"], handle)
 	}
 	// The frame then carries a sid of no session.
-	_, body := b.get("/logout")
+	_, body := b.signOut("/logout")
 	if q := frameQuery(t, body); q.Get("sid") == handle || q.Get("sid") == "" {
 		t.Fatalf("frame query %v", q)
 	}
@@ -626,7 +626,7 @@ func TestFrontchannelOnErrorPage(t *testing.T) {
 	e := fclEnv(t, map[string]string{"web": "http://app.test/fcl"})
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
-	res, body := b.get("/logout?" + url.Values{"client_id": {"web"}, "post_logout_redirect_uri": {"http://evil.test/"}}.Encode())
+	res, body := b.signOut("/logout?" + url.Values{"client_id": {"web"}, "post_logout_redirect_uri": {"http://evil.test/"}}.Encode())
 	if res.StatusCode != 400 || res.Header.Get("Location") != "" || !slices.Equal(srcs(frames(body)), []string{"http://app.test/fcl"}) ||
 		directives(res.Header.Get("Content-Security-Policy"))["frame-src"] != "http://app.test" || !listed(body, "Notified", "web") {
 		t.Fatalf("logout: %d %v\n%s", res.StatusCode, res.Header, body)

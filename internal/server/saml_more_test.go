@@ -553,7 +553,7 @@ func TestLogoutEndpoint(t *testing.T) {
 	}
 	logout := func(b *browser, q url.Values) (*http.Response, string) {
 		t.Helper()
-		res, body := b.get("/logout?" + q.Encode())
+		res, body := b.signOut("/logout?" + q.Encode())
 		if b.holdsSession() {
 			t.Fatalf("logout %v left the session alive", q)
 		}
@@ -566,7 +566,7 @@ func TestLogoutEndpoint(t *testing.T) {
 	// Spec: sessions-and-logout / Plain logout
 	wantStatus(t, "plain logout", res, body, 200, "Signed out")
 	// Logging out without a session is harmless.
-	res, body = e.browser().get("/logout")
+	res, body = e.browser().signOut("/logout")
 	// Spec: sessions-and-logout / Logout without a session (logout)
 	wantStatus(t, "logout without session", res, body, 200, "Signed out")
 
@@ -608,7 +608,7 @@ func TestLogoutEndpoint(t *testing.T) {
 
 	// POST works as well.
 	b, _ = fresh()
-	res, _ = b.post("/logout", url.Values{"client_id": {"web"}, "post_logout_redirect_uri": {post}, "state": {"s"}})
+	res, _ = b.signOutPost(url.Values{"client_id": {"web"}, "post_logout_redirect_uri": {post}, "state": {"s"}})
 	// Spec: sessions-and-logout / Logout by POST
 	wantRedirect(t, "POST logout", res, post+"?state=s")
 	if b.holdsSession() {
@@ -808,7 +808,7 @@ func TestSLOResponseHandling(t *testing.T) {
 		t.Helper()
 		b, _ = e.signIn("alice", "alice-pass")
 		b.follow(b.get("/saml/idp-init?sp=" + url.QueryEscape(spEntity)))
-		res, _ := b.get("/logout")
+		res, _ := b.signOut("/logout")
 		loc, _ := url.Parse(res.Header.Get("Location"))
 		// Spec: saml / Logout started at the identity provider
 		if res.StatusCode != http.StatusSeeOther || loc.Host != "sp.test" {
@@ -1013,7 +1013,7 @@ func TestSLOPartialLogoutAndFinalRedirect(t *testing.T) {
 	// OIDC logout with a post_logout_redirect_uri: both SPs are visited
 	// first, then the browser returns to the client.
 	b = login()
-	res, _ = b.get("/logout?" + url.Values{"client_id": {"web"}, "post_logout_redirect_uri": {"http://app.test/"}, "state": {"done"}}.Encode())
+	res, _ = b.signOut("/logout?" + url.Values{"client_id": {"web"}, "post_logout_redirect_uri": {"http://app.test/"}, "state": {"done"}}.Encode())
 	id, relay = next(res, "sp.test")
 	if b.holdsSession() {
 		t.Fatal("session still alive while SLO is in progress")

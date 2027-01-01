@@ -228,7 +228,7 @@ func TestBackchannelLogoutAtIdP(t *testing.T) {
 	if len(web.received())+len(api.received()) != 0 {
 		t.Fatal("logout token sent before logout")
 	}
-	res, _ := b.get("/logout")
+	res, _ := b.signOut("/logout")
 	if res.StatusCode != 200 {
 		t.Fatalf("logout: %d", res.StatusCode)
 	}
@@ -246,7 +246,7 @@ func TestBackchannelClientNotUsed(t *testing.T) {
 	e := bclEnv(t, web, other)
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
-	b.get("/logout")
+	b.signOut("/logout")
 	web.token(t)
 	if r := other.received(); len(r) != 0 {
 		t.Fatalf("client not used in the session was called: %+v", r)
@@ -257,7 +257,7 @@ func TestBackchannelClientNotUsed(t *testing.T) {
 	b, _ = e.signIn("alice", "alice-pass")
 	b.code(webQuery)
 	b.code(apiQuery)
-	if res, _ := b.get("/logout"); res.StatusCode != 200 {
+	if res, _ := b.signOut("/logout"); res.StatusCode != 200 {
 		t.Fatalf("logout: %d", res.StatusCode)
 	}
 	web2.token(t)
@@ -297,7 +297,7 @@ func TestLogoutTokenClaims(t *testing.T) {
 	b, tok := e.webTokens(with(webQuery, "nonce", "n-1"))
 	id := payload(t, tok["id_token"].(string))
 	before := time.Now().Unix()
-	b.get("/logout")
+	b.signOut("/logout")
 	lt := web.token(t)
 	if !e.verifiesWithJWKS(lt) {
 		t.Fatal("logout token does not verify with the JWKS key")
@@ -334,7 +334,7 @@ func TestLogoutTokenPerClient(t *testing.T) {
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
 	b.code(apiQuery)
-	b.get("/logout")
+	b.signOut("/logout")
 	w, a := payload(t, web.token(t)), payload(t, api.token(t))
 	if w["aud"] != "web" || a["aud"] != "api" || w["jti"] == nil || w["jti"] == a["jti"] || w["sid"] != a["sid"] {
 		t.Fatalf("web %v, api %v", w, a)
@@ -369,7 +369,7 @@ func TestBackchannelClientConfirms(t *testing.T) {
 	e := bclEnv(t, web, nil)
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
-	res, body := b.get("/logout")
+	res, body := b.signOut("/logout")
 	if res.StatusCode != 200 || !listed(body, "Signed out", "web") || listed(body, "Not confirmed", "web") {
 		t.Fatalf("logout page: %d\n%s", res.StatusCode, body)
 	}
@@ -395,7 +395,7 @@ func TestBackchannelClientDoesNotConfirm(t *testing.T) {
 			e := newEnvCfg(t, func(c *config.Config) { c.Clients[0].BackchannelLogoutURI = uri })
 			b, _ := e.signIn("alice", "alice-pass")
 			b.code(webQuery)
-			res, body := b.get("/logout")
+			res, body := b.signOut("/logout")
 			if res.StatusCode != 200 || !listed(body, "Not confirmed", "web") || listed(body, "Signed out", "web") {
 				t.Fatalf("logout page: %d\n%s", res.StatusCode, body)
 			}
@@ -422,7 +422,7 @@ func TestBackchannelClientTooSlow(t *testing.T) {
 	b, _ := e.signIn("alice", "alice-pass")
 	b.code(webQuery)
 	start := time.Now()
-	res, body := b.get("/logout")
+	res, body := b.signOut("/logout")
 	took := time.Since(start)
 	if res.StatusCode != 200 || !listed(body, "Not confirmed", "web") {
 		t.Fatalf("logout page: %d\n%s", res.StatusCode, body)
@@ -609,7 +609,7 @@ func logoutTokenWithFault(t *testing.T, fault string) (e *env, lt string, id map
 	e = bclEnv(t, web, nil)
 	e.setClientFault("web", fault)
 	b, tok := e.webTokens(with(webQuery, "nonce", "n-1"))
-	b.get("/logout")
+	b.signOut("/logout")
 	return e, web.token(t), payload(t, tok["id_token"].(string))
 }
 
@@ -730,7 +730,7 @@ func TestStepUpKeepsApps(t *testing.T) {
 		t.Fatal("the cookie from before the step-up still works")
 	}
 
-	if res, _ := b.get("/logout"); res.StatusCode != 200 {
+	if res, _ := b.signOut("/logout"); res.StatusCode != 200 {
 		t.Fatalf("logout: %d", res.StatusCode)
 	}
 	claims := e.idClaims(api.token(t))
@@ -754,7 +754,7 @@ func TestOtherUserStartsFresh(t *testing.T) {
 	code, _ := totp.Code(bobSeed, time.Now())
 	res, _ := b.follow(b.post("/login/totp", url.Values{"flow": {match(t, reFlow, body)}, "code": {code}}))
 	callbackParams(t, res)
-	if res, _ := b.get("/logout"); res.StatusCode != 200 {
+	if res, _ := b.signOut("/logout"); res.StatusCode != 200 {
 		t.Fatalf("logout: %d", res.StatusCode)
 	}
 	if n := len(api.received()); n != 0 {

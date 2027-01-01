@@ -366,7 +366,7 @@ func TestOIDCCodeFlowPassword(t *testing.T) {
 		t.Fatal("prompt=login did not show login page")
 	}
 	// Logout with post_logout_redirect_uri.
-	res, _ = b.get("/logout?client_id=web&post_logout_redirect_uri=" + url.QueryEscape("http://app.test/") + "&state=bye")
+	res, _ = b.signOut("/logout?client_id=web&post_logout_redirect_uri=" + url.QueryEscape("http://app.test/") + "&state=bye")
 	if res.Header.Get("Location") != "http://app.test/?state=bye" {
 		t.Fatalf("logout redirect: %q", res.Header.Get("Location"))
 	}

@@ -60,15 +60,21 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	final := ""
 	postLogout := r.Form.Get("post_logout_redirect_uri")
+	// A provider's sign-out path, or its own sign-out parameters at the
+	// root (Cognito's logout_uri), signs out as that provider does; only
+	// IdPify's own sign-out asks first.
+	provider := s.onProviderSurface(r)
 	if postLogout == "" {
-		// A provider's own sign-out parameters (Cognito's logout_uri).
 		if to, handled, refusal := s.profileLogoutParams(r.Form); handled {
 			if refusal != "" {
 				s.logoutRefused(w, r, refusal)
 				return
 			}
-			final = to
+			final, provider = to, true
 		}
+	}
+	if !provider && !s.logoutConfirmed(w, r) {
+		return
 	}
 	if postLogout != "" {
 		clientID := r.Form.Get("client_id")
@@ -94,6 +100,37 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		final = u.String()
 	}
 	s.logoutTo(w, r, final)
+}
+
+// logoutConfirmed decides whether IdPify's own sign-out may end the
+// browser's session now: there is none to end, the request is a POST with
+// the session's CSRF token (the confirmation page, the sidebar's button),
+// or it carries a valid ID token of that session (id_token_hint with its
+// sid). Otherwise it shows the confirmation page, which posts the request
+// back with the token (OpenID Connect RP-Initiated Logout 1.0 section 2),
+// and reports false.
+func (s *Server) logoutConfirmed(w http.ResponseWriter, r *http.Request) bool {
+	id, _ := s.sessionToEnd(r)
+	a, ok := s.liveAccount(id)
+	if id == "" || !ok {
+		return true
+	}
+	sess := a.sess
+	if r.Method == http.MethodPost && s.checkCSRF(r, sess) {
+		return true
+	}
+	if hint := r.Form.Get("id_token_hint"); hint != "" {
+		if _, claims, err := s.verifyIDTokenHint(hint); err == nil && claims["iss"] == s.oidcIssuer {
+			if sid, _ := claims["sid"].(string); sid != "" && sid == sess.Handle {
+				return true
+			}
+		}
+	}
+	s.render(w, http.StatusOK, "logout_confirm", page{Title: "Sign out", CSRF: sess.CSRF, D: map[string]string{
+		"Action": r.URL.Path, "ClientID": r.Form.Get("client_id"), "PostLogout": r.Form.Get("post_logout_redirect_uri"),
+		"State": r.Form.Get("state"), "IDTokenHint": r.Form.Get("id_token_hint"), "LogoutHint": r.Form.Get("logout_hint"),
+	}})
+	return false
 }
 
 // logoutTo is the core every logout endpoint shares once it has settled

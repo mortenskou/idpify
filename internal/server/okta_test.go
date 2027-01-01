@@ -463,7 +463,7 @@ func TestOktaBackchannelSub(t *testing.T) {
 	if res, _ := b.follow(b.get(oktaDefault + "/v1/authorize?" + q.Encode())); callbackParams(t, res).Get("code") == "" {
 		t.Fatal("no code")
 	}
-	b.get("/logout")
+	b.signOut("/logout")
 	lt := payload(t, web.token(t))
 	if lt["sub"] != oktaUserID(e.user("alice").ID) || lt["iss"] != e.ts.URL+oktaDefault {
 		t.Errorf("logout token sub %v, iss %v", lt["sub"], lt["iss"])
@@ -572,7 +572,7 @@ func TestOktaLogout(t *testing.T) {
 	// Spec: emulation-profiles / Root logout unchanged
 	// (characterisation: the root /logout never needed a hint)
 	b, _ = e.oktaSignedIn("alice", "alice-pass")
-	b.get("/logout")
+	b.signOut("/logout")
 	if b.signedIn() {
 		t.Error("still signed in after /logout without a hint")
 	}

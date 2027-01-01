@@ -555,7 +555,7 @@ func TestCognitoLogout(t *testing.T) {
 
 	// Spec: emulation-profiles / Sign out to a sign-out URL
 	b := signedIn()
-	res, _ := b.get("/logout?" + url.Values{"client_id": {"web"}, "logout_uri": {"http://app.test/"}, "state": {"s1"}}.Encode())
+	res, _ := b.signOut("/logout?" + url.Values{"client_id": {"web"}, "logout_uri": {"http://app.test/"}, "state": {"s1"}}.Encode())
 	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "http://app.test/" {
 		t.Errorf("logout_uri: %d %q", res.StatusCode, res.Header.Get("Location"))
 	}
@@ -566,7 +566,7 @@ func TestCognitoLogout(t *testing.T) {
 	// Spec: emulation-profiles / Sign out and sign in again
 	b = signedIn()
 	q := url.Values{"client_id": {"web"}, "redirect_uri": {"http://app.test/cb"}, "response_type": {"code"}, "scope": {"openid"}, "state": {"s2"}}
-	res, _ = b.get("/logout?" + q.Encode())
+	res, _ = b.signOut("/logout?" + q.Encode())
 	loc, _ := url.Parse(res.Header.Get("Location"))
 	if res.StatusCode != http.StatusSeeOther || loc == nil || loc.Path != "/oauth2/authorize" {
 		t.Fatalf("redirect_uri: %d %q", res.StatusCode, res.Header.Get("Location"))
@@ -585,7 +585,7 @@ func TestCognitoLogout(t *testing.T) {
 
 	// Spec: emulation-profiles / Unregistered sign-out URL
 	b = signedIn()
-	res, body := b.get("/logout?" + url.Values{"client_id": {"web"}, "logout_uri": {"https://evil.example/"}}.Encode())
+	res, body := b.signOut("/logout?" + url.Values{"client_id": {"web"}, "logout_uri": {"https://evil.example/"}}.Encode())
 	if res.StatusCode != 400 || res.Header.Get("Location") != "" || !strings.Contains(body, "logout_uri") {
 		t.Errorf("unregistered logout_uri: %d %q", res.StatusCode, res.Header.Get("Location"))
 	}
@@ -594,7 +594,7 @@ func TestCognitoLogout(t *testing.T) {
 	}
 
 	// Spec: emulation-profiles / Sign-out URL without a client
-	res, _ = signedIn().get("/logout?" + url.Values{"logout_uri": {"http://app.test/"}}.Encode())
+	res, _ = signedIn().signOut("/logout?" + url.Values{"logout_uri": {"http://app.test/"}}.Encode())
 	if res.StatusCode != 400 || res.Header.Get("Location") != "" {
 		t.Errorf("logout_uri without client_id: %d %q", res.StatusCode, res.Header.Get("Location"))
 	}
@@ -602,7 +602,7 @@ func TestCognitoLogout(t *testing.T) {
 	// Spec: emulation-profiles / Cognito parameters without the profile
 	n := newEnv(t)
 	b, _ = n.signIn("alice", "alice-pass")
-	res, _ = b.get("/logout?" + url.Values{"client_id": {"web"}, "logout_uri": {"http://app.test/"}}.Encode())
+	res, _ = b.signOut("/logout?" + url.Values{"client_id": {"web"}, "logout_uri": {"http://app.test/"}}.Encode())
 	if res.Header.Get("Location") == "http://app.test/" || b.signedIn() {
 		t.Errorf("without the profile: %d %q, signed in %v", res.StatusCode, res.Header.Get("Location"), b.signedIn())
 	}
@@ -728,7 +728,7 @@ func TestCognitoLogoutTokenSubject(t *testing.T) {
 	if st != 200 {
 		t.Fatalf("token: %d %v", st, tok)
 	}
-	b.get("/logout")
+	b.signOut("/logout")
 	if sub, want := payload(t, web.token(t))["sub"], e.claimsOf(tok, "id_token")["sub"]; sub != want {
 		t.Errorf("logout token sub %v, ID token sub %v", sub, want)
 	}
